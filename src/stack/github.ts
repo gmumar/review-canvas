@@ -9,8 +9,13 @@ export type GhRunner = (args: string[]) => Promise<string>;
 /** Runs `gh` (path from REVIEW_CANVAS_GH, default "gh") with cwd = repoDir. */
 export function defaultGh(repoDir: string): GhRunner {
   return async args => {
-    const bin = process.env.REVIEW_CANVAS_GH ?? 'gh';
-    const { stdout } = await run(bin, args, { cwd: repoDir, maxBuffer: 64 * 1024 * 1024 });
+    const bin = process.env.REVIEW_CANVAS_GH || 'gh';
+    const { stdout } = await run(bin, args, {
+      cwd: repoDir,
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 30_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
     return stdout;
   };
 }

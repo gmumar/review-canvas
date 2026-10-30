@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -19,17 +20,18 @@ export interface Repo {
   fetch(remote: string, branches: string[]): Promise<boolean>;
 }
 
-export async function openRepo(dir: string): Promise<Repo> {
+export async function openRepo(startDir: string): Promise<Repo> {
+  let dir: string;
+  try {
+    const { stdout } = await run('git', ['-C', startDir, 'rev-parse', '--show-toplevel']);
+    dir = await realpath(stdout.trim());
+  } catch {
+    throw new Error(`not a git repository: ${startDir}`);
+  }
   const git = async (...args: string[]): Promise<string> => {
     const { stdout } = await run('git', ['-C', dir, ...args], { maxBuffer: MAX_BUFFER });
     return stdout;
   };
-
-  try {
-    await git('rev-parse', '--git-dir');
-  } catch {
-    throw new Error(`not a git repository: ${dir}`);
-  }
 
   const lines = (out: string): string[] => out.split('\n').filter(l => l !== '');
 
@@ -119,7 +121,11 @@ export async function openRepo(dir: string): Promise<Repo> {
     },
     async fetch(remote, branches) {
       try {
-        await git('fetch', '--quiet', remote, ...branches);
+        await run('git', ['-C', dir, 'fetch', '--quiet', remote, ...branches], {
+          maxBuffer: MAX_BUFFER,
+          timeout: 60_000,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        });
         return true;
       } catch {
         return false;

@@ -35,3 +35,11 @@ test('listRefs marks remote refs', async () => {
 test('openRepo rejects a non-repo', async () => {
   await expect(openRepo(os.tmpdir())).rejects.toThrow('not a git repository');
 });
+
+test('openRepo from a subdirectory uses the repo root', async () => {
+  const r = await makeRepo(); await r.write('sub/deep/a.py', 'x = 1\n'); await r.write('top.py', 'y = 2\n');
+  const c = await r.commit('c1');
+  const repo = await openRepo(path.join(r.dir, 'sub'));
+  expect(repo.dir).toBe(await fs.realpath(r.dir));
+  expect((await repo.listTree(c)).map(t => t.path).sort()).toEqual(['sub/deep/a.py', 'top.py']);
+});

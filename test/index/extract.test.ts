@@ -85,3 +85,11 @@ test('C function definition spans the whole body, once', async () => {
   const g = f.refs.find((r) => r.name === 'g');
   expect(g?.enclosing).toBe(f.symbols.indexOf(fs[0]));
 });
+
+test('C function returning a pointer spans the whole body', async () => {
+  const c = await loadLanguage('c');
+  const f = extractFile(c, 'char *f(void) {\n  return 0;\n}\n');
+  const fs = f.symbols.filter((s) => s.name === 'f');
+  expect(fs).toHaveLength(1);
+  expect(fs[0]).toMatchObject({ startLine: 1, endLine: 3 });
+});

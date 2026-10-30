@@ -16,7 +16,7 @@ export function getSymbols(store: Store, commit: string): GraphSymbol[] {
   const out: GraphSymbol[] = [];
   for (const f of store.getCommitFiles(commit)) {
     if (f.status !== 'parsed') continue;
-    const facts = store.getBlobFacts(f.blobSha);
+    const facts = store.getBlobFacts(f.blobSha, f.lang);
     if (!facts) continue;
     for (const s of facts.symbols) out.push({ ...s, id: symbolId(f.path, s), path: f.path });
   }
@@ -56,8 +56,8 @@ export async function indexCommit(repo: Repo, store: Store, rev: string): Promis
     } else if (lang === null) {
       files.push({ path: e.path, blobSha: e.blobSha, lang: null, status: 'unsupported' });
       result.unsupported++;
-    } else if (store.hasBlob(e.blobSha)) {
-      const facts = store.getBlobFacts(e.blobSha);
+    } else if (store.hasBlob(e.blobSha, lang)) {
+      const facts = store.getBlobFacts(e.blobSha, lang);
       if (facts) {
         files.push({ path: e.path, blobSha: e.blobSha, lang, status: 'parsed' });
         inputs.push({ path: e.path, lang, facts });

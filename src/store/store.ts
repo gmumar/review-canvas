@@ -1,14 +1,15 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { EXTRACTOR_VERSION } from '../index/extract.ts';
 import type {
   CommitFile, Edge, EdgeKind, FileFacts, LanguageId, PrMeta, UnresolvedRef,
 } from '../graph/types.ts';
 
 export interface Store {
-  hasBlob(sha: string): boolean;
+  hasBlob(sha: string, lang: LanguageId | null): boolean;
   putBlob(sha: string, lang: LanguageId | null, facts: FileFacts | null, status: CommitFile['status']): void;
-  getBlobFacts(sha: string): FileFacts | null;
+  getBlobFacts(sha: string, lang: LanguageId | null): FileFacts | null;
   hasCommit(sha: string): boolean;
   putCommit(sha: string, files: CommitFile[]): void;
   getCommitFiles(sha: string): CommitFile[];
@@ -17,12 +18,13 @@ export interface Store {
   getUnresolved(commit: string): UnresolvedRef[];
   putPrCache(prs: PrMeta[]): void;
   getPrCache(): PrMeta[];
+  getPrCacheTime(): string | null;
   transaction<T>(fn: () => T): T;
   close(): void;
 }
 
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS blobs (sha TEXT PRIMARY KEY, lang TEXT, status TEXT NOT NULL, facts_json TEXT);
+CREATE TABLE IF NOT EXISTS blobs (sha TEXT NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, facts_json TEXT, PRIMARY KEY (sha, lang));
 CREATE TABLE IF NOT EXISTS commits (sha TEXT PRIMARY KEY, indexed_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS commit_files (
   commit_sha TEXT NOT NULL, path TEXT NOT NULL, blob_sha TEXT NOT NULL, lang TEXT, status TEXT NOT NULL,
@@ -46,9 +48,10 @@ export function openStore(dbPath: string, opts?: { extractorVersion?: number }):
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
+  db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
-  if (opts?.extractorVersion !== undefined) {
-    const want = String(opts.extractorVersion);
+  {
+    const want = String(opts?.extractorVersion ?? EXTRACTOR_VERSION);
     const row = db.prepare("SELECT value FROM meta WHERE key = 'extractor_version'").get() as { value: string } | undefined;
     if (row?.value !== want) {
       // Cached facts were produced by a different extractor: drop everything derived from them (PR cache is kept).
@@ -83,15 +86,15 @@ export function openStore(dbPath: string, opts?: { extractorVersion?: number }):
   const tx = (fn: () => void): void => transaction(fn);
 
   return {
-    hasBlob: (sha) => db.prepare('SELECT 1 FROM blobs WHERE sha = ?').get(sha) !== undefined,
+    hasBlob: (sha, lang) => db.prepare('SELECT 1 FROM blobs WHERE sha = ? AND lang = ?').get(sha, lang ?? '') !== undefined,
     putBlob(sha, lang, facts, status) {
       tx(() => {
         db.prepare('INSERT OR REPLACE INTO blobs (sha, lang, status, facts_json) VALUES (?, ?, ?, ?)')
-          .run(sha, lang, status, facts ? JSON.stringify(facts) : null);
+          .run(sha, lang ?? '', status, facts ? JSON.stringify(facts) : null);
       });
     },
-    getBlobFacts(sha) {
-      const row = db.prepare('SELECT facts_json FROM blobs WHERE sha = ?').get(sha) as { facts_json: string | null } | undefined;
+    getBlobFacts(sha, lang) {
+      const row = db.prepare('SELECT facts_json FROM blobs WHERE sha = ? AND lang = ?').get(sha, lang ?? '') as { facts_json: string | null } | undefined;
       return row?.facts_json ? (JSON.parse(row.facts_json) as FileFacts) : null;
     },
     hasCommit: (sha) => db.prepare('SELECT 1 FROM commits WHERE sha = ?').get(sha) !== undefined,
@@ -133,6 +136,7 @@ export function openStore(dbPath: string, opts?: { extractorVersion?: number }):
     },
     putPrCache(prs) {
       tx(() => {
+        db.exec('DELETE FROM pr_cache');
         const ins = db.prepare('INSERT OR REPLACE INTO pr_cache (head_ref, json, fetched_at) VALUES (?, ?, ?)');
         const now = Date.now();
         for (const pr of prs) ins.run(pr.headRefName, JSON.stringify(pr), now);
@@ -141,6 +145,10 @@ export function openStore(dbPath: string, opts?: { extractorVersion?: number }):
     getPrCache() {
       const rows = db.prepare('SELECT json FROM pr_cache ORDER BY head_ref').all() as { json: string }[];
       return rows.map((r) => JSON.parse(r.json) as PrMeta);
+    },
+    getPrCacheTime() {
+      const row = db.prepare('SELECT MAX(fetched_at) AS t FROM pr_cache').get() as { t: number | null };
+      return row.t === null ? null : new Date(row.t).toISOString();
     },
     transaction,
     close: () => db.close(),
