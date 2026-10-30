@@ -1,0 +1,67 @@
+import { expect, test } from 'vitest';
+import { extractFile } from '../../src/index/extract.ts';
+import { symbolId } from '../../src/index/ids.ts';
+import { loadLanguage } from '../../src/lang/registry.ts';
+
+test('qualified names, kinds and nesting (python)', async () => {
+  const f = extractFile(
+    await loadLanguage('python'),
+    'class Queue:\n    def push(self, x):\n        helper(x)\n\ndef helper(x):\n    return x\n',
+  );
+  expect(f.symbols.map((s) => [s.qualifiedName, s.kind, s.startLine, s.endLine, s.hasChildren])).toEqual([
+    ['Queue', 'class', 1, 3, true],
+    ['Queue.push', 'function', 2, 3, false],
+    ['helper', 'function', 5, 6, false],
+  ]);
+  expect(f.refs).toEqual([{ name: 'helper', kind: 'call', line: 3, enclosing: 1 }]);
+});
+
+test('same-named symbols get distinct ids', async () => {
+  const f = extractFile(
+    await loadLanguage('typescript'),
+    'class A { run() {} }\nclass B { run() {} }\nfunction f(){}\nfunction f(){}\n',
+  );
+  const ids = f.symbols.map((s) => symbolId('m.ts', s));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids).toContain('sym:m.ts#A.run:method');
+  expect(ids).toContain('sym:m.ts#f:function~2');
+});
+
+test('line numbers survive multibyte and CRLF', async () => {
+  const f = extractFile(
+    await loadLanguage('javascript'),
+    '// héllo 🚀\r\nconst s = "ü";\r\nfunction g() {\r\n  return 1;\r\n}\r\n',
+  );
+  expect(f.symbols.find((s) => s.name === 'g')).toMatchObject({ startLine: 3, endLine: 5 });
+});
+
+test('format-only and comment-only edits keep codeHash', async () => {
+  const L = await loadLanguage('go');
+  const h = (src: string) => extractFile(L, src).symbols[0];
+  const a = h('package m\nfunc F(x int) int { return x+1 }\n');
+  const b = h('package m\nfunc F(x int) int {\n\treturn x + 1\n}\n');
+  const c = h('package m\nfunc F(x int) int { // inc\n return x+1 }\n');
+  expect(b.codeHash).toBe(a.codeHash);
+  expect(b.tokensHash).toBe(a.tokensHash);
+  expect(b.textHash).not.toBe(a.textHash);
+  expect(c.codeHash).toBe(a.codeHash);
+  expect(c.tokensHash).not.toBe(a.tokensHash);
+});
+
+test('container hashes ignore child bodies', async () => {
+  const L = await loadLanguage('python');
+  const get = (body: string) => extractFile(L, `class Queue:\n    def push(self, x):\n        ${body}\n`).symbols;
+  const [q1, p1] = get('return 1');
+  const [q2, p2] = get('return 2');
+  expect(q2.codeHash).toBe(q1.codeHash);
+  expect(p2.codeHash).not.toBe(p1.codeHash);
+  expect(q2.textHash).not.toBe(q1.textHash);
+});
+
+test('imports are stripped of quotes', async () => {
+  const f = extractFile(await loadLanguage('c'), '#include "util.h"\n#include <stdio.h>\n');
+  expect(f.imports).toEqual([
+    { source: 'util.h', line: 1 },
+    { source: 'stdio.h', line: 2 },
+  ]);
+});

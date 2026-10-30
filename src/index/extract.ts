@@ -1,0 +1,153 @@
+import { createHash } from 'node:crypto';
+import type Parser from 'web-tree-sitter';
+import type { FileFacts, ImportFact, RefFact, SymbolFact, SymbolKind } from '../graph/types.ts';
+import type { LoadedLanguage } from '../lang/registry.ts';
+
+const SYMBOL_KINDS = new Set<string>(['function', 'method', 'class', 'interface', 'type', 'module', 'constant', 'macro']);
+const REF_KINDS = new Set<string>(['call', 'type', 'class', 'implementation']);
+
+interface Def {
+  node: Parser.SyntaxNode;
+  name: string;
+  kind: SymbolKind;
+}
+
+const sha1 = (s: string): string => createHash('sha1').update(s).digest('hex');
+const posKey = (n: Parser.SyntaxNode): string =>
+  `${n.startPosition.row}:${n.startPosition.column}-${n.endPosition.row}:${n.endPosition.column}`;
+const stripImport = (s: string): string => s.replace(/^["'<]+|["'>]+$/g, '');
+
+export function extractFile(lang: LoadedLanguage, source: string): FileFacts {
+  const tree = lang.parser.parse(source);
+  if (!tree) return { symbols: [], refs: [], imports: [] };
+  try {
+    return extractTree(lang, tree.rootNode);
+  } finally {
+    tree.delete();
+  }
+}
+
+function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
+  const defsByKey = new Map<string, Def>();
+  const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number }>();
+
+  for (const m of lang.tags.matches(root)) {
+    const nameCap = m.captures.find((c) => c.name === 'name');
+    if (!nameCap) continue;
+    for (const c of m.captures) {
+      if (c.name === 'name' || c.name === 'doc' || c.name.startsWith('_')) continue;
+      if (c.name.startsWith('definition.')) {
+        const k = c.name.slice('definition.'.length);
+        if (!SYMBOL_KINDS.has(k)) continue;
+        const key = posKey(c.node);
+        if (!defsByKey.has(key)) defsByKey.set(key, { node: c.node, name: nameCap.node.text, kind: k as SymbolKind });
+      } else if (c.name.startsWith('reference.')) {
+        const k = c.name.slice('reference.'.length);
+        if (!REF_KINDS.has(k)) continue;
+        const line = nameCap.node.startPosition.row + 1;
+        const key = `${k}|${posKey(nameCap.node)}`;
+        if (!rawRefs.has(key)) rawRefs.set(key, { name: nameCap.node.text, kind: k as RefFact['kind'], node: c.node, line });
+      }
+    }
+  }
+
+  // Outer definitions first, then by start position.
+  const defs = [...defsByKey.values()].sort(
+    (a, b) => a.node.startIndex - b.node.startIndex || b.node.endIndex - a.node.endIndex,
+  );
+  const defKeys = new Set(defs.map((d) => posKey(d.node)));
+
+  const symbols: SymbolFact[] = [];
+  const seen = new Map<string, number>();
+  const stack: { def: Def; index: number; qualifiedName: string }[] = [];
+  for (const def of defs) {
+    while (
+      stack.length > 0 &&
+      !(stack[stack.length - 1].def.node.startIndex <= def.node.startIndex && def.node.endIndex <= stack[stack.length - 1].def.node.endIndex)
+    ) {
+      stack.pop();
+    }
+    const parent = stack[stack.length - 1];
+    const qualifiedName = parent ? `${parent.qualifiedName}.${def.name}` : def.name;
+    if (parent) symbols[parent.index].hasChildren = true;
+
+    const countKey = `${qualifiedName}\0${def.kind}`;
+    const ordinal = (seen.get(countKey) ?? 0) + 1;
+    seen.set(countKey, ordinal);
+
+    const { all, code } = ownLeaves(def.node, defKeys);
+    symbols.push({
+      name: def.name,
+      qualifiedName,
+      kind: def.kind,
+      ordinal,
+      startLine: def.node.startPosition.row + 1,
+      endLine: def.node.endPosition.row + 1,
+      hasChildren: false,
+      textHash: sha1(def.node.text),
+      tokensHash: sha1(all.join(' ')),
+      codeHash: sha1(code.join(' ')),
+    });
+    stack.push({ def, index: symbols.length - 1, qualifiedName });
+  }
+
+  const refs: RefFact[] = [];
+  for (const r of rawRefs.values()) {
+    let enclosing: number | null = null;
+    // defs are sorted outer-first, so the last containing def is the innermost.
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i].node;
+      if (d.startIndex <= r.node.startIndex && r.node.endIndex <= d.endIndex) enclosing = i;
+    }
+    refs.push({ name: r.name, kind: r.kind, line: r.line, enclosing });
+  }
+
+  const imports: ImportFact[] = [];
+  if (lang.imports) {
+    const seenImports = new Set<string>();
+    for (const m of lang.imports.matches(root)) {
+      for (const c of m.captures) {
+        if (c.name !== 'import.source') continue;
+        const key = posKey(c.node);
+        if (seenImports.has(key)) continue;
+        seenImports.add(key);
+        imports.push({ source: stripImport(c.node.text), line: c.node.startPosition.row + 1 });
+      }
+    }
+  }
+
+  return { symbols, refs, imports };
+}
+
+function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>): { all: string[]; code: string[] } {
+  const all: string[] = [];
+  const code: string[] = [];
+  const rootKey = posKey(def);
+  const cursor = def.walk();
+  let done = false;
+  while (!done) {
+    const node = cursor.currentNode;
+    const skip = cursor.nodeId !== def.id && defKeys.has(posKey(node)) && posKey(node) !== rootKey;
+    if (!skip && node.childCount === 0) {
+      const text = node.text;
+      if (text.trim() !== '') {
+        all.push(text);
+        if (!node.type.includes('comment')) code.push(text);
+      }
+    }
+    if (!skip && cursor.gotoFirstChild()) continue;
+    while (!cursor.gotoNextSibling()) {
+      if (!cursor.gotoParent()) {
+        done = true;
+        break;
+      }
+      if (cursor.nodeId === def.id) {
+        // back at the root: finished
+        done = true;
+        break;
+      }
+    }
+  }
+  cursor.delete();
+  return { all, code };
+}
