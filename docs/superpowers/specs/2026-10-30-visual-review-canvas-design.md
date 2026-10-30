@@ -134,6 +134,9 @@ The tool builds the graph from the code. Every node and edge records **where it 
 | Risk signals (size, number of callers, sensitive paths) | Tool | Simple rules the reviewer can configure |
 | Split the spec into items, exact-match links | Tool | Markdown parser + string matching |
 | Suggested reading order | Tool | §8.6 |
+| Before/after flows, change groups, entry paths, tests-as-evidence, data model, history | Tool | §8.8 |
+| Change group titles, extra entry points | **Agent** | §8.8, grounded |
+| Claimed vs actual, checking "explain it back" | **Agent** | §8.8, grounded |
 | Descriptions | **Agent** | Reads code through MCP |
 | "Why" labels | **Agent**, with facts from the tool | §5.5 |
 | Spec links the tool can't match exactly | **Agent** | Judgment, grounded |
@@ -197,11 +200,15 @@ Every write from the agent goes through it.
   - `get_node`, `get_source` (code for a node or range), `get_neighbors`, `search_symbols`
   - `trace_flow` (forward or backward)
   - `get_spec`, `get_selection` (what the reviewer has selected on the canvas)
-  - `list_pending` (missing descriptions, open gaps, unanswered questions, unlinked changes)
+  - `list_pending` (missing descriptions, open gaps, unanswered questions, unlinked changes, untitled change groups)
+  - `get_change_groups`, `get_entry_paths`, `get_tests_for` (§8.8)
+  - later: `get_data_model`, `get_history`, `get_pr_description`, `get_explanation` (§8.8)
 - **Write tools (starting set), all validated:**
   - `set_description`, `set_edge_label`
   - `propose_spec_link`, `propose_gap_link`
   - `answer_question`, `narrate_path_step`
+  - `name_change_group`, `propose_entry_point` (§8.8)
+  - later: `set_claims` (claimed vs actual), `review_explanation` (explain it back)
 - **MCP prompts** for the common requests: "prep stack for review", "fill in the gaps", "answer my review questions".
 
 ### 7.7 Browser canvas
@@ -240,7 +247,8 @@ Select a starting point, then choose trace forward or trace backward. The path l
 
 ### 8.6 Suggested reading path
 A route through the stack the reviewer can follow, or ignore.
-- **Built by the tool:** for each spec item in order, its linked changed symbols, ordered from where the flow begins (entry points first, following call and data-flow edges), and by PR within the stack.
+- **Built by the tool:** for each spec item in order, its linked changed symbols, grouped by change group (§8.8, behaviour groups first), ordered from where the flow begins (entry points first, following call and data-flow edges), and by PR within the stack.
+- **Other orders:** "tests first" (§8.8), and "by PR".
 - **At the end:** changes that aren't linked to any spec item.
 - The agent can add one sentence of narration to each step.
 
@@ -257,6 +265,47 @@ A route through the stack the reviewer can follow, or ignore.
   - Each answer is pinned next to its question. One click turns an answer into a draft PR comment.
 - **Seen markers (my call):** the reviewer can mark nodes as seen for each PR head commit. A marker is cleared if the node's content changes. This shows how much of the stack has been looked at.
 
+### 8.8 Understanding aids
+These come from code-review guides and research on what reviewers need in order to understand a change (see §13). The first version includes 1, 2, 3 and 5; the rest come next (§9). Every aid except 6 and 7 is built by the tool alone.
+
+1. **Before / after flow (first version).**
+   - Any traced flow (§8.5) can be shown on the stack's base commit and on the head, as a toggle or as an overlay.
+   - Overlay styles: nodes and edges only in *before* are drawn removed (dashed), those only in *after* are drawn added, and those in both are neutral.
+   - The base commit is already indexed, so this needs no new analysis.
+   - Purpose: the reviewer sees what the code did before the stack, not just what it does now.
+2. **Change groups (first version).**
+   - The tool splits the stack's changes into groups. Changed symbols that are connected (by calls, data flow, or a type they share) form one group.
+   - Each group is classified by rules: **rename / move** (from the AST diff), **tests** (test files and functions, see 5), **wiring** (changes to imports, registration or config only), or **behaviour** (everything else).
+   - **Mechanical edits** (the same AST edit repeated in many places, such as a rename across 14 files) collapse into one item with a count.
+   - The agent gives each group a short title. Until it does, the group shows its rule-based class.
+   - Groups appear in a side panel and as outlines on the canvas. The reading path (§8.6) walks through the stack group by group, with behaviour groups first.
+3. **"How do you get here" paths (first version).**
+   - For any selected node, the tool shows the shortest call paths from real entry points down to it, up to a configurable number of paths.
+   - Paths through faded areas collapse into the cluster box.
+   - **Entry points come from rules in the per-language query/config files**: `main` functions, CLI command registration, route and handler registration, scheduled jobs, exported public API, and symbols with no callers. Test functions are excluded.
+   - The agent may propose extra entry points as *suggested by AI*.
+   - This replaces a flat caller list with "where callers come from".
+4. **Data model panel (next).**
+   - Lists the types, structs, classes, interfaces and schemas the stack touches, with fields added, removed or changed.
+   - Each field links to where it is read and written.
+5. **Tests as evidence (first version).**
+   - **Finding tests:** by file and name patterns and test-framework calls, set in config.
+   - **"Tested by" links:** from following the call graph out from each test function. These are static only, so they are marked *likely*. The tool never runs code.
+   - **Gaps:** changed code that no test reaches is flagged "no test reaches this".
+   - **Spec items** show the tests linked to their code.
+   - The reading path offers a **"tests first"** order.
+   - Importing a coverage report (e.g. lcov) to upgrade links to *certain* is a possible later addition.
+6. **Claimed vs actual (next, agent).**
+   - The agent splits each PR description into claims. Each claim is linked to the nodes that carry it out, or marked "not found in code".
+   - Changes no claim mentions are listed separately.
+   - All of it goes through the grounding validator.
+7. **Explain it back (next, agent).**
+   - The reviewer writes a short summary of what a PR, or the whole stack, does.
+   - The agent checks it against the code and returns points marked *correct*, *wrong* or *missed*, each citing nodes.
+   - This is private, and it directly tests "the one test" (§1).
+8. **"Why is it like this?" (next).**
+   - For any area or symbol, the tool shows recent history from `git log` and `git blame`: commits, messages, authors, dates, and PR numbers (taken from commit messages or the cached `gh` data).
+
 ## 9. First version scope (decided)
 
 **In the first version:**
@@ -269,8 +318,18 @@ A route through the stack the reviewer can follow, or ignore.
 - the suggested reading path
 - PR comments and questions for the agent
 - the MCP endpoint
+- understanding aids (§8.8):
+  1. before / after flow
+  2. change groups
+  3. "how do you get here" paths
+  5. tests as evidence
 
 **Next, after the first version:**
+- understanding aids (§8.8):
+  4. data model panel
+  6. claimed vs actual
+  7. explain it back
+  8. "why is it like this?"
 - precise cross-function data flow (§5.4 level 2), added one language at a time through hand-written flow query files. The first language is the one the reviewer reviews most.
 
 The standard `tags.scm`/`locals.scm` files show definitions and uses, not how values move through assignments or which argument maps to which parameter. That is why level 2 needs a query file for each language, and why it is not in the first version.
@@ -338,6 +397,13 @@ The standard `tags.scm`/`locals.scm` files show definitions and uses, not how va
 - **GitNexus:** non-commercial license.
 - **Joern and CodeQL:** deep data flow for specific languages; could plug in later.
 - **difftastic:** AST-based diffs.
+- **Code-review guides and research behind §8.8:**
+  - Google eng-practices, "Navigating a CL in review": look at the broad view first, then the main part, then the rest.
+  - Bacchelli & Bird, ICSE 2013: understanding the change is reviewers' main challenge.
+  - Pascarella et al., CSCW 2018: reviewers' information needs, including what the code did before.
+  - Barnett et al., ICSE 2015: splitting changesets into groups → change groups.
+  - Spadini et al., ICSE 2019: reviewing tests first → "tests first" order.
+  - Fregnan et al., FSE 2022: file order affects review attention → the reading path.
 - **Anthropic, "How the Claude Code team does code review":**
   - review findings must cite a file and line as evidence
   - severity labels
