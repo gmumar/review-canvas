@@ -74,6 +74,8 @@ export async function indexCommit(repo: Repo, store: Store, rev: string): Promis
   // Parse new blobs; the same blob may appear at several paths.
   const bySha = new Map<string, typeof pending>();
   for (const p of pending) bySha.set(p.blobSha, [...(bySha.get(p.blobSha) ?? []), p]);
+  const parsedBlobs = new Map<string, FileFacts | null>();
+  const newBlobs: { sha: string; lang: LanguageId; facts: FileFacts | null }[] = [];
   if (bySha.size > 0) {
     for await (const { sha, content } of repo.readBlobs([...bySha.keys()])) {
       for (const p of bySha.get(sha) ?? []) {
@@ -82,15 +84,17 @@ export async function indexCommit(repo: Repo, store: Store, rev: string): Promis
           result.skipped++;
           continue;
         }
-        let facts: FileFacts | null = null;
-        if (store.hasBlob(sha)) facts = store.getBlobFacts(sha);
+        let facts: FileFacts | null;
+        if (parsedBlobs.has(sha)) facts = parsedBlobs.get(sha)!;
         else {
+          const loaded = await loadLanguage(p.lang); // load errors propagate, never cached
           try {
-            facts = extractFile(await loadLanguage(p.lang), content.toString('utf8'));
-            store.putBlob(sha, p.lang, facts, 'parsed');
+            facts = extractFile(loaded, content.toString('utf8'));
           } catch {
-            store.putBlob(sha, p.lang, null, 'failed');
+            facts = null;
           }
+          parsedBlobs.set(sha, facts);
+          newBlobs.push({ sha, lang: p.lang, facts });
         }
         if (facts) {
           files.push({ path: p.path, blobSha: sha, lang: p.lang, status: 'parsed' });
@@ -107,8 +111,12 @@ export async function indexCommit(repo: Repo, store: Store, rev: string): Promis
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   inputs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const { edges, unresolved } = resolveGraph(inputs);
-  store.putCommit(commit, files);
-  store.replaceGraph(commit, edges, unresolved);
+  // One transaction; the commit marker is written last so a crash never leaves an empty indexed commit.
+  store.transaction(() => {
+    for (const b of newBlobs) store.putBlob(b.sha, b.lang, b.facts, b.facts ? 'parsed' : 'failed');
+    store.replaceGraph(commit, edges, unresolved);
+    store.putCommit(commit, files);
+  });
   result.symbols = inputs.reduce((n, f) => n + (f.facts?.symbols.length ?? 0), 0);
   result.edges = edges.length;
   return result;

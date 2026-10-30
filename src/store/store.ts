@@ -17,6 +17,7 @@ export interface Store {
   getUnresolved(commit: string): UnresolvedRef[];
   putPrCache(prs: PrMeta[]): void;
   getPrCache(): PrMeta[];
+  transaction<T>(fn: () => T): T;
   close(): void;
 }
 
@@ -43,18 +44,26 @@ export function openStore(dbPath: string): Store {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA synchronous = NORMAL');
   db.exec(SCHEMA);
 
-  const tx = (fn: () => void): void => {
+  let depth = 0;
+  const transaction = <T>(fn: () => T): T => {
+    if (depth > 0) return fn();
     db.exec('BEGIN');
+    depth++;
     try {
-      fn();
+      const out = fn();
       db.exec('COMMIT');
+      return out;
     } catch (err) {
       db.exec('ROLLBACK');
       throw err;
+    } finally {
+      depth--;
     }
   };
+  const tx = (fn: () => void): void => transaction(fn);
 
   return {
     hasBlob: (sha) => db.prepare('SELECT 1 FROM blobs WHERE sha = ?').get(sha) !== undefined,
@@ -116,6 +125,7 @@ export function openStore(dbPath: string): Store {
       const rows = db.prepare('SELECT json FROM pr_cache ORDER BY head_ref').all() as { json: string }[];
       return rows.map((r) => JSON.parse(r.json) as PrMeta);
     },
+    transaction,
     close: () => db.close(),
   };
 }

@@ -83,3 +83,28 @@ test('counts a throwing extractFile as failed', async () => {
   expect(r).toMatchObject({ files: 1, failed: 1, parsed: 0 });
   expect(store.getCommitFiles(r.commit)[0]!.status).toBe('failed');
 });
+
+test('a failed graph write leaves the commit unindexed', async () => {
+  const { fx, store, repo } = await setup();
+  await fx.write('a.py', 'def a():\n    pass\n');
+  await fx.commit('one');
+  const spy = vi.spyOn(store, 'replaceGraph').mockImplementationOnce(() => { throw new Error('disk'); });
+  await expect(indexCommit(repo, store, 'HEAD')).rejects.toThrow('disk');
+  expect(store.hasCommit(await repo.revParse('HEAD'))).toBe(false);
+  spy.mockRestore();
+  const r = await indexCommit(repo, store, 'HEAD');
+  expect(r.parsed).toBe(1);
+  expect(store.hasCommit(r.commit)).toBe(true);
+});
+
+test('language load errors are not cached as failed', async () => {
+  const { fx, store, repo } = await setup();
+  await fx.write('a.py', 'def a():\n    pass\n');
+  const sha = await fx.commit('one');
+  const reg = await import('../../src/lang/registry.ts');
+  vi.spyOn(reg, 'loadLanguage').mockRejectedValueOnce(new Error('wasm'));
+  await expect(indexCommit(repo, store, 'HEAD')).rejects.toThrow('wasm');
+  expect(store.hasCommit(sha)).toBe(false);
+  const r = await indexCommit(repo, store, 'HEAD');
+  expect(r).toMatchObject({ parsed: 1, failed: 0 });
+});
