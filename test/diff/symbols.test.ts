@@ -28,7 +28,7 @@ test('comment-only: comment added', async () => {
 });
 
 test('renamed: same body, same file', async () => {
-  const cs = diffSymbols(await syms('a.py', 'def a():\n    return 1\n'), await syms('a.py', 'def b():\n    return 1\n'));
+  const cs = diffSymbols(await syms('a.py', 'def a():\n    x = compute(1, 2)\n    return x + 1\n'), await syms('a.py', 'def b():\n    x = compute(1, 2)\n    return x + 1\n'));
   expect(cs).toHaveLength(1);
   expect(cs[0]).toMatchObject({ kind: 'renamed', name: 'b', path: 'a.py', baseId: 'sym:a.py#a:function' });
 });
@@ -60,4 +60,32 @@ test('C body-only change is modified', async () => {
     extractFile(c, src).symbols.map((s) => ({ ...s, id: symbolId('a.c', s), path: 'a.c' }));
   const cs = diffSymbols(mk('int f(int x) {\n  return x;\n}\n'), mk('int f(int x) {\n  return x + 1;\n}\n'));
   expect(kinds(cs)).toEqual([['modified', 'f']]);
+});
+
+test('unrelated classes in different files are removed + added, not moved', async () => {
+  const cs = diffSymbols(await syms('a.py', 'class Invoice:\n    pass\n'), await syms('b.py', 'class Shipment:\n    pass\n'));
+  expect(kinds(cs).sort()).toEqual([['added', 'Shipment'], ['removed', 'Invoice']]);
+});
+
+test('trivial same-file functions do not pair as renamed', async () => {
+  const cs = diffSymbols(
+    await syms('a.py', 'class A:\n    def a(self): pass\n'),
+    await syms('a.py', 'class A:\n    def b(self): pass\n'),
+  );
+  expect(kinds(cs).sort()).toEqual([['added', 'b'], ['removed', 'a']]);
+});
+
+test('renamed container with the same children', async () => {
+  const body = '    def m(self):\n        return 1\n    def n(self):\n        return 2\n';
+  const cs = diffSymbols(await syms('a.py', `class Old:\n${body}`), await syms('a.py', `class New:\n${body}`));
+  expect(cs.find((c) => c.name === 'New')).toMatchObject({ kind: 'renamed', baseId: 'sym:a.py#Old:class' });
+});
+
+test('container with different children is not a rename', async () => {
+  const cs = diffSymbols(
+    await syms('a.py', 'class Old:\n    def m(self):\n        return 1\n'),
+    await syms('a.py', 'class New:\n    def z(self):\n        return 1\n'),
+  );
+  expect(cs.find((c) => c.name === 'New')?.kind).toBe('added');
+  expect(cs.find((c) => c.name === 'Old')?.kind).toBe('removed');
 });

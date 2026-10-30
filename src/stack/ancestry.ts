@@ -4,7 +4,12 @@ export interface AncestryLayer { branch: string; headSha: string; commits: strin
 
 const stripOrigin = (name: string): string => name.replace(/^origin\//, '');
 
-export async function resolveRef(repo: Repo, branch: string): Promise<string> {
+export interface RefOptions { preferRemote?: boolean }
+
+export async function resolveRef(repo: Repo, branch: string, opts?: RefOptions): Promise<string> {
+  if (opts?.preferRemote && !branch.startsWith('origin/') && (await repo.refExists(`origin/${branch}`))) {
+    return `origin/${branch}`;
+  }
   if (await repo.refExists(branch)) return branch;
   if (await repo.refExists(`origin/${branch}`)) return `origin/${branch}`;
   throw new Error(`branch not found: ${branch}`);
@@ -17,11 +22,13 @@ export async function defaultBase(repo: Repo): Promise<string> {
   throw new Error('no base branch found; pass --base');
 }
 
-export async function detectStackFromAncestry(repo: Repo, top: string, base: string): Promise<AncestryLayer[]> {
+export async function detectStackFromAncestry(
+  repo: Repo, top: string, base: string, opts?: RefOptions,
+): Promise<AncestryLayer[]> {
   const topName = stripOrigin(top);
   const baseName = stripOrigin(base);
-  const topRef = await resolveRef(repo, top);
-  const baseRef = await resolveRef(repo, base);
+  const topRef = await resolveRef(repo, top, opts);
+  const baseRef = await resolveRef(repo, base, opts);
   if (topName === baseName || (await repo.revParse(topRef)) === (await repo.revParse(baseRef))) {
     throw new Error('top branch is the base branch');
   }

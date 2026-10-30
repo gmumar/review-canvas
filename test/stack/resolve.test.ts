@@ -58,3 +58,24 @@ test('diffBaseSha is the parent head for a rebased stack', async () => {
     expect(s.layers[1].parentBranch).toBe('feat-1');
   } finally { await r.cleanup(); }
 });
+
+test('partial github chain (bottom PR missing) falls back to ancestry', async () => {
+  const { r, repo, ancestry } = await setup();
+  try {
+    const prs = [pr(2, 'feat-2', 'feat-1'), pr(3, 'feat-3', 'feat-2')];
+    const s = await resolveStack(repo, { top: 'feat-3', base: 'main', ancestry, prs });
+    expect(s.source).toBe('ancestry');
+    expect(s.layers).toHaveLength(3);
+    expect(s.layers.map(l => l.pr?.number ?? null)).toEqual([null, 2, 3]);
+  } finally { await r.cleanup(); }
+});
+
+test('origin/ prefix is ignored when comparing base names', async () => {
+  const { r, repo, ancestry } = await setup();
+  try {
+    const prs = [pr(1, 'feat-1', 'origin/main'), pr(2, 'feat-2', 'origin/feat-1'), pr(3, 'feat-3', 'feat-2')];
+    const s = await resolveStack(repo, { top: 'feat-3', base: 'main', ancestry, prs });
+    expect(s.source).toBe('github');
+    expect(s.layers.map(l => l.commentMode)).toEqual(['stacked', 'stacked', 'stacked']);
+  } finally { await r.cleanup(); }
+});

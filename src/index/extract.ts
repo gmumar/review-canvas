@@ -14,7 +14,7 @@ interface Def {
 }
 
 /** Bump when extraction output (symbols, hashes, refs) changes; stale caches are dropped. */
-export const EXTRACTOR_VERSION = 2;
+export const EXTRACTOR_VERSION = 3;
 
 const sha1 = (s: string): string => createHash('sha1').update(s).digest('hex');
 const posKey = (n: Parser.SyntaxNode): string =>
@@ -96,6 +96,7 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
       textHash: sha1(def.node.text),
       tokensHash: sha1(all.join(' ')),
       codeHash: sha1(code.join(' ')),
+      codeTokens: code.length,
     });
     stack.push({ def, index: symbols.length - 1, qualifiedName });
   }

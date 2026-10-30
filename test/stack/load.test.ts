@@ -1,0 +1,60 @@
+import { execFile } from 'node:child_process';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { promisify } from 'node:util';
+import { expect, test } from 'vitest';
+import { openRepo } from '../../src/git/repo.ts';
+import { openStore } from '../../src/store/store.ts';
+import { loadStack } from '../../src/stack/load.ts';
+import type { PrMeta } from '../../src/graph/types.ts';
+import { makeRepo } from '../helpers/repo.ts';
+import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
+
+const run = promisify(execFile);
+const pr = (number: number, head: string, base: string): PrMeta =>
+  ({ number, title: `t${number}`, body: '', url: `u${number}`, headRefName: head, baseRefName: base });
+const failingGh = async (): Promise<string> => { throw new Error('offline'); };
+
+test('falls back to cached PRs with a note carrying the fetch time', async () => {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    store.putPrCache([pr(1, 'feat-1', 'main'), pr(2, 'feat-2', 'feat-1'), pr(3, 'feat-3', 'feat-2')]);
+    const time = store.getPrCacheTime()!;
+    const report = await loadStack(await openRepo(r.dir), store, { top: 'feat-3', fetch: false, gh: failingGh });
+    expect(report.notes).toContain(`PR data from cache (fetched ${time})`);
+    expect(report.layers.map(l => l.pr?.number)).toEqual([1, 2, 3]);
+  } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
+}, 60000);
+
+test('fetch refreshes the stack from origin and notes the divergence', async () => {
+  const r = await makeRepo();
+  const clone = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-clone-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    await r.write('base.txt', 'base\n'); await r.commit('base');
+    await r.git('checkout', '-q', '-b', 'feat-1'); await r.write('a.py', 'def a(): pass\n'); await r.commit('f1');
+    await r.git('checkout', '-q', '-b', 'feat-2'); await r.write('b.py', 'def b(): pass\n'); await r.commit('f2');
+    await r.checkout('main');
+    await run('git', ['clone', '-q', r.dir, clone]);
+    for (const b of ['feat-1', 'feat-2']) await run('git', ['-C', clone, 'branch', b, `origin/${b}`]);
+
+    await r.checkout('feat-2');
+    await r.write('b.py', 'def b(): return 2\n');
+    const remoteSha = await r.commit('f2 advanced');
+
+    const prs = [pr(1, 'feat-1', 'main'), pr(2, 'feat-2', 'feat-1')];
+    const gh = async (): Promise<string> => JSON.stringify(prs);
+    const report = await loadStack(await openRepo(clone), store, { top: 'feat-2', fetch: true, gh });
+    expect(report.layers.map(l => l.branch)).toEqual(['feat-1', 'feat-2']);
+    expect(report.layers[1].headSha).toBe(remoteSha);
+    expect(report.notes).toContain('local feat-2 differs from origin; using origin');
+    expect(report.notes).not.toContain('fetch failed; using local branches');
+  } finally {
+    store.close(); await r.cleanup();
+    await fs.rm(clone, { recursive: true, force: true }); await fs.rm(tmp, { recursive: true, force: true });
+  }
+}, 60000);

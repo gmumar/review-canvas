@@ -26,7 +26,7 @@ describe('store', () => {
     const facts: FileFacts = {
       symbols: [{
         name: 'f', qualifiedName: 'f', kind: 'function', ordinal: 0, startLine: 1, endLine: 3,
-        hasChildren: false, textHash: 'a', tokensHash: 'b', codeHash: 'c',
+        hasChildren: false, textHash: 'a', tokensHash: 'b', codeHash: 'c', codeTokens: 3,
       }],
       refs: [{ name: 'g', kind: 'call', line: 2, enclosing: 0 }],
       imports: [{ source: './x', line: 1 }],

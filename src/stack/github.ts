@@ -41,13 +41,14 @@ export async function fetchOpenPrs(gh: GhRunner): Promise<PrMeta[] | null> {
 export function githubChain(prs: PrMeta[], top: string, base: string): PrMeta[] {
   const chain: PrMeta[] = [];
   const seen = new Set<string>();
-  let cur = top;
-  while (cur !== base && !seen.has(cur)) {
+  const baseName = base.replace(/^origin\//, '');
+  let cur = top.replace(/^origin\//, '');
+  while (cur !== baseName && !seen.has(cur)) {
     seen.add(cur);
     const pr = prs.find(p => p.headRefName === cur);
     if (!pr) break;
     chain.push(pr);
-    cur = pr.baseRefName;
+    cur = pr.baseRefName.replace(/^origin\//, '');
   }
   return chain.reverse();
 }

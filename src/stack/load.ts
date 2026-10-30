@@ -4,8 +4,10 @@ import type { PrMeta } from '../graph/types.ts';
 import { getSymbols, indexCommit } from '../index/indexer.ts';
 import { diffSymbols, type SymbolChange } from '../diff/symbols.ts';
 import { defaultBase, detectStackFromAncestry } from './ancestry.ts';
-import { fetchOpenPrs, githubChain, type GhRunner } from './github.ts';
+import { fetchOpenPrs, type GhRunner } from './github.ts';
 import { resolveStack, type Stack, type StackLayer } from './resolve.ts';
+
+const MAX_FETCH_BRANCHES = 50;
 
 export interface StackReport {
   base: { branch: string; sha: string };
@@ -29,17 +31,31 @@ export async function loadStack(
   } else {
     const cached = store.getPrCache();
     prs = cached.length > 0 ? cached : null;
+    if (prs !== null) extraNotes.push(`PR data from cache (fetched ${store.getPrCacheTime()})`);
   }
 
+  let fetched = false;
   const base = opts.base ?? (await defaultBase(repo));
 
   if (opts.fetch && prs !== null) {
-    const branches = githubChain(prs, opts.top, base).map(p => p.headRefName);
-    if (!(await repo.fetch('origin', branches))) extraNotes.push('fetch failed; using local branches');
+    const heads = [...new Set(prs.map(p => p.headRefName))].slice(0, MAX_FETCH_BRANCHES);
+    const baseName = base.replace(/^origin\//, '');
+    if (await repo.refExists(`origin/${baseName}`)) heads.push(baseName);
+    if (await repo.fetch('origin', [...new Set(heads)])) fetched = true;
+    else extraNotes.push('fetch failed; using local branches');
   }
 
-  const ancestry = await detectStackFromAncestry(repo, opts.top, base);
-  const stack = await resolveStack(repo, { top: opts.top, base, ancestry, prs });
+  const refOpts = { preferRemote: fetched };
+  const ancestry = await detectStackFromAncestry(repo, opts.top, base, refOpts);
+  const stack = await resolveStack(repo, { top: opts.top, base, ancestry, prs, ...refOpts });
+  if (fetched) {
+    for (const l of stack.layers) {
+      if (!(await repo.refExists(l.branch)) || !(await repo.refExists(`origin/${l.branch}`))) continue;
+      if ((await repo.revParse(l.branch)) !== (await repo.revParse(`origin/${l.branch}`))) {
+        extraNotes.push(`local ${l.branch} differs from origin; using origin`);
+      }
+    }
+  }
 
   await indexCommit(repo, store, stack.baseSha);
   for (const l of stack.layers) {

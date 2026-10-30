@@ -10,6 +10,7 @@ export interface SymbolFact {
   textHash: string;   // sha1(node.text)
   tokensHash: string; // sha1 of own leaf tokens incl. comments, joined by ' '
   codeHash: string;   // sha1 of own leaf tokens excl. comments
+  codeTokens: number; // count of own non-comment leaf tokens, name excluded
 }
 export interface RefFact { name: string; kind: 'call' | 'type' | 'class' | 'implementation'; line: number; enclosing: number | null } // index into symbols
 export interface ImportFact { source: string; line: number } // quotes and <> stripped
