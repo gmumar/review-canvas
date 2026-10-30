@@ -49,3 +49,13 @@ test('c relative then suffix', () => {
   expect(resolveImport('src/a.c', 'c', 'util/u.h', S('include/util/u.h'))).toEqual({ target: 'file:include/util/u.h', trust: 'likely' });
   expect(resolveImport('src/a.c', 'c', 'stdio.h', S())).toBeNull();
 });
+test('ts ESM .js specifier maps to .ts/.tsx/.mts', () => {
+  expect(resolveImport('src/a.ts', 'typescript', './b.js', S('src/b.ts'))).toEqual({ target: 'file:src/b.ts', trust: 'certain' });
+  expect(resolveImport('src/a.ts', 'typescript', './b.jsx', S('src/b.tsx'))).toEqual({ target: 'file:src/b.tsx', trust: 'certain' });
+  expect(resolveImport('src/a.ts', 'typescript', './b.mjs', S('src/b.mts'))).toEqual({ target: 'file:src/b.mts', trust: 'certain' });
+  expect(resolveImport('src/a.ts', 'typescript', './b.js', S('src/c.ts'))).toBeNull();
+});
+test('python relative import above root is null', () => {
+  expect(resolveImport('pkg/m.py', 'python', '...util', S('util.py'))).toBeNull();
+  expect(resolveImport('pkg/m.py', 'python', '..util', S('util.py'))).toEqual({ target: 'file:util.py', trust: 'certain' });
+});

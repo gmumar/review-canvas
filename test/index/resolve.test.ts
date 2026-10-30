@@ -14,7 +14,7 @@ const has = (r: { edges: any[] }, src: string, dst: string, kind: string, trust?
 
 test('same-file call is certain', async () => {
   const r = resolveGraph([await mk('m.py', 'def a():\n    b()\n\ndef b():\n    pass\n')]);
-  expect(r.edges).toContainEqual({ src: 'sym:m.py#a:function', dst: 'sym:m.py#b:function', kind: 'calls', trust: 'certain', source: 'rule' });
+  expect(r.edges).toContainEqual({ src: 'sym:m.py#a:function', dst: 'sym:m.py#b:function', kind: 'calls', trust: 'certain', source: 'ast' });
 });
 
 test('cross-file call via import is likely', async () => {
@@ -65,6 +65,7 @@ test('no cross-family edges', async () => {
 test('no self edges and no duplicates', async () => {
   const r = resolveGraph([await mk('m.py', 'def a():\n    a()\n\ndef c():\n    b()\n    b()\n\ndef b():\n    pass\n')]);
   expect(r.edges.some((e) => e.src === e.dst)).toBe(false);
+  expect(r.unresolved).toEqual([]);
   const keys = r.edges.map((e) => `${e.src}|${e.dst}|${e.kind}`);
   expect(new Set(keys).size).toBe(keys.length);
 });

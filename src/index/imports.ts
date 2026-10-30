@@ -25,15 +25,34 @@ function join(...parts: string[]): string | null {
   return out.join('/');
 }
 
-function uniqueSuffix(suffix: string, paths: ReadonlySet<string>): string | null {
-  let found: string | null = null;
+interface PathIndex {
+  suffixes: Map<string, string[]>;
+  goDirs: Set<string>;
+}
+const indexCache = new WeakMap<ReadonlySet<string>, PathIndex>();
+
+function indexFor(paths: ReadonlySet<string>): PathIndex {
+  let idx = indexCache.get(paths);
+  if (idx) return idx;
+  idx = { suffixes: new Map(), goDirs: new Set() };
   for (const p of paths) {
-    if (p === suffix || p.endsWith('/' + suffix)) {
-      if (found !== null) return null;
-      found = p;
-    }
+    let i = -1;
+    do {
+      const key = p.slice(i + 1);
+      const list = idx.suffixes.get(key);
+      if (list) list.push(p);
+      else idx.suffixes.set(key, [p]);
+      i = p.indexOf('/', i + 1);
+    } while (i >= 0);
+    if (p.endsWith('.go')) idx.goDirs.add(dirname(p));
   }
-  return found;
+  indexCache.set(paths, idx);
+  return idx;
+}
+
+function uniqueSuffix(suffix: string, paths: ReadonlySet<string>): string | null {
+  const list = indexFor(paths).suffixes.get(suffix);
+  return list && list.length === 1 ? list[0]! : null;
 }
 
 const certain = (p: string): ResolvedImport => ({ target: fileId(p), trust: 'certain' });
@@ -44,6 +63,11 @@ function resolveJs(from: string, source: string, paths: ReadonlySet<string>): Re
   const base = join(dirname(from), source);
   if (base === null) return null;
   const candidates = [base, ...JS_EXTS.map((e) => base + e), ...JS_EXTS.map((e) => `${base}/index${e}`)];
+  const m = /^(.*)\.(js|jsx|mjs|cjs)$/.exec(base);
+  if (m) {
+    const tsExts: Record<string, string[]> = { js: ['.ts', '.tsx'], jsx: ['.tsx'], mjs: ['.mts'], cjs: ['.cts'] };
+    for (const e of tsExts[m[2]!]!) candidates.push(m[1]! + e);
+  }
   const hit = candidates.find((c) => c !== '' && paths.has(c));
   return hit ? certain(hit) : null;
 }
@@ -54,7 +78,10 @@ function resolvePython(from: string, source: string, paths: ReadonlySet<string>)
   if (segs.length === 0) return null;
   if (dots > 0) {
     let dir = dirname(from);
-    for (let i = 1; i < dots; i++) dir = dirname(dir);
+    for (let i = 1; i < dots; i++) {
+      if (dir === '') return null;
+      dir = dirname(dir);
+    }
     const p = join(dir, segs.join('/'));
     if (p === null) return null;
     const hit = [`${p}.py`, `${p}/__init__.py`].find((c) => paths.has(c));
@@ -68,8 +95,7 @@ function resolvePython(from: string, source: string, paths: ReadonlySet<string>)
 }
 
 function resolveGo(source: string, paths: ReadonlySet<string>): ResolvedImport | null {
-  const dirs = new Set<string>();
-  for (const p of paths) if (p.endsWith('.go')) dirs.add(dirname(p));
+  const dirs = indexFor(paths).goDirs;
   const segs = source.split('/').filter(Boolean);
   for (let i = 0; i < segs.length; i++) {
     const d = segs.slice(i).join('/');

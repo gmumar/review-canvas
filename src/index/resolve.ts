@@ -109,7 +109,7 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
       const cands = names?.get(ref.name) ?? [];
       const same = cands.filter((c) => c.path === f.path);
       if (same.length === 1) {
-        add(src, same[0]!.id, kind, 'certain', 'rule');
+        add(src, same[0]!.id, kind, 'certain', 'ast');
         continue;
       }
       if (same.length >= 2) {
