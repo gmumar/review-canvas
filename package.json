@@ -1,0 +1,19 @@
+{
+  "name": "review-canvas",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "bin": { "review-canvas": "bin/review-canvas.mjs" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc" },
+  "dependencies": {
+    "web-tree-sitter": "0.22.6",
+    "tree-sitter-wasms": "0.1.13",
+    "commander": "14.0.3"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "3.2.7",
+    "@types/node": "24.19.2"
+  }
+}

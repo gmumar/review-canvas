@@ -1,0 +1,129 @@
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const MAX_BUFFER = 256 * 1024 * 1024;
+
+export type TreeEntry = { path: string; blobSha: string; size: number };
+export type RefInfo = { name: string; sha: string; remote: boolean };
+
+export interface Repo {
+  dir: string;
+  revParse(rev: string): Promise<string>;
+  mergeBase(a: string, b: string): Promise<string>;
+  listTree(commit: string): Promise<TreeEntry[]>;
+  readBlobs(shas: string[]): AsyncIterable<{ sha: string; content: Buffer }>;
+  firstParentRange(from: string, to: string): Promise<string[]>;
+  listRefs(): Promise<RefInfo[]>;
+  refExists(ref: string): Promise<boolean>;
+  fetch(remote: string, branches: string[]): Promise<boolean>;
+}
+
+export async function openRepo(dir: string): Promise<Repo> {
+  const git = async (...args: string[]): Promise<string> => {
+    const { stdout } = await run('git', ['-C', dir, ...args], { maxBuffer: MAX_BUFFER });
+    return stdout;
+  };
+
+  try {
+    await git('rev-parse', '--git-dir');
+  } catch {
+    throw new Error(`not a git repository: ${dir}`);
+  }
+
+  const lines = (out: string): string[] => out.split('\n').filter(l => l !== '');
+
+  return {
+    dir,
+    async revParse(rev) {
+      return (await git('rev-parse', '--verify', `${rev}^{commit}`)).trim();
+    },
+    async mergeBase(a, b) {
+      return (await git('merge-base', a, b)).trim();
+    },
+    async listTree(commit) {
+      const out = await git('ls-tree', '-r', '-l', '-z', commit);
+      const entries: TreeEntry[] = [];
+      for (const rec of out.split('\0')) {
+        if (rec === '') continue;
+        // "<mode> <type> <sha> <size>\t<path>"
+        const tab = rec.indexOf('\t');
+        const [, type, sha, size] = rec.slice(0, tab).split(/\s+/);
+        if (type !== 'blob') continue;
+        entries.push({ path: rec.slice(tab + 1), blobSha: sha, size: Number(size) });
+      }
+      return entries;
+    },
+    async *readBlobs(shas) {
+      if (shas.length === 0) return;
+      const child = spawn('git', ['-C', dir, 'cat-file', '--batch'], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', d => { stderr += d; });
+      child.stdin.on('error', () => {});
+      child.stdin.end(shas.join('\n') + '\n');
+
+      let buf: Buffer = Buffer.alloc(0);
+      const iter = child.stdout[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+      let ended = false;
+      const fill = async (): Promise<boolean> => {
+        if (ended) return false;
+        const r = await iter.next();
+        if (r.done) { ended = true; return false; }
+        buf = buf.length === 0 ? r.value : Buffer.concat([buf, r.value]);
+        return true;
+      };
+      try {
+        for (let i = 0; i < shas.length; i++) {
+          let nl: number;
+          while ((nl = buf.indexOf(0x0a)) === -1) {
+            if (!(await fill())) throw new Error(`git cat-file ended early: ${stderr.trim()}`);
+          }
+          const header = buf.subarray(0, nl).toString();
+          const parts = header.split(' ');
+          if (parts[1] === 'missing') throw new Error(`missing object: ${parts[0]}`);
+          const size = Number(parts[2]);
+          const need = nl + 1 + size + 1;
+          while (buf.length < need) {
+            if (!(await fill())) throw new Error(`git cat-file ended early: ${stderr.trim()}`);
+          }
+          const content = Buffer.from(buf.subarray(nl + 1, nl + 1 + size));
+          buf = buf.subarray(need);
+          yield { sha: parts[0], content };
+        }
+      } finally {
+        child.kill();
+      }
+    },
+    async firstParentRange(from, to) {
+      return lines(await git('rev-list', '--first-parent', '--reverse', `${from}..${to}`));
+    },
+    async listRefs() {
+      const out = await git('for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads', 'refs/remotes');
+      const refs: RefInfo[] = [];
+      for (const line of lines(out)) {
+        const [full, sha] = line.split('\0');
+        const remote = full.startsWith('refs/remotes/');
+        const name = full.replace(/^refs\/(heads|remotes)\//, '');
+        if (remote && name.endsWith('/HEAD')) continue;
+        refs.push({ name, sha, remote });
+      }
+      return refs;
+    },
+    async refExists(ref) {
+      try {
+        await git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async fetch(remote, branches) {
+      try {
+        await git('fetch', '--quiet', remote, ...branches);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
