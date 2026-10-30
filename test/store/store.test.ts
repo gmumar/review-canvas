@@ -81,3 +81,18 @@ describe('storePathFor', () => {
     expect(p).toMatch(/\/[0-9a-f]{16}\/graph\.sqlite$/);
   });
 });
+
+describe('extractor version', () => {
+  it('drops cached blobs when the extractor version changes', () => {
+    const path = join(dir, 'ver.sqlite');
+    const a = openStore(path, { extractorVersion: 1 });
+    a.putBlob('b1', 'python', { symbols: [], refs: [], imports: [] }, 'parsed');
+    a.close();
+    const same = openStore(path, { extractorVersion: 1 });
+    expect(same.hasBlob('b1')).toBe(true);
+    same.close();
+    const b = openStore(path, { extractorVersion: 2 });
+    expect(b.hasBlob('b1')).toBe(false);
+    b.close();
+  });
+});

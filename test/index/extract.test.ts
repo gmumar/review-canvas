@@ -74,3 +74,14 @@ test('renamed definition keeps codeHash and tokensHash', async () => {
   expect(a.tokensHash).toBe(b.tokensHash);
   expect(a.textHash).not.toBe(b.textHash);
 });
+
+test('C function definition spans the whole body, once', async () => {
+  const c = await loadLanguage('c');
+  const src = 'int f(int x) {\n  return g(x);\n}\n';
+  const f = extractFile(c, src);
+  const fs = f.symbols.filter((s) => s.name === 'f');
+  expect(fs).toHaveLength(1);
+  expect(fs[0]).toMatchObject({ startLine: 1, endLine: 3, ordinal: 1 });
+  const g = f.refs.find((r) => r.name === 'g');
+  expect(g?.enclosing).toBe(f.symbols.indexOf(fs[0]));
+});

@@ -53,3 +53,11 @@ test('container not modified when only a child changed', async () => {
   expect(kinds(cs)).toEqual([['modified', 'm']]);
   expect(cs[0].qualifiedName).toBe('A.m');
 });
+
+test('C body-only change is modified', async () => {
+  const c = await loadLanguage('c');
+  const mk = (src: string): GraphSymbol[] =>
+    extractFile(c, src).symbols.map((s) => ({ ...s, id: symbolId('a.c', s), path: 'a.c' }));
+  const cs = diffSymbols(mk('int f(int x) {\n  return x;\n}\n'), mk('int f(int x) {\n  return x + 1;\n}\n'));
+  expect(kinds(cs)).toEqual([['modified', 'f']]);
+});

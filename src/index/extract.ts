@@ -13,6 +13,9 @@ interface Def {
   kind: SymbolKind;
 }
 
+/** Bump when extraction output (symbols, hashes, refs) changes; stale caches are dropped. */
+export const EXTRACTOR_VERSION = 2;
+
 const sha1 = (s: string): string => createHash('sha1').update(s).digest('hex');
 const posKey = (n: Parser.SyntaxNode): string =>
   `${n.startPosition.row}:${n.startPosition.column}-${n.endPosition.row}:${n.endPosition.column}`;
@@ -40,8 +43,13 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
       if (c.name.startsWith('definition.')) {
         const k = c.name.slice('definition.'.length);
         if (!SYMBOL_KINDS.has(k)) continue;
-        const key = posKey(c.node);
-        if (!defsByKey.has(key)) defsByKey.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: k as SymbolKind });
+        // Dedupe by name node; the widest definition wins (e.g. C: whole function over bare declarator).
+        const key = posKey(nameCap.node);
+        const prev = defsByKey.get(key);
+        const width = c.node.endIndex - c.node.startIndex;
+        if (!prev || width > prev.node.endIndex - prev.node.startIndex) {
+          defsByKey.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: k as SymbolKind });
+        }
       } else if (c.name.startsWith('reference.')) {
         const k = c.name.slice('reference.'.length);
         if (!REF_KINDS.has(k)) continue;

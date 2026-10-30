@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { openRepo } from '../git/repo.ts';
+import { EXTRACTOR_VERSION } from '../index/extract.ts';
 import { indexCommit } from '../index/indexer.ts';
 import { openStore } from '../store/store.ts';
 import { storePathFor } from '../store/location.ts';
@@ -13,7 +14,7 @@ program
   .option('--repo <dir>', 'repository directory', process.cwd())
   .action(async (opts: { rev: string; repo: string }) => {
     const repo = await openRepo(opts.repo);
-    const store = openStore(await storePathFor(repo.dir));
+    const store = openStore(await storePathFor(repo.dir), { extractorVersion: EXTRACTOR_VERSION });
     try {
       console.log(JSON.stringify(await indexCommit(repo, store, opts.rev)));
     } finally {

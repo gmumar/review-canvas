@@ -37,15 +37,32 @@ CREATE TABLE IF NOT EXISTS unresolved (
   commit_sha TEXT NOT NULL, src TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS unresolved_commit ON unresolved (commit_sha);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_cache (head_ref TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
 `;
 
-export function openStore(dbPath: string): Store {
+export function openStore(dbPath: string, opts?: { extractorVersion?: number }): Store {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec(SCHEMA);
+  if (opts?.extractorVersion !== undefined) {
+    const want = String(opts.extractorVersion);
+    const row = db.prepare("SELECT value FROM meta WHERE key = 'extractor_version'").get() as { value: string } | undefined;
+    if (row?.value !== want) {
+      // Cached facts were produced by a different extractor: drop everything derived from them (PR cache is kept).
+      db.exec('BEGIN');
+      try {
+        for (const t of ['blobs', 'commits', 'commit_files', 'edges', 'unresolved']) db.exec(`DELETE FROM ${t}`);
+        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('extractor_version', ?)").run(want);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+  }
 
   let depth = 0;
   const transaction = <T>(fn: () => T): T => {
