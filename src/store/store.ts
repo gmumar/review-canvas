@@ -1,0 +1,121 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type {
+  CommitFile, Edge, EdgeKind, FileFacts, LanguageId, PrMeta, UnresolvedRef,
+} from '../graph/types.ts';
+
+export interface Store {
+  hasBlob(sha: string): boolean;
+  putBlob(sha: string, lang: LanguageId | null, facts: FileFacts | null, status: CommitFile['status']): void;
+  getBlobFacts(sha: string): FileFacts | null;
+  hasCommit(sha: string): boolean;
+  putCommit(sha: string, files: CommitFile[]): void;
+  getCommitFiles(sha: string): CommitFile[];
+  replaceGraph(commit: string, edges: Edge[], unresolved: UnresolvedRef[]): void;
+  getEdges(commit: string, filter?: { kind?: EdgeKind; src?: string; dst?: string }): Edge[];
+  getUnresolved(commit: string): UnresolvedRef[];
+  putPrCache(prs: PrMeta[]): void;
+  getPrCache(): PrMeta[];
+  close(): void;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS blobs (sha TEXT PRIMARY KEY, lang TEXT, status TEXT NOT NULL, facts_json TEXT);
+CREATE TABLE IF NOT EXISTS commits (sha TEXT PRIMARY KEY, indexed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS commit_files (
+  commit_sha TEXT NOT NULL, path TEXT NOT NULL, blob_sha TEXT NOT NULL, lang TEXT, status TEXT NOT NULL,
+  PRIMARY KEY (commit_sha, path)
+);
+CREATE TABLE IF NOT EXISTS edges (
+  commit_sha TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL, trust TEXT NOT NULL, source TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS edges_src ON edges (commit_sha, src);
+CREATE INDEX IF NOT EXISTS edges_dst ON edges (commit_sha, dst);
+CREATE TABLE IF NOT EXISTS unresolved (
+  commit_sha TEXT NOT NULL, src TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS unresolved_commit ON unresolved (commit_sha);
+CREATE TABLE IF NOT EXISTS pr_cache (head_ref TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+`;
+
+export function openStore(dbPath: string): Store {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec(SCHEMA);
+
+  const tx = (fn: () => void): void => {
+    db.exec('BEGIN');
+    try {
+      fn();
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  };
+
+  return {
+    hasBlob: (sha) => db.prepare('SELECT 1 FROM blobs WHERE sha = ?').get(sha) !== undefined,
+    putBlob(sha, lang, facts, status) {
+      tx(() => {
+        db.prepare('INSERT OR REPLACE INTO blobs (sha, lang, status, facts_json) VALUES (?, ?, ?, ?)')
+          .run(sha, lang, status, facts ? JSON.stringify(facts) : null);
+      });
+    },
+    getBlobFacts(sha) {
+      const row = db.prepare('SELECT facts_json FROM blobs WHERE sha = ?').get(sha) as { facts_json: string | null } | undefined;
+      return row?.facts_json ? (JSON.parse(row.facts_json) as FileFacts) : null;
+    },
+    hasCommit: (sha) => db.prepare('SELECT 1 FROM commits WHERE sha = ?').get(sha) !== undefined,
+    putCommit(sha, files) {
+      tx(() => {
+        db.prepare('DELETE FROM commit_files WHERE commit_sha = ?').run(sha);
+        const ins = db.prepare('INSERT INTO commit_files (commit_sha, path, blob_sha, lang, status) VALUES (?, ?, ?, ?, ?)');
+        for (const f of files) ins.run(sha, f.path, f.blobSha, f.lang, f.status);
+        db.prepare('INSERT OR REPLACE INTO commits (sha, indexed_at) VALUES (?, ?)').run(sha, Date.now());
+      });
+    },
+    getCommitFiles(sha) {
+      const rows = db.prepare('SELECT path, blob_sha, lang, status FROM commit_files WHERE commit_sha = ? ORDER BY path').all(sha) as
+        { path: string; blob_sha: string; lang: LanguageId | null; status: CommitFile['status'] }[];
+      return rows.map((r) => ({ path: r.path, blobSha: r.blob_sha, lang: r.lang, status: r.status }));
+    },
+    replaceGraph(commit, edges, unresolved) {
+      tx(() => {
+        db.prepare('DELETE FROM edges WHERE commit_sha = ?').run(commit);
+        db.prepare('DELETE FROM unresolved WHERE commit_sha = ?').run(commit);
+        const insE = db.prepare('INSERT INTO edges (commit_sha, src, dst, kind, trust, source) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const e of edges) insE.run(commit, e.src, e.dst, e.kind, e.trust, e.source);
+        const insU = db.prepare('INSERT INTO unresolved (commit_sha, src, name, kind, path, line) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const u of unresolved) insU.run(commit, u.src, u.name, u.kind, u.path, u.line);
+      });
+    },
+    getEdges(commit, filter) {
+      const where = ['commit_sha = ?'];
+      const params: string[] = [commit];
+      if (filter?.kind !== undefined) { where.push('kind = ?'); params.push(filter.kind); }
+      if (filter?.src !== undefined) { where.push('src = ?'); params.push(filter.src); }
+      if (filter?.dst !== undefined) { where.push('dst = ?'); params.push(filter.dst); }
+      return db.prepare(`SELECT src, dst, kind, trust, source FROM edges WHERE ${where.join(' AND ')} ORDER BY rowid`)
+        .all(...params) as unknown as Edge[];
+    },
+    getUnresolved(commit) {
+      return db.prepare('SELECT src, name, kind, path, line FROM unresolved WHERE commit_sha = ? ORDER BY rowid')
+        .all(commit) as unknown as UnresolvedRef[];
+    },
+    putPrCache(prs) {
+      tx(() => {
+        const ins = db.prepare('INSERT OR REPLACE INTO pr_cache (head_ref, json, fetched_at) VALUES (?, ?, ?)');
+        const now = Date.now();
+        for (const pr of prs) ins.run(pr.headRefName, JSON.stringify(pr), now);
+      });
+    },
+    getPrCache() {
+      const rows = db.prepare('SELECT json FROM pr_cache ORDER BY head_ref').all() as { json: string }[];
+      return rows.map((r) => JSON.parse(r.json) as PrMeta);
+    },
+    close: () => db.close(),
+  };
+}
