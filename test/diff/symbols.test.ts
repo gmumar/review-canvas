@@ -1,0 +1,55 @@
+import { expect, test } from 'vitest';
+import { diffSymbols } from '../../src/diff/symbols.ts';
+import { extractFile } from '../../src/index/extract.ts';
+import { symbolId } from '../../src/index/ids.ts';
+import { loadLanguage } from '../../src/lang/registry.ts';
+import type { GraphSymbol } from '../../src/graph/types.ts';
+
+async function syms(path: string, source: string): Promise<GraphSymbol[]> {
+  const f = extractFile(await loadLanguage('python'), source);
+  return f.symbols.map((s) => ({ ...s, id: symbolId(path, s), path }));
+}
+
+const kinds = (cs: ReturnType<typeof diffSymbols>) => cs.map((c) => [c.kind, c.name]);
+
+test('modified: function body changed', async () => {
+  const cs = diffSymbols(await syms('a.py', 'def f():\n    return 1\n'), await syms('a.py', 'def f():\n    return 2\n'));
+  expect(kinds(cs)).toEqual([['modified', 'f']]);
+});
+
+test('format-only: whitespace only', async () => {
+  const cs = diffSymbols(await syms('a.py', 'def f(a,b):\n    return a+b\n'), await syms('a.py', 'def f(a, b):\n    return a + b\n'));
+  expect(kinds(cs)).toEqual([['format-only', 'f']]);
+});
+
+test('comment-only: comment added', async () => {
+  const cs = diffSymbols(await syms('a.py', 'def f():\n    return 1\n'), await syms('a.py', 'def f():\n    # hi\n    return 1\n'));
+  expect(kinds(cs)).toEqual([['comment-only', 'f']]);
+});
+
+test('renamed: same body, same file', async () => {
+  const cs = diffSymbols(await syms('a.py', 'def a():\n    return 1\n'), await syms('a.py', 'def b():\n    return 1\n'));
+  expect(cs).toHaveLength(1);
+  expect(cs[0]).toMatchObject({ kind: 'renamed', name: 'b', path: 'a.py', baseId: 'sym:a.py#a:function' });
+});
+
+test('moved: same function in another file', async () => {
+  const cs = diffSymbols(await syms('x.py', 'def f():\n    return 1\n'), await syms('y.py', 'def f():\n    return 1\n'));
+  expect(cs).toHaveLength(1);
+  expect(cs[0]).toMatchObject({ kind: 'moved', path: 'y.py', basePath: 'x.py', baseId: 'sym:x.py#f:function' });
+});
+
+test('added and removed', async () => {
+  const base = await syms('a.py', 'def f():\n    return 1\n');
+  const head = await syms('a.py', 'def g():\n    return "other"\n');
+  expect(kinds(diffSymbols(base, head)).sort()).toEqual([['added', 'g'], ['removed', 'f']]);
+});
+
+test('container not modified when only a child changed', async () => {
+  const cs = diffSymbols(
+    await syms('a.py', 'class A:\n    def m(self):\n        return 1\n'),
+    await syms('a.py', 'class A:\n    def m(self):\n        return 2\n'),
+  );
+  expect(kinds(cs)).toEqual([['modified', 'm']]);
+  expect(cs[0].qualifiedName).toBe('A.m');
+});

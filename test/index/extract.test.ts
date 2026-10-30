@@ -65,3 +65,12 @@ test('imports are stripped of quotes', async () => {
     { source: 'stdio.h', line: 2 },
   ]);
 });
+
+test('renamed definition keeps codeHash and tokensHash', async () => {
+  const py = await loadLanguage('python');
+  const a = extractFile(py, 'def a(x):\n    return x+1\n').symbols[0];
+  const b = extractFile(py, 'def b(x):\n    return x+1\n').symbols[0];
+  expect(a.codeHash).toBe(b.codeHash);
+  expect(a.tokensHash).toBe(b.tokensHash);
+  expect(a.textHash).not.toBe(b.textHash);
+});

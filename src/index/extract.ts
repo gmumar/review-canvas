@@ -9,6 +9,7 @@ const REF_KINDS = new Set<string>(['call', 'type', 'class', 'implementation']);
 interface Def {
   node: Parser.SyntaxNode;
   name: string;
+  nameNode: Parser.SyntaxNode;
   kind: SymbolKind;
 }
 
@@ -40,7 +41,7 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
         const k = c.name.slice('definition.'.length);
         if (!SYMBOL_KINDS.has(k)) continue;
         const key = posKey(c.node);
-        if (!defsByKey.has(key)) defsByKey.set(key, { node: c.node, name: nameCap.node.text, kind: k as SymbolKind });
+        if (!defsByKey.has(key)) defsByKey.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: k as SymbolKind });
       } else if (c.name.startsWith('reference.')) {
         const k = c.name.slice('reference.'.length);
         if (!REF_KINDS.has(k)) continue;
@@ -75,7 +76,7 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
     const ordinal = (seen.get(countKey) ?? 0) + 1;
     seen.set(countKey, ordinal);
 
-    const { all, code } = ownLeaves(def.node, defKeys);
+    const { all, code } = ownLeaves(def.node, defKeys, posKey(def.nameNode));
     symbols.push({
       name: def.name,
       qualifiedName,
@@ -119,7 +120,7 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
   return { symbols, refs, imports };
 }
 
-function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>): { all: string[]; code: string[] } {
+function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>, nameKey: string): { all: string[]; code: string[] } {
   const all: string[] = [];
   const code: string[] = [];
   const rootKey = posKey(def);
@@ -127,7 +128,9 @@ function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>): { all: string[
   let done = false;
   while (!done) {
     const node = cursor.currentNode;
-    const skip = cursor.nodeId !== def.id && defKeys.has(posKey(node)) && posKey(node) !== rootKey;
+    const key = posKey(node);
+    // Skip nested definitions and the definition's own name, so renames keep the same hashes.
+    const skip = cursor.nodeId !== def.id && ((defKeys.has(key) && key !== rootKey) || key === nameKey);
     if (!skip && node.childCount === 0) {
       const text = node.text;
       if (text.trim() !== '') {
