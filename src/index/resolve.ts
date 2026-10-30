@@ -1,0 +1,133 @@
+import type { Edge, EdgeKind, EdgeSource, FileFacts, LanguageId, Trust, UnresolvedRef } from '../graph/types.ts';
+import { dirId, fileId, symbolId } from './ids.ts';
+import { resolveImport } from './imports.ts';
+
+export interface ResolveInput {
+  path: string;
+  lang: LanguageId | null;
+  facts: FileFacts | null;
+}
+
+const MAX_CANDIDATES = 3;
+const RANK: Record<Trust, number> = { ai: 0, likely: 1, certain: 2 };
+
+function family(lang: LanguageId): string {
+  return lang === 'javascript' || lang === 'typescript' || lang === 'tsx' ? 'js' : lang;
+}
+
+function dirname(p: string): string {
+  const i = p.lastIndexOf('/');
+  return i < 0 ? '' : p.slice(0, i);
+}
+
+interface Sym {
+  id: string;
+  path: string;
+  name: string;
+}
+
+export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved: UnresolvedRef[] } {
+  const edgeMap = new Map<string, Edge>();
+  const unresolved: UnresolvedRef[] = [];
+  const add = (src: string, dst: string, kind: EdgeKind, trust: Trust, source: EdgeSource) => {
+    if (src === dst) return;
+    const key = `${src}\0${dst}\0${kind}`;
+    const prev = edgeMap.get(key);
+    if (!prev || RANK[trust] > RANK[prev.trust]) edgeMap.set(key, { src, dst, kind, trust, source });
+  };
+
+  const paths = new Set(files.map((f) => f.path));
+  const filesByDir = new Map<string, string[]>();
+  for (const f of files) {
+    const d = dirname(f.path);
+    (filesByDir.get(d) ?? filesByDir.set(d, []).get(d)!).push(f.path);
+  }
+
+  // symbol ids per file + name maps (per family)
+  const symIds = new Map<string, string[]>();
+  const byName = new Map<string, Map<string, Sym[]>>(); // family -> name -> syms
+  const fileLang = new Map<string, LanguageId | null>();
+  for (const f of files) {
+    fileLang.set(f.path, f.lang);
+    if (!f.facts) continue;
+    const ids = f.facts.symbols.map((s) => symbolId(f.path, s));
+    symIds.set(f.path, ids);
+    if (!f.lang) continue;
+    const fam = family(f.lang);
+    const m = byName.get(fam) ?? byName.set(fam, new Map()).get(fam)!;
+    f.facts.symbols.forEach((s, i) => {
+      (m.get(s.name) ?? m.set(s.name, []).get(s.name)!).push({ id: ids[i]!, path: f.path, name: s.name });
+    });
+  }
+
+  // contains: dirs and files
+  for (const f of files) {
+    const parts = f.path.split('/');
+    let parent = '';
+    for (let i = 0; i < parts.length - 1; i++) {
+      const cur = parent === '' ? parts[i]! : `${parent}/${parts[i]}`;
+      add(dirId(parent), dirId(cur), 'contains', 'certain', 'ast');
+      parent = cur;
+    }
+    add(dirId(parent), fileId(f.path), 'contains', 'certain', 'ast');
+  }
+
+  for (const f of files) {
+    if (!f.facts) continue;
+    const ids = symIds.get(f.path)!;
+    const fid = fileId(f.path);
+
+    // contains: symbols
+    const byQn = new Map<string, string>();
+    f.facts.symbols.forEach((s, i) => {
+      if (!byQn.has(s.qualifiedName)) byQn.set(s.qualifiedName, ids[i]!);
+    });
+    f.facts.symbols.forEach((s, i) => {
+      const dot = s.qualifiedName.lastIndexOf('.');
+      const parent = dot < 0 ? undefined : byQn.get(s.qualifiedName.slice(0, dot));
+      add(parent ?? fid, ids[i]!, 'contains', 'certain', 'ast');
+    });
+
+    // imports
+    const importedFiles = new Set<string>();
+    if (f.lang) {
+      for (const imp of f.facts.imports) {
+        const r = resolveImport(f.path, f.lang, imp.source, paths);
+        if (!r) continue;
+        add(fid, r.target, 'imports', r.trust, 'rule');
+        if (r.target.startsWith('file:')) importedFiles.add(r.target.slice(5));
+        else for (const p of filesByDir.get(r.target.slice(4)) ?? []) importedFiles.add(p);
+      }
+    }
+
+    // refs
+    if (!f.lang) continue;
+    const names = byName.get(family(f.lang));
+    for (const ref of f.facts.refs) {
+      const src = ref.enclosing === null ? fid : (ids[ref.enclosing] ?? fid);
+      const kind: EdgeKind = ref.kind === 'call' ? 'calls' : 'references';
+      const cands = names?.get(ref.name) ?? [];
+      const same = cands.filter((c) => c.path === f.path);
+      if (same.length === 1) {
+        add(src, same[0]!.id, kind, 'certain', 'rule');
+        continue;
+      }
+      if (same.length >= 2) {
+        for (const c of same.slice(0, MAX_CANDIDATES)) add(src, c.id, kind, 'likely', 'rule');
+        continue;
+      }
+      const imported = cands.filter((c) => importedFiles.has(c.path));
+      if (imported.length >= 1) {
+        for (const c of imported.slice(0, MAX_CANDIDATES)) add(src, c.id, kind, 'likely', 'rule');
+        continue;
+      }
+      if (cands.length === 1) {
+        add(src, cands[0]!.id, kind, 'likely', 'rule');
+        continue;
+      }
+      unresolved.push({ src, name: ref.name, kind: ref.kind, path: f.path, line: ref.line });
+    }
+  }
+
+  return { edges: [...edgeMap.values()], unresolved };
+}
