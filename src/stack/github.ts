@@ -1,0 +1,48 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { PrMeta } from '../graph/types.ts';
+
+const run = promisify(execFile);
+
+export type GhRunner = (args: string[]) => Promise<string>;
+
+/** Runs `gh` (path from REVIEW_CANVAS_GH, default "gh") with cwd = repoDir. */
+export function defaultGh(repoDir: string): GhRunner {
+  return async args => {
+    const bin = process.env.REVIEW_CANVAS_GH ?? 'gh';
+    const { stdout } = await run(bin, args, { cwd: repoDir, maxBuffer: 64 * 1024 * 1024 });
+    return stdout;
+  };
+}
+
+export async function fetchOpenPrs(gh: GhRunner): Promise<PrMeta[] | null> {
+  try {
+    const out = await gh([
+      'pr', 'list', '--state', 'open', '--limit', '200',
+      '--json', 'number,title,body,url,headRefName,baseRefName',
+    ]);
+    const data: unknown = JSON.parse(out);
+    if (!Array.isArray(data)) return null;
+    return data.map((p: PrMeta) => ({
+      number: p.number, title: p.title ?? '', body: p.body ?? '', url: p.url ?? '',
+      headRefName: p.headRefName, baseRefName: p.baseRefName,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** Follows baseRefName from `top` down to `base`. Bottom first. */
+export function githubChain(prs: PrMeta[], top: string, base: string): PrMeta[] {
+  const chain: PrMeta[] = [];
+  const seen = new Set<string>();
+  let cur = top;
+  while (cur !== base && !seen.has(cur)) {
+    seen.add(cur);
+    const pr = prs.find(p => p.headRefName === cur);
+    if (!pr) break;
+    chain.push(pr);
+    cur = pr.baseRefName;
+  }
+  return chain.reverse();
+}
