@@ -1,0 +1,62 @@
+import type { Repo } from '../git/repo.ts';
+import type { Store } from '../store/store.ts';
+import type { PrMeta } from '../graph/types.ts';
+import { getSymbols, indexCommit } from '../index/indexer.ts';
+import { diffSymbols, type SymbolChange } from '../diff/symbols.ts';
+import { defaultBase, detectStackFromAncestry } from './ancestry.ts';
+import { fetchOpenPrs, githubChain, type GhRunner } from './github.ts';
+import { resolveStack, type Stack, type StackLayer } from './resolve.ts';
+
+export interface StackReport {
+  base: { branch: string; sha: string };
+  source: Stack['source'];
+  notes: string[];
+  layers: (Omit<StackLayer, 'commits' | 'pr'> & {
+    pr: { number: number; title: string; url: string } | null;
+    changes: SymbolChange[];
+  })[];
+}
+
+export async function loadStack(
+  repo: Repo,
+  store: Store,
+  opts: { top: string; base?: string; fetch: boolean; gh: GhRunner },
+): Promise<StackReport> {
+  const extraNotes: string[] = [];
+  let prs: PrMeta[] | null = await fetchOpenPrs(opts.gh);
+  if (prs !== null) {
+    store.putPrCache(prs);
+  } else {
+    const cached = store.getPrCache();
+    prs = cached.length > 0 ? cached : null;
+  }
+
+  const base = opts.base ?? (await defaultBase(repo));
+
+  if (opts.fetch && prs !== null) {
+    const branches = githubChain(prs, opts.top, base).map(p => p.headRefName);
+    if (!(await repo.fetch('origin', branches))) extraNotes.push('fetch failed; using local branches');
+  }
+
+  const ancestry = await detectStackFromAncestry(repo, opts.top, base);
+  const stack = await resolveStack(repo, { top: opts.top, base, ancestry, prs });
+
+  await indexCommit(repo, store, stack.baseSha);
+  for (const l of stack.layers) {
+    await indexCommit(repo, store, l.headSha);
+    await indexCommit(repo, store, l.diffBaseSha);
+  }
+
+  const layers = stack.layers.map(({ commits: _commits, pr, ...rest }) => ({
+    ...rest,
+    pr: pr ? { number: pr.number, title: pr.title, url: pr.url } : null,
+    changes: diffSymbols(getSymbols(store, rest.diffBaseSha), getSymbols(store, rest.headSha)),
+  }));
+
+  return {
+    base: { branch: stack.baseBranch, sha: stack.baseSha },
+    source: stack.source,
+    notes: [...stack.notes, ...extraNotes],
+    layers,
+  };
+}
