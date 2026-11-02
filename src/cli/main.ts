@@ -24,7 +24,7 @@ import { DEFAULT_DIST, registerStatic } from '../server/static.ts';
 import { registerQuestionRoute } from '../server/questions-route.ts';
 import { bridgeStdio } from '../mcp/stdio-bridge.ts';
 import { access, rm } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -49,6 +49,17 @@ async function ensureWebBuilt(): Promise<void> {
     console.log('building web bundle...');
     await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../../scripts/build-web.mjs', import.meta.url))]);
   }
+}
+
+/** Opens a URL in the default browser: a fixed command with an args array, never a shell string. */
+function openBrowser(url: string): void {
+  const [cmd, args]: [string, string[]] =
+    process.platform === 'darwin' ? ['open', [url]]
+    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]]
+    : ['xdg-open', [url]];
+  const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+  child.on('error', () => console.error(`review-canvas: could not open a browser; open ${url} yourself`));
+  child.unref();
 }
 
 const ORDERS = ['steps', 'spec', 'tests-first', 'by-pr'];
@@ -225,10 +236,11 @@ program
   .option('--spec <file>', 'spec markdown file to link against')
   .option('--config <file>', 'config file (default: .review-canvas.json in the repo)')
   .option('--no-fetch', 'do not run git fetch')
+  .option('--no-open', 'do not open the page in the browser (also: REVIEW_CANVAS_NO_OPEN=1)')
   .option('--port <n>', 'port to listen on (default: random)')
   .option('--repo <dir>', 'repository directory', process.cwd())
   .action(guarded(async (top: string, opts: {
-    base?: string; spec?: string; config?: string; fetch: boolean; port?: string; repo: string;
+    base?: string; spec?: string; config?: string; fetch: boolean; open: boolean; port?: string; repo: string;
   }) => {
     const port = opts.port === undefined ? undefined : Number(opts.port);
     if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error(`invalid port: ${opts.port}`);
@@ -250,6 +262,8 @@ program
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
       console.log(`review-canvas serving ${server.url}`);
       console.log(`MCP: ${server.url}/mcp  token: ${server.token}`);
+      console.log(`review-canvas: open ${server.url}/`);
+      if (opts.open && process.env.REVIEW_CANVAS_NO_OPEN !== '1') openBrowser(`${server.url}/`);
       await stop;
     } finally {
       try {
