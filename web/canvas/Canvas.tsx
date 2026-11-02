@@ -70,7 +70,6 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
     if (need.length > 0) setExpand((s) => new Set([...s, ...need]));
   }, [laid, reveal, expand]);
 
-  // Open fitted to the changed nodes (§8.2).
   // Open fitted to the changed nodes (§8.2), once per load and on a layer change; refetches keep the viewport.
   useEffect(() => {
     if (!laid || !fitNext.current) return;
