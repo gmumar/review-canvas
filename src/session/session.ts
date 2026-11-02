@@ -115,18 +115,18 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
   return {
     repo, store, cfg, analysis, head, base, specPath: a.specPath, annotations, events, selection: null, lineCounts,
 
-    async write(w0, author = 'agent') {
-      // Group and step writes cite no code themselves: ground them in the items they cover.
-      let w = w0;
+    async write(w, author = 'agent') {
+      // Group and step writes cite no code themselves: for validation only, ground them in the items they cover.
+      let checked = w;
       if (w.target.startsWith('group:') || w.target.startsWith('step:')) {
         const ids = w.target.startsWith('group:')
           ? analysis.groups.filter((_, i) => groupKeys[i] === w.target).flatMap(g => g.items.map(i => i.id))
           : analysis.steps.filter((_, i) => stepKeys[i] === w.target).flatMap(st => st.items);
-        const implied = ids.filter(id => !id.startsWith('file:')).map(id => ({ node: id }));
-        if (implied.length > 0) w = { ...w, citations: [...w.citations, ...implied] };
+        const implied = ids.filter(id => head.symbols.has(id)).map(id => ({ node: id }));
+        if (implied.length > 0) checked = { ...w, citations: [...w.citations, ...implied] };
       }
       const paths = new Set<string>();
-      for (const c of w.citations) if (c.path !== undefined) paths.add(c.path);
+      for (const c of checked.citations) if (c.path !== undefined) paths.add(c.path);
       const own = pathOfTarget(head, w.target);
       if (own !== null) paths.add(own);
       const wanted = [...paths].filter(p => !lineCounts.has(p)).flatMap((p) => {
@@ -142,7 +142,7 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
         }
       }
 
-      const verdict = validateWrite({ g: head, specItems, validTargets: validTargets(), annotations, lineCounts }, w);
+      const verdict = validateWrite({ g: head, specItems, validTargets: validTargets(), annotations, lineCounts }, checked);
       if (!verdict.ok) return verdict;
       const data: Record<string, unknown> = { ...w.data };
       if (w.link) { data.item ??= w.link.from; data.to ??= w.link.to; }

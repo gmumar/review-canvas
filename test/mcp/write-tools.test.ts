@@ -93,3 +93,20 @@ test('step title may backtick its own items; unrelated names are still rejected'
   const bad = await call('set_step_title', { step: step.key, title: `Touches \`${other.name}\`` });
   expect(bad.isError).toBe(true);
 }, 60000);
+
+test('a step with a removed item can still be titled', async () => {
+  const { call, session } = await setup();
+  const step = session.analysis.steps[0]!;
+  step.items.push('sym:gone.py#old:function');
+  const w = await call('set_step_title', { step: session.stepsView()[0]!.key, title: 'With removal' });
+  expect(w.isError).toBe(false);
+  expect(session.annotations.list({ kind: 'step-title' }).at(-1)!.citations).toEqual([]);
+}, 60000);
+
+test('name_change_group accepts its own item symbol backticked', async () => {
+  const { call, session } = await setup();
+  const g = session.groupsView().find(x => x.items.some(i => session.head.symbols.has(i.id)))!;
+  const sym = session.head.symbols.get(g.items.find(i => session.head.symbols.has(i.id))!.id)!;
+  const w = await call('name_change_group', { group: g.key, title: `Changes \`${sym.name}\`` });
+  expect(w.isError).toBe(false);
+}, 60000);
