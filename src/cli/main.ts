@@ -16,6 +16,10 @@ import { getSymbols } from '../index/indexer.ts';
 import { addClues, traceFlow, type FlowPath } from '../flow/trace.ts';
 import { compareFlows, idMapFrom } from '../flow/compare.ts';
 import { readLocalFlow } from '../flow/local.ts';
+import { openSession } from '../session/session.ts';
+import { startServer } from '../server/http.ts';
+import { serverInfoPath, writeServerInfo } from '../server/info.ts';
+import { rm } from 'node:fs/promises';
 
 const ORDERS = ['steps', 'spec', 'tests-first', 'by-pr'];
 
@@ -180,6 +184,49 @@ program
   .action(guarded(async (id: string, opts: { rev: string; repo: string }) => {
     await withGraph(opts.repo, opts.rev, async ({ repo, g }) => {
       console.log(JSON.stringify(await readLocalFlow(repo, g, id), null, 2));
+    });
+  }));
+
+program
+  .command('serve')
+  .description('Serve the review session over localhost HTTP (MCP at /mcp, bearer token required)')
+  .argument('<top>', 'top branch of the stack')
+  .option('--base <branch>', 'base branch (default: main or master)')
+  .option('--spec <file>', 'spec markdown file to link against')
+  .option('--config <file>', 'config file (default: .review-canvas.json in the repo)')
+  .option('--no-fetch', 'do not run git fetch')
+  .option('--port <n>', 'port to listen on (default: random)')
+  .option('--repo <dir>', 'repository directory', process.cwd())
+  .action(guarded(async (top: string, opts: {
+    base?: string; spec?: string; config?: string; fetch: boolean; port?: string; repo: string;
+  }) => {
+    const port = opts.port === undefined ? undefined : Number(opts.port);
+    if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error(`invalid port: ${opts.port}`);
+    const repoDir = resolve(opts.repo);
+    const session = await openSession({
+      repoDir, top, base: opts.base, specPath: opts.spec, configFile: opts.config, fetch: opts.fetch, gh: defaultGh(repoDir),
+    });
+    let server;
+    try {
+      server = await startServer(session, { port });
+      await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
+    } catch (e) {
+      await server?.close();
+      session.close();
+      throw e;
+    }
+    console.log(`review-canvas serving ${server.url}`);
+    console.log(`MCP: ${server.url}/mcp  token: ${server.token}`);
+    const running = server;
+    await new Promise<void>(done => {
+      process.once('SIGINT', () => {
+        void (async () => {
+          await running.close();
+          session.close();
+          await rm(await serverInfoPath(repoDir), { force: true });
+          done();
+        })();
+      });
     });
   }));
 
