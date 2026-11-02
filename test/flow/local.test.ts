@@ -110,3 +110,50 @@ describe('readLocalFlow', () => {
     await expect(readLocalFlow(repo, g, 'sym:nope')).rejects.toThrow('unknown symbol: sym:nope');
   });
 });
+
+describe('nested functions', () => {
+  it('ignores closures in TypeScript', async () => {
+    const flow = await flowOf('typescript',
+      'function f(items: any[], k: number) {\n  const ok = items.filter((i) => {\n    return i.ok;\n  });\n  return ok.map(function (x) { return x * k; });\n}');
+    expect(flow.values.map((v) => v.id).sort()).toEqual(['call:filter@2', 'call:map@5', 'local:ok', 'param:items', 'param:k', 'return']);
+    expect(flow.edges.map((e) => `${e.from}->${e.to}`).sort()).toEqual(['call:filter@2->local:ok', 'call:map@5->return', 'local:ok->return', 'param:items->local:ok'].sort());
+    expect(flow.edges.some((e) => e.from.startsWith('param:i') && e.from !== 'param:items')).toBe(false);
+    expect(flow.exits.some((e) => e.from === 'param:k')).toBe(false);
+    expect(flow.values.find((v) => v.id === 'return')!.line).toBe(5);
+  });
+  it('ignores a nested def in Python', async () => {
+    const flow = await flowOf('python', 'def f(a, k):\n    def inner(x):\n        y = g(x)\n        return y * k\n    return h(a)\n');
+    expect(flow.values.map((v) => v.id).sort()).toEqual(['call:h@5', 'param:a', 'param:k', 'return']);
+    expect(flow.exits).toMatchObject([{ from: 'param:a', callee: 'h' }]);
+    expect(flow.exits).toHaveLength(1);
+    expect(flow.values.find((v) => v.id === 'return')!.line).toBe(5);
+  });
+  it('ignores a func literal in Go', async () => {
+    const flow = await flowOf('go', 'package p\nfunc f(a int, k int) int {\n\tg := func(x int) int {\n\t\treturn x * k\n\t}\n\treturn h(a)\n}');
+    expect(flow.values.map((v) => v.id).sort()).toEqual(['call:h@6', 'local:g', 'param:a', 'param:k', 'return']);
+    expect(flow.values.find((v) => v.id === 'return')!.line).toBe(6);
+    expect(flow.exits.some((e) => e.from === 'param:k')).toBe(false);
+  });
+  it('keeps the parameters of an arrow-function symbol', async () => {
+    const lang = await loadLanguage('typescript');
+    const src = 'const g = (a: number) => {\n  return h(a);\n};';
+    const sym = extractFile(lang, src).symbols.find((s) => s.name === 'g')!;
+    const flow = localFlow(lang, src, { id: 'x', startLine: sym.startLine, endLine: sym.endLine });
+    expect(flow.values.map((v) => v.id)).toContain('param:a');
+    expect(flow.exits).toMatchObject([{ from: 'param:a', callee: 'h', argIndex: 0 }]);
+  });
+  it('skips comments when computing the argument index', async () => {
+    const flow = await flowOf('javascript', 'function f(a, b) {\n  g(a, // hi\n b);\n}');
+    expect(flow.exits.map((e) => `${e.from}:${e.argIndex}`)).toEqual(['param:a:0', 'param:b:1']);
+  });
+});
+
+describe('python tuple unpacking from a call', () => {
+  for (const lhs of ['a, b', '(a, b)']) {
+    it(`fans the call out to every target of ${lhs}`, async () => {
+      const flow = await flowOf('python', `def f(x):\n    ${lhs} = g(x)\n    return a\n`);
+      expect(flow.edges.map((e) => `${e.from}->${e.to}`).sort()).toEqual(['call:g@2->local:a', 'call:g@2->local:b', 'local:a->return']);
+      expect(flow.exits).toMatchObject([{ from: 'param:x', callee: 'g', argIndex: 0 }]);
+    });
+  }
+});

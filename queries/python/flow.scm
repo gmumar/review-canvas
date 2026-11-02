@@ -15,4 +15,9 @@
 
 (identifier) @flow.ref
 
-(assignment left: (pattern_list (identifier) @flow.lhs) right: (expression_list) @flow.rhs) @flow.assign
+(assignment left: (pattern_list (identifier) @flow.lhs) right: (_) @flow.rhs) @flow.assign
+(assignment left: (tuple_pattern (identifier) @flow.lhs) right: (_) @flow.rhs) @flow.assign
+
+; Function-like nodes: anything strictly inside the symbol's own function is a nested scope and is ignored.
+(function_definition) @flow.scope
+(lambda) @flow.scope

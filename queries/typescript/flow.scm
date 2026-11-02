@@ -14,3 +14,11 @@
 
 (identifier) @flow.ref
 (shorthand_property_identifier) @flow.ref
+
+; Function-like nodes: anything strictly inside the symbol's own function is a nested scope and is ignored.
+(arrow_function) @flow.scope
+(function_expression) @flow.scope
+(function_declaration) @flow.scope
+(generator_function) @flow.scope
+(generator_function_declaration) @flow.scope
+(method_definition) @flow.scope

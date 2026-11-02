@@ -28,7 +28,7 @@ function isNameOnly(n: Node): boolean {
 /** All targets of the assignment that `lhs` belongs to, in order (including blank ones). */
 function lhsTargets(lhs: Node): Node[] {
   const p = lhs.parent;
-  if (p && (p.type === 'expression_list' || p.type === 'pattern_list')) return p.namedChildren;
+  if (p && (p.type === 'expression_list' || p.type === 'pattern_list' || p.type === 'tuple_pattern')) return p.namedChildren;
   if (p && p.type === 'var_spec') return p.namedChildren.filter((c) => c.type === 'identifier'); // childrenForFieldName is unreliable in 0.22
   return [lhs];
 }
@@ -49,7 +49,18 @@ export function localFlow(
       startPosition: { row: firstRow, column: 0 },
       endPosition: { row: sym.endLine, column: 0 },
     });
-    const inRange = (n: Node): boolean => n.startPosition.row >= firstRow && n.startPosition.row <= lastRow;
+    const rowInRange = (n: Node): boolean => n.startPosition.row >= firstRow && n.startPosition.row <= lastRow;
+
+    // Nested function scopes: every function-like node in range except the symbol's own function
+    // (the single outermost one). Captures inside them belong to another function and are dropped.
+    const scopeNodes = new Map<string, Node>();
+    for (const m of matches) {
+      for (const c of m.captures) if (c.name === 'flow.scope' && rowInRange(c.node)) scopeNodes.set(posKey(c.node), c.node);
+    }
+    const scopeList = [...scopeNodes.values()];
+    const outermost = scopeList.filter((s) => !scopeList.some((o) => o !== s && within(s, o)));
+    const nested = outermost.length === 1 ? scopeList.filter((s) => s !== outermost[0]) : scopeList;
+    const inRange = (n: Node): boolean => rowInRange(n) && !nested.some((s) => within(n, s));
 
     const params = new Map<string, Node>();
     const assigns = new Map<string, { lhs: Node[]; rhs: Node }>();
@@ -172,7 +183,8 @@ export function localFlow(
       seenExits.add(key);
       result.exits.push({ from, callee: c.callee, argIndex, line: c.node.startPosition.row + 1 });
     };
-    const argIndexOf = (c: Call, n: Node): number => c.args.namedChildren.findIndex((a) => within(n, a));
+    const argIndexOf = (c: Call, n: Node): number =>
+      c.args.namedChildren.filter((a) => !a.type.includes('comment')).findIndex((a) => within(n, a));
     const exitSources: { start: number; from: string; call: Call; idx: number }[] = [];
     for (const r of valueRefs) {
       const c = enclosingArgs(r);

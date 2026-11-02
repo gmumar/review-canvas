@@ -15,3 +15,7 @@
   arguments: (arguments) @flow.args) @flow.call
 
 (identifier) @flow.ref
+
+; Function-like nodes: anything strictly inside the symbol's own function is a nested scope and is ignored.
+(function_item) @flow.scope
+(closure_expression) @flow.scope
