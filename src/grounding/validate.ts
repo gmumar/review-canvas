@@ -113,7 +113,7 @@ function checkIdentifiers(ctx: GroundingContext, w: WriteRequest): Verdict {
   };
 
   for (const m of w.text.matchAll(/`([^`\n]+)`/g)) {
-    const token = m[1]!.trim().replace(/\(\)$/, '');
+    const token = m[1]!.split('(')[0]!.trim();
     if (!IDENT.test(token) || known(token, (id) => allowed.has(id))) continue;
     const elsewhere = [...g.symbols.values()]
       .filter((s) => s.name === token || s.qualifiedName === token)
@@ -135,8 +135,9 @@ function checkLinks(ctx: GroundingContext, w: WriteRequest): Verdict {
     if (!link) return fail('spec-link needs a link');
     if (!ctx.specItems.has(link.from)) return fail(`spec item ${link.from} not found`);
     if (!nodeExists(ctx, link.to)) return fail(`node ${link.to} not found`);
-    const key = typeof w.data?.item === 'string' ? w.data.item : link.from;
-    if (ctx.annotations.wasRejected('spec-link', w.target, key)) return fail('previously rejected by the reviewer');
+    const item = w.data?.item;
+    if (item !== undefined && item !== link.from) return fail(`data.item ${String(item)} does not match link.from ${link.from}`);
+    if (ctx.annotations.wasRejected('spec-link', w.target, link.from)) return fail('previously rejected by the reviewer');
   } else if (w.kind === 'gap-link') {
     if (!link) return fail('gap-link needs a link');
     if (!w.target.startsWith('gap:') || !ctx.validTargets.has(w.target)) return fail(`gap ${w.target} not found`);

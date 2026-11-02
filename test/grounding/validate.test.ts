@@ -85,6 +85,44 @@ test('spec-link: missing item, then reviewer rejection', async () => {
   expect(validateWrite(ctx, link('S1'))).toEqual({ ok: false, reason: 'previously rejected by the reviewer' });
 });
 
+test('spec-link rejection cannot be bypassed through data.item', async () => {
+  const ctx = await setup();
+  ctx.specItems.add('S2');
+  const a = ctx.annotations.add({ kind: 'spec-link', target: RT, commit: 'c', contentHash: 'h', text: 't', data: { item: 'S1' }, citations: [], author: 'agent' });
+  ctx.annotations.setStatus(a.id, 'rejected');
+  const sneaky: WriteRequest = { kind: 'spec-link', target: RT, text: 'x', citations: [{ node: RT }], link: { from: 'S1', to: RT }, data: { item: 'S2' } };
+  expect(validateWrite(ctx, sneaky)).toEqual({ ok: false, reason: 'data.item S2 does not match link.from S1' });
+  expect(validateWrite(ctx, { ...sneaky, data: {} })).toEqual({ ok: false, reason: 'previously rejected by the reviewer' });
+});
+
+test('backticked call forms are checked by their leading identifier', async () => {
+  const ctx = await setup();
+  expect(validateWrite(ctx, desc('calls `refreshTokn(t)`'))).toEqual({
+    ok: false, reason: '`refreshTokn` not found; did you mean `refreshToken` in auth/token.ts?',
+  });
+  expect(validateWrite(ctx, desc('calls `refreshToken(t)`'))).toEqual({ ok: true });
+  expect(validateWrite(ctx, desc('calls `obj.refreshTokn(x, y)`'))).toEqual({ ok: true });
+  expect(validateWrite(ctx, desc('calls `helper(x, y)`')).ok).toBe(false);
+});
+
+test('a 1-hop neighbour in another file is allowed', async () => {
+  const fx = await makeRepo();
+  const tmp = mkdtempSync(join(tmpdir(), 'rc-ground-'));
+  const store = openStore(join(tmp, 'g.sqlite'));
+  cleanups.push(() => fx.cleanup(), () => store.close(), () => rmSync(tmp, { recursive: true, force: true }));
+  await fx.write('b/util.ts', 'export function util(): number {\n  return 1;\n}\n');
+  await fx.write('a/caller.ts', "import { util } from '../b/util';\nexport function caller(): number {\n  return util();\n}\n");
+  await fx.write('c/far.ts', 'export function far(): number {\n  return 2;\n}\n');
+  const sha = await fx.commit('one');
+  const g = loadGraph(store, (await indexCommit(await openRepo(fx.dir), store, sha)).commit);
+  const caller = 'sym:a/caller.ts#caller:function';
+  expect(g.out.get(caller)?.some((e) => e.dst === 'sym:b/util.ts#util:function')).toBe(true);
+  const ctx: GroundingContext = { g, specItems: new Set(), validTargets: new Set(), annotations: openAnnotations(store.db), lineCounts: new Map() };
+  const w = (text: string): WriteRequest => ({ kind: 'description', target: caller, text, citations: [{ node: caller }] });
+  expect(validateWrite(ctx, w('delegates to `util`'))).toEqual({ ok: true });
+  expect(validateWrite(ctx, w('delegates to `far`'))).toEqual({ ok: false, reason: '`far` is in c/far.ts, outside the cited code; cite it' });
+});
+
 test('entry-point must be a function or method', async () => {
   const ctx = await setup();
   expect(validateWrite(ctx, { kind: 'entry-point', target: RT, text: 'x', citations: [{ node: RT }] })).toEqual({ ok: true });
