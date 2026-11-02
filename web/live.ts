@@ -1,27 +1,33 @@
-import type { Annotation, AnnotationKind, Question } from './api.ts';
+import type { Annotation } from './api.ts';
 
-export interface LiveState { annotations: Annotation[]; questions: Question[]; selection: string[] | null; rev: number }
-export const emptyLive: LiveState = { annotations: [], questions: [], selection: null, rev: 0 };
-
-/** Kinds with one live value per target: a newer one replaces the older. */
-const ONE_PER_TARGET = new Set<AnnotationKind>(['description', 'edge-label', 'group-title', 'step-title', 'narration']);
+/**
+ * `annotations`: the active annotations seen since the page opened, kept in step with the store's rules.
+ * `selection`: the latest reviewer selection. `viewRev`: bumped only by annotation events, for refetching.
+ */
+export interface LiveState { annotations: Annotation[]; selection: string[] | null; viewRev: number }
+export const emptyLive: LiveState = { annotations: [], selection: null, viewRev: 0 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const itemOf = (a: Annotation): unknown => a.data?.item ?? null;
 
-/** Pure reducer for SSE events. `rev` counts handled events, so panels can refetch when it changes. */
+/**
+ * Pure reducer for SSE events. A row with a known id is replaced in place (accept/reject changes).
+ * A new row supersedes older active rows of the same kind and target (spec-link: and the same data.item),
+ * as src/annotations/store.ts does.
+ */
 export function applyEvent(state: LiveState, ev: { event: string; data: unknown }): LiveState {
   const d = ev.data;
   if (ev.event === 'annotation' && isObj(d) && typeof d.id === 'number' && typeof d.target === 'string' && typeof d.kind === 'string') {
     const a = d as unknown as Annotation;
-    const kept = state.annotations.filter((x) => x.id !== a.id && !(ONE_PER_TARGET.has(a.kind) && x.target === a.target && x.kind === a.kind));
-    return { ...state, annotations: [...kept, a], rev: state.rev + 1 };
-  }
-  if (ev.event === 'question' && isObj(d) && typeof d.id === 'number') {
-    const q = d as unknown as Question;
-    return { ...state, questions: [...state.questions.filter((x) => x.id !== q.id), q], rev: state.rev + 1 };
+    const known = state.annotations.some((x) => x.id === a.id);
+    const annotations = known
+      ? state.annotations.map((x) => (x.id === a.id ? a : x))
+      : [...state.annotations.filter((x) => !(x.status === 'active' && x.kind === a.kind && x.target === a.target
+          && (a.kind !== 'spec-link' || itemOf(x) === itemOf(a)))), a];
+    return { ...state, annotations, viewRev: state.viewRev + 1 };
   }
   if (ev.event === 'selection' && isObj(d) && Array.isArray(d.nodes)) {
-    return { ...state, selection: d.nodes.filter((n): n is string => typeof n === 'string'), rev: state.rev + 1 };
+    return { ...state, selection: d.nodes.filter((n): n is string => typeof n === 'string') };
   }
   return state;
 }

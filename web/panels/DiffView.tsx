@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { getDiff, type SymbolDiff } from '../api.ts';
 import { highlightLine, languageFor } from './highlight.ts';
 
-/** Unified line diff of one symbol. Only highlight.js output (built from escaped source) is rendered as HTML. */
 /** Keeps the lines whose head line is in range; a deleted line stays when the next head line is in range. */
 function inRange(lines: SymbolDiff['lines'], r: { startLine: number; endLine: number }): SymbolDiff['lines'] {
   const ok = (n: number | null | undefined): boolean => n != null && n >= r.startLine && n <= r.endLine;
@@ -13,6 +12,7 @@ function inRange(lines: SymbolDiff['lines'], r: { startLine: number; endLine: nu
   });
 }
 
+/** Unified line diff of one symbol. Only highlight.js output (built from escaped source) is rendered as HTML. */
 export function DiffView({ id, range }: { id: string; range?: { startLine: number; endLine: number } }) {
   const [diff, setDiff] = useState<SymbolDiff | null>(null);
   const [error, setError] = useState<string | null>(null);

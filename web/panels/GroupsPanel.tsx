@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { getGroups, type GroupDto, type GroupsDto, type StepDto } from '../api.ts';
+import { getGroups, type GraphView, type GroupDto, type GroupsDto, type StepDto } from '../api.ts';
 import { DiffView } from './DiffView.tsx';
 import { move, seenKey, stepFocus, stepLabel } from '../steps/step-state.ts';
 
@@ -17,6 +17,8 @@ export interface GroupsPanelProps {
   /** Bumped by live events; refetches the groups. */
   rev: number;
   headSha: string;
+  /** The current canvas view, to tell whether a step's nodes are shown. */
+  view: GraphView | null;
   stepThrough: boolean;
   /** Nodes to light on the canvas (others dim), or null for none. */
   onLit(nodes: Set<string> | null): void;
@@ -25,7 +27,7 @@ export interface GroupsPanelProps {
 }
 
 /** Change groups and review steps (§8.8 aid 2), and step-through mode (§8.9). All agent text renders as React text. */
-export function GroupsPanel({ rev, headSha, stepThrough, onLit, onFit }: GroupsPanelProps) {
+export function GroupsPanel({ rev, headSha, view, stepThrough, onLit, onFit }: GroupsPanelProps) {
   const [data, setData] = useState<GroupsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -50,13 +52,20 @@ export function GroupsPanel({ rev, headSha, stepThrough, onLit, onFit }: GroupsP
     writeSeen(headSha, next);
   };
 
-  // Step-through: light and fit the current step; leaving the mode clears both.
+  // Step-through: light and fit the current step. Keyed on the step's key and items, not object identity,
+  // so a live refetch that changes nothing does not flicker or refit. Leaving the mode clears both.
+  const stepKey = current?.key ?? null;
+  const itemsKey = current?.items.join('\0') ?? '';
+  const shown = !view || !current || current.items.some((id) => view.nodes.some((n) => n.id === id));
   useEffect(() => {
-    if (!stepThrough || !current) return;
-    onLit(stepFocus(current));
+    setPicked(null);
+  }, [stepThrough]);
+  useEffect(() => {
+    if (!stepThrough || stepKey === null || !current) return;
+    onLit(shown ? stepFocus(current) : null);
     onFit(current.items);
     return () => { onLit(null); onFit(null); };
-  }, [stepThrough, current, onLit, onFit]);
+  }, [stepThrough, stepKey, itemsKey, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!stepThrough) return;
@@ -69,6 +78,8 @@ export function GroupsPanel({ rev, headSha, stepThrough, onLit, onFit }: GroupsP
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [stepThrough, state]);
+
+  const symItem = current?.items.find((id) => id.startsWith('sym:'));
 
   if (error !== null) return <div className="error" role="alert">{error}</div>;
   if (data === null) return <div className="placeholder">Loading…</div>;
@@ -86,9 +97,8 @@ export function GroupsPanel({ rev, headSha, stepThrough, onLit, onFit }: GroupsP
           {current.title !== null && <span className="rc-badge">AI</span>}</h3>
         {current.after !== null && <p><span className="rc-badge">AI</span> After this step: {current.after}</p>}
         <label><input type="checkbox" checked={seen.has(current.key)} onChange={() => toggleSeen(current.key)} /> Seen</label>
-        {current.range && current.items[0] !== undefined && (
-          <DiffView key={`${current.key}`} id={current.items[0]} range={current.range} />
-        )}
+        {!shown && <p className="rc-missing" role="status">Not shown in this view (other layer or hidden).</p>}
+        {current.range && symItem !== undefined && <DiffView key={current.key} id={symItem} range={current.range} />}
       </section>
     );
   }

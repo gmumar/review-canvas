@@ -30,6 +30,7 @@ export function App() {
   const [flow, setFlow] = useState<FlowView | null>(null);
   const [pathPick, setPathPick] = useState<{ nodes: Set<string>; edges: Set<string> } | null>(null);
   const [view, setView] = useState<GraphView | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const [live, setLive] = useState(emptyLive);
   const [connected, setConnected] = useState(false);
   const [stepLit, setStepLit] = useState<Set<string> | null>(null);
@@ -41,7 +42,10 @@ export function App() {
   }, []);
   useEffect(() => { getSpec().then(setSpec, () => { /* the spec panel reports its own errors */ }); }, []);
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
-  useEffect(() => { if (stepThrough) setTab('steps'); }, [stepThrough]);
+  // Refetch the view and panels only after annotation events, coalescing bursts.
+  useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
+  // Step-through lives in the Groups tab, which stays selected while the mode is on.
+  useEffect(() => { setLit(null); if (stepThrough) setTab('steps'); }, [stepThrough]);
 
   const pickReveal = useMemo(() => (pathPick ? [...pathPick.nodes] : undefined), [pathPick]);
 
@@ -70,14 +74,14 @@ export function App() {
       <div className="body">
         <nav className="panel" aria-label="Left panel">
           <div className="tabs" role="tablist">
-            {TABS.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
+            {TABS.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} disabled={stepThrough && t.id !== 'steps'} onClick={() => setTab(t.id)}>{t.label}</button>)}
           </div>
           {tab === 'spec' && <SpecPanel onPick={setLit} highlight={selected ? itemsForNode(spec, selected) : []} />}
-          {tab === 'steps' && <GroupsPanel rev={live.rev} headSha={stack.head} stepThrough={stepThrough} onLit={stepThrough ? setStepLit : setLit} onFit={setFit} />}
-          {tab === 'reading' && <ReadingPanel order={order} rev={live.rev} onPick={(id, items) => { setLit(new Set(items)); setFit([id]); }} />}
+          {tab === 'steps' && <GroupsPanel rev={refresh} headSha={stack.head} view={view} stepThrough={stepThrough} onLit={stepThrough ? setStepLit : setLit} onFit={setFit} />}
+          {tab === 'reading' && <ReadingPanel order={order} rev={refresh} onPick={(id, items) => { setLit(new Set(items)); setFit([id]); }} />}
         </nav>
         <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={(id) => { setSelected(id); setPathPick(null); }} onView={setView}
-          lit={flow?.lit ?? pathPick?.nodes ?? (stepThrough ? stepLit : null) ?? lit} fit={fit} refresh={live.rev} litEdges={flow?.litEdges ?? pathPick?.edges ?? null} litTrust={flow?.litTrust ?? null} overlay={flow?.overlay ?? null}
+          lit={flow?.lit ?? pathPick?.nodes ?? (stepThrough ? stepLit : null) ?? lit} fit={fit} refresh={refresh} litEdges={flow?.litEdges ?? pathPick?.edges ?? null} litTrust={flow?.litTrust ?? null} overlay={flow?.overlay ?? null}
           reveal={flow?.reveal ?? pickReveal ?? fit ?? undefined} /></main>
         <aside className="panel right" aria-label="Node detail">{selected ? <>
           <NodePanel id={selected} />

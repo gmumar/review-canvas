@@ -71,21 +71,16 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
   }, [laid, reveal, expand]);
 
   // Open fitted to the changed nodes (§8.2).
+  // Fit once per fit target; later refetches keep the user's pan and zoom.
+  const fitted = useRef<string | null>(null);
   useEffect(() => {
-    if (!laid || !fitNext.current) return;
-    fitNext.current = false;
-    const changed = laid.view.nodes.filter((n) => n.tone === 'changed' && !(n.expanded && n.childCount > 0));
-    const target = (changed.length > 0 ? changed : laid.view.nodes).map((n) => ({ id: n.id }));
-    const t = setTimeout(() => { void flow.fitView({ nodes: target, padding: 0.2, maxZoom: 1 }); }, 0);
-    return () => clearTimeout(t);
-  }, [laid, flow]);
-
-  useEffect(() => {
-    if (!laid || !fit || fit.length === 0) return;
+    if (!fit || fit.length === 0) { fitted.current = null; return; }
+    const key = fit.join('\0');
+    if (!laid || fitted.current === key) return;
     const present = new Set(laid.view.nodes.map((n) => n.id));
     const target = fit.filter((id) => present.has(id)).map((id) => ({ id }));
     if (target.length === 0) return;
-    const t = setTimeout(() => { void flow.fitView({ nodes: target, padding: 0.3, maxZoom: 1, duration: 200 }); }, 0);
+    const t = setTimeout(() => { fitted.current = key; void flow.fitView({ nodes: target, padding: 0.3, maxZoom: 1, duration: 200 }); }, 0);
     return () => clearTimeout(t);
   }, [laid, fit, flow]);
 
