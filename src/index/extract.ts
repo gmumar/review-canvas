@@ -13,8 +13,7 @@ interface Def {
   kind: SymbolKind;
 }
 
-/** Bump when extraction output (symbols, hashes, refs) changes; stale caches are dropped. */
-export const EXTRACTOR_VERSION = 3;
+const MEMBER_PREV = new Set(['.', '?.', 'optional_chain', '->', '::']);
 
 const sha1 = (s: string): string => createHash('sha1').update(s).digest('hex');
 const posKey = (n: Parser.SyntaxNode): string =>
@@ -33,7 +32,7 @@ export function extractFile(lang: LoadedLanguage, source: string): FileFacts {
 
 function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
   const defsByKey = new Map<string, Def>();
-  const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number }>();
+  const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number; member: boolean }>();
 
   for (const m of lang.tags.matches(root)) {
     const nameCap = m.captures.find((c) => c.name === 'name');
@@ -55,7 +54,13 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
         if (!REF_KINDS.has(k)) continue;
         const line = nameCap.node.startPosition.row + 1;
         const key = `${k}|${posKey(nameCap.node)}`;
-        if (!rawRefs.has(key)) rawRefs.set(key, { name: nameCap.node.text, kind: k as RefFact['kind'], node: c.node, line });
+        if (!rawRefs.has(key)) rawRefs.set(key, {
+          name: nameCap.node.text,
+          kind: k as RefFact['kind'],
+          node: c.node,
+          line,
+          member: MEMBER_PREV.has(nameCap.node.previousSibling?.type ?? ''),
+        });
       }
     }
   }
@@ -109,7 +114,7 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
       const d = defs[i].node;
       if (d.startIndex <= r.node.startIndex && r.node.endIndex <= d.endIndex) enclosing = i;
     }
-    refs.push({ name: r.name, kind: r.kind, line: r.line, enclosing });
+    refs.push({ name: r.name, kind: r.kind, line: r.line, enclosing, member: r.member });
   }
 
   const imports: ImportFact[] = [];

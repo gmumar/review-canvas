@@ -69,3 +69,13 @@ test('no self edges and no duplicates', async () => {
   const keys = r.edges.map((e) => `${e.src}|${e.dst}|${e.kind}`);
   expect(new Set(keys).size).toBe(keys.length);
 });
+
+test('member call to a same-file symbol is likely', async () => {
+  const r = resolveGraph([await mk('m.ts', 'class Stack { push(){} }\nfunction u(list){ list.push(1) }\n')]);
+  expect(r.edges).toContainEqual({ src: 'sym:m.ts#u:function', dst: 'sym:m.ts#Stack.push:method', kind: 'calls', trust: 'likely', source: 'rule' });
+});
+
+test('same-file plain call stays certain', async () => {
+  const r = resolveGraph([await mk('m.ts', 'function a(){ b() }\nfunction b(){}\n')]);
+  expect(r.edges).toContainEqual({ src: 'sym:m.ts#a:function', dst: 'sym:m.ts#b:function', kind: 'calls', trust: 'certain', source: 'ast' });
+});

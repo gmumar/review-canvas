@@ -70,6 +70,9 @@ export function loadLanguage(id: LanguageId): Promise<LoadedLanguage> {
   if (!p) {
     p = load(id);
     cache.set(id, p);
+    p.catch(() => {
+      if (cache.get(id) === p) cache.delete(id);
+    });
   }
   return p;
 }

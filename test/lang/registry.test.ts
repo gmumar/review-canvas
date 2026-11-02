@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import Parser from 'web-tree-sitter';
 import { LANGUAGES, languageForPath, loadLanguage } from '../../src/lang/registry.ts';
 import type { LanguageId } from '../../src/graph/types.ts';
 
@@ -12,6 +13,16 @@ const SAMPLES: Record<LanguageId, string> = {
   java: 'class A { int foo(int x) { return bar(x); } }\n',
   c: 'int foo(int x) { return bar(x); }\n',
 };
+
+describe('registry retry', () => {
+  it('a failed load is retried', async () => {
+    await loadLanguage('c'); // initialises web-tree-sitter; java stays unloaded
+    const spy = vi.spyOn(Parser.Language, 'load').mockRejectedValueOnce(new Error('boom'));
+    await expect(loadLanguage('java')).rejects.toThrow('boom');
+    await expect(loadLanguage('java')).resolves.toBeDefined();
+    spy.mockRestore();
+  });
+});
 
 describe('registry', () => {
   it('maps extensions', () => {

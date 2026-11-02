@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { EXTRACTOR_VERSION } from '../index/extract.ts';
+import { INDEX_VERSION } from '../index/version.ts';
 import type {
   CommitFile, Edge, EdgeKind, FileFacts, LanguageId, PrMeta, UnresolvedRef,
 } from '../graph/types.ts';
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_cache (head_ref TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
 `;
 
-export function openStore(dbPath: string, opts?: { extractorVersion?: number }): Store {
+export function openStore(dbPath: string, opts?: { indexVersion?: number }): Store {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
@@ -51,14 +51,17 @@ export function openStore(dbPath: string, opts?: { extractorVersion?: number }):
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
   {
-    const want = String(opts?.extractorVersion ?? EXTRACTOR_VERSION);
-    const row = db.prepare("SELECT value FROM meta WHERE key = 'extractor_version'").get() as { value: string } | undefined;
+    const want = String(opts?.indexVersion ?? INDEX_VERSION);
+    const row = db.prepare("SELECT value FROM meta WHERE key IN ('index_version', 'extractor_version') ORDER BY key = 'index_version' DESC").get() as
+      { value: string } | undefined;
     if (row?.value !== want) {
-      // Cached facts were produced by a different extractor: drop everything derived from them (PR cache is kept).
+      // Cached data was produced by a different index version: drop everything derived from it and rebuild the schema (PR cache is kept).
       db.exec('BEGIN');
       try {
-        for (const t of ['blobs', 'commits', 'commit_files', 'edges', 'unresolved']) db.exec(`DELETE FROM ${t}`);
-        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('extractor_version', ?)").run(want);
+        for (const t of ['blobs', 'commits', 'commit_files', 'edges', 'unresolved']) db.exec(`DROP TABLE IF EXISTS ${t}`);
+        db.exec(SCHEMA);
+        db.exec("DELETE FROM meta WHERE key = 'extractor_version'");
+        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('index_version', ?)").run(want);
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');

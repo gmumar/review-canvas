@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openStore, type Store } from '../../src/store/store.ts';
 import { storePathFor } from '../../src/store/location.ts';
 import type { Edge, FileFacts, UnresolvedRef } from '../../src/graph/types.ts';
@@ -28,7 +29,7 @@ describe('store', () => {
         name: 'f', qualifiedName: 'f', kind: 'function', ordinal: 0, startLine: 1, endLine: 3,
         hasChildren: false, textHash: 'a', tokensHash: 'b', codeHash: 'c', codeTokens: 3,
       }],
-      refs: [{ name: 'g', kind: 'call', line: 2, enclosing: 0 }],
+      refs: [{ name: 'g', kind: 'call', line: 2, enclosing: 0, member: false }],
       imports: [{ source: './x', line: 1 }],
     };
     expect(store.hasBlob('b1', 'typescript')).toBe(false);
@@ -99,9 +100,9 @@ describe('storePathFor', () => {
 });
 
 describe('extractor version', () => {
-  it('is checked by default using EXTRACTOR_VERSION', () => {
+  it('is checked by default using INDEX_VERSION', () => {
     const path = join(dir, 'def.sqlite');
-    const a = openStore(path, { extractorVersion: 1 });
+    const a = openStore(path, { indexVersion: 1 });
     a.putBlob('b1', 'python', { symbols: [], refs: [], imports: [] }, 'parsed');
     a.close();
     const b = openStore(path);
@@ -115,14 +116,30 @@ describe('extractor version', () => {
 
   it('drops cached blobs when the extractor version changes', () => {
     const path = join(dir, 'ver.sqlite');
-    const a = openStore(path, { extractorVersion: 1 });
+    const a = openStore(path, { indexVersion: 1 });
     a.putBlob('b1', 'python', { symbols: [], refs: [], imports: [] }, 'parsed');
     a.close();
-    const same = openStore(path, { extractorVersion: 1 });
+    const same = openStore(path, { indexVersion: 1 });
     expect(same.hasBlob('b1', 'python')).toBe(true);
     same.close();
-    const b = openStore(path, { extractorVersion: 2 });
+    const b = openStore(path, { indexVersion: 2 });
     expect(b.hasBlob('b1', 'python')).toBe(false);
     b.close();
+  });
+
+  it('old schema is rebuilt on version change', () => {
+    const path = join(dir, 'old.sqlite');
+    const old = new DatabaseSync(path);
+    old.exec('CREATE TABLE blobs (sha TEXT PRIMARY KEY, lang TEXT, status TEXT, facts_json TEXT)');
+    old.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    old.exec("INSERT INTO meta (key, value) VALUES ('extractor_version', '3')");
+    old.close();
+    const s = openStore(path);
+    const facts = (n: string) => ({ symbols: [], refs: [], imports: [{ source: n, line: 1 }] });
+    s.putBlob('x', 'python', facts('py'), 'parsed');
+    s.putBlob('x', 'go', facts('go'), 'parsed');
+    expect(s.getBlobFacts('x', 'go')).toEqual(facts('go'));
+    expect(s.getBlobFacts('x', 'python')).toEqual(facts('py'));
+    s.close();
   });
 });

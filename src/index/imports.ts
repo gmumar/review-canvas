@@ -89,7 +89,7 @@ function resolvePython(from: string, source: string, paths: ReadonlySet<string>)
   }
   const p = segs.join('/');
   const exact = [`${p}.py`, `${p}/__init__.py`].find((c) => paths.has(c));
-  if (exact) return certain(exact);
+  if (exact) return likely(exact);
   const suf = uniqueSuffix(`${p}.py`, paths) ?? uniqueSuffix(`${p}/__init__.py`, paths);
   return suf ? likely(suf) : null;
 }
@@ -116,7 +116,7 @@ function resolveRust(from: string, source: string, paths: ReadonlySet<string>): 
   for (let k = rest.length; k >= 1; k--) {
     const p = `src/${rest.slice(0, k).join('/')}`;
     const hit = [`${p}.rs`, `${p}/mod.rs`].find((c) => paths.has(c));
-    if (hit) return certain(hit);
+    if (hit) return likely(hit);
   }
   return null;
 }

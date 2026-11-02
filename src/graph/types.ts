@@ -12,7 +12,7 @@ export interface SymbolFact {
   codeHash: string;   // sha1 of own leaf tokens excl. comments
   codeTokens: number; // count of own non-comment leaf tokens, name excluded
 }
-export interface RefFact { name: string; kind: 'call' | 'type' | 'class' | 'implementation'; line: number; enclosing: number | null } // index into symbols
+export interface RefFact { name: string; kind: 'call' | 'type' | 'class' | 'implementation'; line: number; enclosing: number | null; member: boolean } // index into symbols
 export interface ImportFact { source: string; line: number } // quotes and <> stripped
 export interface FileFacts { symbols: SymbolFact[]; refs: RefFact[]; imports: ImportFact[] }
 

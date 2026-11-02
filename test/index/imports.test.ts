@@ -19,7 +19,7 @@ test('python parent relative', () => {
   expect(resolveImport('pkg/sub/m.py', 'python', '..util', S('pkg/util.py'))).toEqual({ target: 'file:pkg/util.py', trust: 'certain' });
 });
 test('python absolute exact and suffix', () => {
-  expect(resolveImport('m.py', 'python', 'a.b', S('a/b.py'))).toEqual({ target: 'file:a/b.py', trust: 'certain' });
+  expect(resolveImport('m.py', 'python', 'a.b', S('a/b.py'))).toEqual({ target: 'file:a/b.py', trust: 'likely' });
   expect(resolveImport('m.py', 'python', 'a.b', S('src/a/b.py'))).toEqual({ target: 'file:src/a/b.py', trust: 'likely' });
   expect(resolveImport('m.py', 'python', 'a.b', S('x/a/b.py', 'y/a/b.py'))).toBeNull();
   expect(resolveImport('m.py', 'python', 'os', S())).toBeNull();
@@ -29,8 +29,8 @@ test('go dir suffix', () => {
   expect(resolveImport('main.go', 'go', 'fmt', S('util/u.go'))).toBeNull();
 });
 test('rust crate path', () => {
-  expect(resolveImport('src/main.rs', 'rust', 'crate::net::tcp', S('src/net/tcp.rs'))).toEqual({ target: 'file:src/net/tcp.rs', trust: 'certain' });
-  expect(resolveImport('src/main.rs', 'rust', 'crate::net::tcp::Conn', S('src/net/tcp.rs'))).toEqual({ target: 'file:src/net/tcp.rs', trust: 'certain' });
+  expect(resolveImport('src/main.rs', 'rust', 'crate::net::tcp', S('src/net/tcp.rs'))).toEqual({ target: 'file:src/net/tcp.rs', trust: 'likely' });
+  expect(resolveImport('src/main.rs', 'rust', 'crate::net::tcp::Conn', S('src/net/tcp.rs'))).toEqual({ target: 'file:src/net/tcp.rs', trust: 'likely' });
   expect(resolveImport('src/main.rs', 'rust', 'std::io', S('src/io.rs'))).toBeNull();
 });
 test('rust mod x', () => {
@@ -58,4 +58,11 @@ test('ts ESM .js specifier maps to .ts/.tsx/.mts', () => {
 test('python relative import above root is null', () => {
   expect(resolveImport('pkg/m.py', 'python', '...util', S('util.py'))).toBeNull();
   expect(resolveImport('pkg/m.py', 'python', '..util', S('util.py'))).toEqual({ target: 'file:util.py', trust: 'certain' });
+});
+
+test('relative imports stay certain, absolute python and rust crate paths are likely', () => {
+  expect(resolveImport('src/a.ts', 'typescript', './a', S('src/a.ts'))?.trust).toBe('certain');
+  expect(resolveImport('pkg/m.py', 'python', '.a', S('pkg/a.py'))?.trust).toBe('certain');
+  expect(resolveImport('m.py', 'python', 'pkg.mod', S('pkg/mod.py'))?.trust).toBe('likely');
+  expect(resolveImport('src/main.rs', 'rust', 'crate::util', S('src/util.rs'))).toEqual({ target: 'file:src/util.rs', trust: 'likely' });
 });

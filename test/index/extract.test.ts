@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { extractFile } from '../../src/index/extract.ts';
 import { symbolId } from '../../src/index/ids.ts';
 import { loadLanguage } from '../../src/lang/registry.ts';
+import type { LanguageId } from '../../src/graph/types.ts';
 
 test('qualified names, kinds and nesting (python)', async () => {
   const f = extractFile(
@@ -13,7 +14,7 @@ test('qualified names, kinds and nesting (python)', async () => {
     ['Queue.push', 'function', 2, 3, false],
     ['helper', 'function', 5, 6, false],
   ]);
-  expect(f.refs).toEqual([{ name: 'helper', kind: 'call', line: 3, enclosing: 1 }]);
+  expect(f.refs).toEqual([{ name: 'helper', kind: 'call', line: 3, enclosing: 1, member: false }]);
 });
 
 test('same-named symbols get distinct ids', async () => {
@@ -92,4 +93,19 @@ test('C function returning a pointer spans the whole body', async () => {
   const fs = f.symbols.filter((s) => s.name === 'f');
   expect(fs).toHaveLength(1);
   expect(fs[0]).toMatchObject({ startLine: 1, endLine: 3 });
+});
+
+test('marks member calls', async () => {
+  const cases: [LanguageId, string, [string, boolean][]][] = [
+    ['javascript', 'f(); a.g(); a?.h();', [['f', false], ['g', true], ['h', true]]],
+    ['python', 'f()\na.g()\n', [['f', false], ['g', true]]],
+    ['go', 'package p\nfunc x(){ f(); a.G() }', [['f', false], ['G', true]]],
+    ['rust', 'fn x(){ f(); a.g(); }', [['f', false], ['g', true]]],
+    ['java', 'class C { void x(){ f(); a.g(); } }', [['f', false], ['g', true]]],
+    ['c', 'void x(){ f(); }', [['f', false]]],
+  ];
+  for (const [lang, src, want] of cases) {
+    const f = extractFile(await loadLanguage(lang), src);
+    expect(f.refs.filter((r) => r.kind === 'call').map((r) => [r.name, r.member]), lang).toEqual(want);
+  }
 });
