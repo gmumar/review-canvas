@@ -44,7 +44,7 @@ test('set_description with a valid citation is ok and shows in get_node', async 
 
 test('set_description with a misspelt name is rejected with did-you-mean', async () => {
   const { call } = await setup();
-  const w = await call('set_description', { target: TWO, text: 'Uses `tow` here.', citations: [{ node: TWO }] });
+  const w = await call('set_description', { target: TWO, text: 'Uses `shred` here.', citations: [{ node: TWO }] });
   expect(w.isError).toBe(true);
   expect(w.text).toMatch(/did you mean/i);
 }, 60000);

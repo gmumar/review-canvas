@@ -27,7 +27,10 @@ function graphNodeExists(g: CommitGraph, id: string): boolean {
   }
   if (id.startsWith('edge:')) {
     const arrow = id.indexOf('->');
-    return arrow > 5 && graphNodeExists(g, id.slice(5, arrow)) && graphNodeExists(g, id.slice(arrow + 2));
+    if (arrow <= 5) return false;
+    const src = id.slice(5, arrow);
+    const dst = id.slice(arrow + 2);
+    return graphNodeExists(g, src) && graphNodeExists(g, dst) && (g.out.get(src) ?? []).some((e) => e.dst === dst);
   }
   return false;
 }
@@ -55,13 +58,25 @@ function lastLine(ctx: GroundingContext, path: string): number {
   return max;
 }
 
-function citationOk(ctx: GroundingContext, c: Citation): boolean {
-  if (c.node !== undefined) return nodeExists(ctx, c.node);
-  if (c.path === undefined || !ctx.g.files.some((f) => f.path === c.path)) return false;
+const CITABLE = ['sym:', 'file:', 'dir:', 'area:', 'edge:'];
+
+function rangeOk(ctx: GroundingContext, c: Citation, path: string): boolean {
   if (c.startLine === undefined && c.endLine === undefined) return true;
   const start = c.startLine ?? 1;
   const end = c.endLine ?? start;
-  return start >= 1 && start <= end && end <= lastLine(ctx, c.path);
+  return start >= 1 && start <= end && end <= lastLine(ctx, path);
+}
+
+/** A citation names code: a code node (not a question, group, step or gap), a path, or both, consistently. */
+function citationOk(ctx: GroundingContext, c: Citation): boolean {
+  if (c.node !== undefined) {
+    if (!CITABLE.some((p) => c.node!.startsWith(p)) || !nodeExists(ctx, c.node)) return false;
+    if (c.path === undefined) return true;
+    if (!ctx.g.files.some((f) => f.path === c.path) || !rangeOk(ctx, c, c.path)) return false;
+    return !(c.node.startsWith('sym:') || c.node.startsWith('file:')) || pathOfNode(ctx.g, c.node).includes(c.path);
+  }
+  if (c.path === undefined || !ctx.g.files.some((f) => f.path === c.path)) return false;
+  return rangeOk(ctx, c, c.path);
 }
 
 const citationLabel = (c: Citation): string =>
@@ -80,17 +95,39 @@ function levenshtein(a: string, b: string, limit: number): number {
   return prev[b.length]!;
 }
 
-/** Symbols named within edit distance 2 of `name`, nearest first, as "refreshToken in auth/token.ts". */
+/** Edit distance allowed for a token: none for short ones, so `id` or `ok` never match `_t`. */
+const allowedDistance = (name: string): number => (name.length <= 3 ? 0 : name.length <= 6 ? 1 : 2);
+
+const SKIPPED = new Set(('None True False null undefined true false self this super str int float bool dict list set tuple '
+  + 'string number boolean object any void nil err error ok id').split(' '));
+
+/** Symbols named close to `name` (same first letter), nearest first, as "refreshToken in auth/token.ts". */
 export function suggest(g: CommitGraph, name: string, max = 3): string[] {
+  if (SKIPPED.has(name)) return [];
+  const limit = allowedDistance(name);
   const found = new Map<string, { dist: number; name: string }>();
   for (const s of g.symbols.values()) {
-    const dist = levenshtein(name, s.name, 2);
-    if (dist <= 2) found.set(`${s.name} in ${s.path}`, { dist, name: s.name });
+    if (s.name[0]?.toLowerCase() !== name[0]?.toLowerCase()) continue;
+    const dist = levenshtein(name, s.name, limit);
+    if (dist <= limit) found.set(`${s.name} in ${s.path}`, { dist, name: s.name });
   }
   return [...found.entries()]
     .sort(([ka, a], [kb, b]) => a.dist - b.dist || (a.name < b.name ? -1 : a.name > b.name ? 1 : ka < kb ? -1 : ka > kb ? 1 : 0))
     .slice(0, max)
     .map(([key]) => key);
+}
+
+/** The code name a backticked span starts with: no await/new prefix, no generics, call or index suffix. */
+function spanToken(span: string): string {
+  let s = span.trim();
+  for (let again = true; again;) {
+    again = false;
+    for (const kw of ['await ', 'new ', 'return ', 'yield ']) {
+      if (s.startsWith(kw)) { s = s.slice(kw.length).trimStart(); again = true; }
+    }
+  }
+  const cut = s.search(/[<(\[]|::|->/);
+  return (cut < 0 ? s : s.slice(0, cut)).trim();
 }
 
 function checkIdentifiers(ctx: GroundingContext, w: WriteRequest): Verdict {
@@ -112,19 +149,34 @@ function checkIdentifiers(ctx: GroundingContext, w: WriteRequest): Verdict {
     return false;
   };
 
+  const didYouMean = (shown: string, name: string): Verdict | null => {
+    const hint = suggest(g, name, 1)[0];
+    if (hint === undefined) return null;
+    const at = hint.indexOf(' in ');
+    return fail(`\`${shown}\` not found; did you mean \`${hint.slice(0, at)}\` in ${hint.slice(at + 4)}?`);
+  };
+
   for (const m of w.text.matchAll(/`([^`\n]+)`/g)) {
-    const token = m[1]!.split('(')[0]!.trim();
-    if (!IDENT.test(token) || known(token, (id) => allowed.has(id))) continue;
+    const token = spanToken(m[1]!);
+    if (!IDENT.test(token) || SKIPPED.has(token)) continue;
+    if (token.includes('.')) {
+      // A dotted path (obj.method): judged by its last segment only, never by the "cite it" rule.
+      const last = token.slice(token.lastIndexOf('.') + 1);
+      if (last === '' || SKIPPED.has(last)) continue;
+      const named = [...g.symbols.values()].some((s) => s.name === last || s.qualifiedName === token);
+      if (named) continue;
+      const v = didYouMean(token, last);
+      if (v) return v;
+      continue;
+    }
+    if (known(token, (id) => allowed.has(id))) continue;
     const elsewhere = [...g.symbols.values()]
       .filter((s) => s.name === token || s.qualifiedName === token)
       .map((s) => s.path)
       .sort();
     if (elsewhere.length > 0) return fail(`\`${token}\` is in ${elsewhere[0]}, outside the cited code; cite it`);
-    const hint = suggest(g, token, 1)[0];
-    if (hint !== undefined) {
-      const at = hint.indexOf(' in ');
-      return fail(`\`${token}\` not found; did you mean \`${hint.slice(0, at)}\` in ${hint.slice(at + 4)}?`);
-    }
+    const v = didYouMean(token, token);
+    if (v) return v;
   }
   return OK;
 }
@@ -150,8 +202,12 @@ function checkLinks(ctx: GroundingContext, w: WriteRequest): Verdict {
   return OK;
 }
 
+const ONE_LINE = new Set<AnnotationKind>(['description', 'group-title', 'step-title']);
+
 export function validateWrite(ctx: GroundingContext, w: WriteRequest): Verdict {
   if (!nodeExists(ctx, w.target)) return fail(`target ${w.target} not found`);
+  if (ONE_LINE.has(w.kind) && w.text.includes('\n')) return fail('must be one line');
+  if (typeof w.data?.after === 'string' && w.data.after.includes('\n')) return fail('after must be one line');
 
   if (w.citations.length === 0 && !IMPLICIT_CITATION.has(w.kind)) {
     return fail(`citation required; none given for ${w.target} at ${ctx.g.commit.slice(0, 7)}`);

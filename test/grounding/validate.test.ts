@@ -101,7 +101,8 @@ test('backticked call forms are checked by their leading identifier', async () =
     ok: false, reason: '`refreshTokn` not found; did you mean `refreshToken` in auth/token.ts?',
   });
   expect(validateWrite(ctx, desc('calls `refreshToken(t)`'))).toEqual({ ok: true });
-  expect(validateWrite(ctx, desc('calls `obj.refreshTokn(x, y)`'))).toEqual({ ok: true });
+  expect(validateWrite(ctx, desc('calls `obj.refreshTokn(x, y)`')).ok).toBe(false);
+  expect(validateWrite(ctx, desc('calls `console.log(x)`'))).toEqual({ ok: true });
   expect(validateWrite(ctx, desc('calls `helper(x, y)`')).ok).toBe(false);
 });
 
@@ -133,4 +134,83 @@ test('suggest orders by distance then name', async () => {
   const ctx = await setup();
   expect(suggest(ctx.g, 'refreshTokn')).toEqual(['refreshToken in auth/token.ts']);
   expect(suggest(ctx.g, 'zzzzzz')).toEqual([]);
+});
+
+async function setupShort(): Promise<GroundingContext> {
+  const fx = await makeRepo();
+  const tmp = mkdtempSync(join(tmpdir(), 'rc-ground-'));
+  const store = openStore(join(tmp, 'g.sqlite'));
+  cleanups.push(() => fx.cleanup(), () => store.close(), () => rmSync(tmp, { recursive: true, force: true }));
+  await fx.write('m/a.ts', 'export class Node {}\nexport function cell(): number {\n  return 1;\n}\nexport function _t(): number {\n  return 2;\n}\nexport function analyze_chunks(): number {\n  return 3;\n}\n');
+  const sha = await fx.commit('one');
+  const g = loadGraph(store, (await indexCommit(await openRepo(fx.dir), store, sha)).commit);
+  return { g, specItems: new Set(), validTargets: new Set(['area:m']), annotations: openAnnotations(store.db), lineCounts: new Map([['m/a.ts', 10]]) };
+}
+
+const CELL = 'sym:m/a.ts#cell:function';
+const dsc = (text: string): WriteRequest => ({ kind: 'description', target: CELL, text, citations: [{ node: CELL }] });
+
+test('short tokens and keywords never get a did-you-mean', async () => {
+  const ctx = await setupShort();
+  for (const tok of ['None', 'self', 'null', 'id', 'ok', 'str', 'abc', 'xyz']) {
+    expect(validateWrite(ctx, dsc(`returns \`${tok}\``))).toEqual({ ok: true });
+  }
+  expect(suggest(ctx.g, 'None')).toEqual([]);
+  expect(suggest(ctx.g, 'self')).toEqual([]);
+  expect(suggest(ctx.g, 'id')).toEqual([]);
+});
+
+test('suggestions must share the first letter', async () => {
+  const ctx = await setupShort();
+  expect(suggest(ctx.g, 'bell')).toEqual([]);
+  expect(suggest(ctx.g, 'cel')).toEqual([]);
+  expect(suggest(ctx.g, 'cell1')).toEqual(['cell in m/a.ts']);
+});
+
+test('refreshTokn still gets a suggestion with a length-7+ budget', async () => {
+  expect(validateWrite(await setup(), desc('calls `refreshTokn`')).ok).toBe(false);
+});
+
+test('code spans with await, generics, calls and dotted paths are checked', async () => {
+  const ctx = await setupShort();
+  for (const span of ['analyze_chunkz<T>()', 'await analyze_chunkz(x)', 'self.analyze_chunkz', 'new analyze_chunkz[0]', 'analyze_chunkz::run']) {
+    const v = validateWrite(ctx, dsc(`see \`${span}\``));
+    expect(v, span).toEqual({ ok: false, reason: '`' + (span.includes('.') ? 'self.analyze_chunkz' : 'analyze_chunkz') + '` not found; did you mean `analyze_chunks` in m/a.ts?' });
+  }
+  expect(validateWrite(ctx, dsc('see `console.log(x)`'))).toEqual({ ok: true });
+  expect(validateWrite(ctx, dsc('see `await cell()`'))).toEqual({ ok: true });
+  expect(validateWrite(ctx, dsc('see `self.analyze_chunks`'))).toEqual({ ok: true });
+});
+
+test('citations must name code: question, group, step and gap nodes are not citations', async () => {
+  const ctx = await setupShort();
+  ctx.validTargets.add('question:1').add('group:abc').add('step:abc').add('gap:x');
+  for (const node of ['question:1', 'group:abc', 'step:abc', 'gap:x']) {
+    expect(validateWrite(ctx, dsc('x')).ok).toBe(true);
+    expect(validateWrite(ctx, { ...dsc('x'), citations: [{ node }] }).ok, node).toBe(false);
+  }
+  expect(validateWrite(ctx, { kind: 'answer', target: 'question:1', text: 'x', citations: [{ node: 'question:1' }] }).ok).toBe(false);
+  expect(validateWrite(ctx, { ...dsc('x'), citations: [{ node: 'area:m' }] })).toEqual({ ok: true });
+  expect(validateWrite(ctx, { ...dsc('x'), citations: [{ node: 'dir:m' }] })).toEqual({ ok: true });
+});
+
+test('a {node, path} citation checks the path, range and ownership too', async () => {
+  const ctx = await setup();
+  const cite = (c: object) => validateWrite(ctx, desc('x', { citations: [c] }));
+  expect(cite({ node: RT, path: 'auth/token.ts', startLine: 1, endLine: 2 })).toEqual({ ok: true });
+  expect(cite({ node: RT, path: 'nope.ts' }).ok).toBe(false);
+  expect(cite({ node: RT, path: 'auth/token.ts', startLine: 1, endLine: 999 }).ok).toBe(false);
+  expect(cite({ node: RT, path: 'other/x.ts' }).ok).toBe(false);
+  expect(cite({ node: 'file:auth/token.ts', path: 'other/x.ts' }).ok).toBe(false);
+  // an unrelated valid path does not widen the allowed set because the whole citation is rejected
+  expect(validateWrite(ctx, desc('uses `helper`', { citations: [{ node: RT, path: 'other/x.ts' }] })).ok).toBe(false);
+  expect(validateWrite(ctx, desc('uses `helper`', { citations: [{ node: RT }, { path: 'other/x.ts' }] }))).toEqual({ ok: true });
+});
+
+test('descriptions, titles and after must be one line; edges must exist', async () => {
+  const ctx = await setupShort();
+  expect(validateWrite(ctx, dsc('a\nb'))).toEqual({ ok: false, reason: 'must be one line' });
+  expect(validateWrite(ctx, { kind: 'step-title', target: 'area:m', text: 'ok', citations: [], data: { after: 'a\nb' } }).ok).toBe(false);
+  expect(validateWrite(ctx, { kind: 'edge-label', target: `edge:${CELL}->sym:m/a.ts#_t:function`, text: 'x', citations: [{ node: CELL }] }))
+    .toEqual({ ok: false, reason: `target edge:${CELL}->sym:m/a.ts#_t:function not found` });
 });
