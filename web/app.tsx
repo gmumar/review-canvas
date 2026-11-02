@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ApiError, getSpec, getStack, type SpecViewDto, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
+import { ApiError, getSpec, getStack, type GraphView, type SpecViewDto, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
 import { Canvas } from './canvas/Canvas.tsx';
 import { NodePanel } from './panels/NodePanel.tsx';
+import { FlowControls, type FlowView } from './flow/FlowControls.tsx';
+import { PathsPanel } from './panels/PathsPanel.tsx';
 import { SpecPanel } from './panels/SpecPanel.tsx';
 import { itemsForNode } from './panels/spec-state.ts';
 
@@ -22,6 +24,9 @@ export function App() {
   const [tab, setTab] = useState<LeftTab>('spec');
   const [selected, setSelected] = useState<string | null>(null);
   const [lit, setLit] = useState<Set<string> | null>(null);
+  const [flow, setFlow] = useState<FlowView | null>(null);
+  const [pathPick, setPathPick] = useState<{ nodes: Set<string>; edges: Set<string> } | null>(null);
+  const [view, setView] = useState<GraphView | null>(null);
   const [spec, setSpec] = useState<SpecViewDto>({ spec: null });
 
   useEffect(() => {
@@ -60,8 +65,16 @@ export function App() {
             ? <SpecPanel onPick={setLit} highlight={selected ? itemsForNode(spec, selected) : []} />
             : <div className="placeholder">{TABS.find(t => t.id === tab)!.label} (coming soon)</div>}
         </nav>
-        <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={setSelected} lit={lit} /></main>
-        <aside className="panel right" aria-label="Node detail">{selected ? <NodePanel id={selected} /> : <div className="placeholder">Select a node to see its detail and diff.</div>}</aside>
+        <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={(id) => { setSelected(id); setPathPick(null); }} onView={setView}
+          lit={flow?.lit ?? pathPick?.nodes ?? lit} litEdges={flow?.litEdges ?? pathPick?.edges ?? null} overlay={flow?.overlay ?? null}
+          reveal={flow?.reveal ?? (pathPick ? [...pathPick.nodes] : undefined)} /></main>
+        <aside className="panel right" aria-label="Node detail">{selected ? <>
+          <NodePanel id={selected} />
+          {selected.startsWith('sym:') && <>
+            <FlowControls id={selected} onChange={setFlow} />
+            <PathsPanel id={selected} view={view} onPick={(nodes, edges) => { setFlow(null); setPathPick({ nodes, edges }); }} />
+          </>}
+        </> : <div className="placeholder">Select a node to see its detail and diff.</div>}</aside>
       </div>
     </div>
   );

@@ -10,6 +10,9 @@ export type Level = 1 | 2 | 3;
 export interface Box { x: number; y: number; w: number; h: number }
 export interface FlowNodeData extends Record<string, unknown> { node: ViewNode; level: Level; colour: string | null }
 export interface FlowEdgeData extends Record<string, unknown> { edge: ViewEdge; badge?: 'AI'; dasharray?: string }
+/** Before/after overlay (§8.8 aid 1): the diff state of nodes and edges, keyed by node id and `ViewEdge` id. */
+export interface Overlay { nodes: Map<string, 'added' | 'removed' | 'same'>; edges: Map<string, 'added' | 'removed' | 'same'> }
+const OVERLAY_STROKE = { added: '#1a7f37', removed: '#cf222e' } as const;
 export type FlowNode = Node<FlowNodeData>;
 export type FlowEdge = Edge<FlowEdgeData>;
 
@@ -39,7 +42,7 @@ export function visibleEdges(view: GraphView, level: Level, focus: Set<string>):
 export function toFlow(
   view: GraphView,
   positions: Map<string, Box>,
-  state: { level: Level; focus: Set<string>; dim: Set<string> | null },
+  state: { level: Level; focus: Set<string>; dim: Set<string> | null; litEdges?: Set<string> | null; overlay?: Overlay | null },
 ): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const opacityOf = new Map<string, number>();
   const nodes: FlowNode[] = [];
@@ -63,6 +66,7 @@ export function toFlow(
       width: abs.w,
       height: abs.h,
       style: { opacity, width: abs.w, height: abs.h },
+      ...(state.overlay?.nodes.has(n.id) ? { className: `rc-ov-${state.overlay.nodes.get(n.id)}` } : {}),
       data: { node: n, level: state.level, colour },
     });
   }
@@ -70,13 +74,19 @@ export function toFlow(
     .filter((e) => opacityOf.has(e.src) && opacityOf.has(e.dst))
     .map((e) => {
       const { strokeDasharray, badge } = edgeStyle(e.trust);
+      const ov = state.overlay?.edges.get(e.id);
+      const opacity = state.litEdges ? (state.litEdges.has(e.id) ? 1 : DIMMED_OPACITY) : Math.min(opacityOf.get(e.src)!, opacityOf.get(e.dst)!);
       return {
         id: e.id,
         source: e.src,
         target: e.dst,
         type: 'trust',
-        style: { opacity: Math.min(opacityOf.get(e.src)!, opacityOf.get(e.dst)!) },
-        data: { edge: e, ...(badge ? { badge } : {}), ...(strokeDasharray ? { dasharray: strokeDasharray } : {}) },
+        style: { opacity, ...(ov && ov !== 'same' ? { stroke: OVERLAY_STROKE[ov] } : {}) },
+        data: {
+          edge: e,
+          ...(badge ? { badge } : {}),
+          ...(ov === 'removed' ? { dasharray: '6 4' } : ov === 'added' ? {} : strokeDasharray ? { dasharray: strokeDasharray } : {}),
+        },
       };
     });
   return { nodes, edges };

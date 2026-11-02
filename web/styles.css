@@ -71,3 +71,16 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-s
 .hljs-comment { color: var(--muted); font-style: italic; }
 .hljs-number, .hljs-literal { color: #b25a00; }
 .hljs-title, .hljs-function { color: var(--accent); }
+
+.rc-flow, .rc-paths { padding: 8px 12px; }
+.rc-flow h3, .rc-paths h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.rc-flow-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rc-flow-buttons button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.rc-gaps { padding-left: 16px; }
+.rc-gap-link { color: #cf222e; }
+.rc-path { text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.rc-ov-removed .rc-node { border: 1px dashed #cf222e; }
+.rc-ov-added .rc-node { border: 1px solid #1a7f37; }
+.rc-ov-same .rc-node { border-color: var(--line); }
+.rc-ov-removed-key { color: #cf222e; }
+.rc-ov-added-key { color: #1a7f37; }

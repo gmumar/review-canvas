@@ -7,7 +7,7 @@ function TrustEdge(p: EdgeProps<FlowEdge>) {
   const { edge, badge, dasharray } = p.data!;
   const text = [badge, edge.label, edge.count > 1 ? `×${edge.count}` : ''].filter(Boolean).join(' ');
   return (<>
-    <BaseEdge id={p.id} path={path} style={{ ...p.style, stroke: 'var(--muted)', strokeWidth: 1.5, ...(dasharray ? { strokeDasharray: dasharray } : {}) }} />
+    <BaseEdge id={p.id} path={path} style={{ stroke: 'var(--muted)', ...p.style, strokeWidth: 1.5, ...(dasharray ? { strokeDasharray: dasharray } : {}) }} />
     {text !== '' && (
       <EdgeLabelRenderer>
         <div className={`rc-edge-label${badge ? ' rc-ai' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, opacity: p.style?.opacity }}>{text}</div>

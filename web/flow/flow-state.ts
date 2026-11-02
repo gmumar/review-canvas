@@ -1,0 +1,64 @@
+import type { FlowPathDto, GraphView } from '../api.ts';
+
+export type OverlayState = 'added' | 'removed' | 'same';
+
+/** The file path inside a symbol id (`sym:<path>#<name>:<kind>`); other ids are returned without their prefix. */
+export function pathOfSymbol(id: string): string {
+  const rest = id.replace(/^[a-z]+:/, '');
+  const hash = rest.indexOf('#');
+  return hash < 0 ? rest : rest.slice(0, hash);
+}
+
+/** The area node that owns `path`: the longest area dir that prefixes it, else the root area. */
+export function areaOfPath(view: GraphView, path: string): string {
+  let best = '';
+  let bestLen = -1;
+  for (const n of view.nodes) {
+    if (n.kind !== 'area') continue;
+    const dir = n.label;
+    const ok = dir === '.' || dir === '' || path.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+    const len = dir === '.' ? 0 : dir.length;
+    if (ok && len > bestLen) { best = n.id; bestLen = len; }
+  }
+  return best;
+}
+
+/** Ids to pass as `expand` so every hidden id in `ids` becomes visible: its area and its file, unless already open. */
+export function expansionFor(view: GraphView, ids: string[], s: { fileOf(id: string): string; areaOf(path: string): string }): string[] {
+  const byId = new Map(view.nodes.map((n) => [n.id, n]));
+  const out = new Set<string>();
+  for (const id of ids) {
+    if (byId.has(id)) continue;
+    const path = s.fileOf(id);
+    for (const want of [s.areaOf(path), `file:${path}`]) {
+      if (want !== '' && !byId.get(want)?.expanded) out.add(want);
+    }
+  }
+  return [...out];
+}
+
+/** Node ids, edge ids (the `ViewEdge` id format; traces follow calls only) and gaps of a traced path. */
+export function flowHighlight(path: FlowPathDto): { nodes: Set<string>; edges: Set<string>; gaps: { at: string; key: string }[] } {
+  return {
+    nodes: new Set(path.nodes),
+    edges: new Set(path.edges.map((e) => `${e.src}->${e.dst}:calls`)),
+    gaps: path.gaps.map((g) => ({ at: g.at, key: g.key })),
+  };
+}
+
+export function overlayClass(state: OverlayState): string {
+  return `rc-ov-${state}`;
+}
+
+/** Each run of consecutive hidden nodes becomes its area id, once. */
+export function collapsePath(nodes: string[], visible: Set<string>, areaOf: (id: string) => string): string[] {
+  const out: string[] = [];
+  let hidden: string | null = null; // area of the hidden run being folded
+  for (const id of nodes) {
+    if (visible.has(id)) { out.push(id); hidden = null; continue; }
+    const area = areaOf(id);
+    if (area !== hidden) out.push(area);
+    hidden = area;
+  }
+  return out;
+}

@@ -2,7 +2,8 @@ import { Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, useStore
 import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getView, postSelect, type GraphView, type LayersParam } from '../api.ts';
-import { toFlow, levelForZoom, litToDim, type Box, type FlowNode } from './elements.ts';
+import { toFlow, levelForZoom, litToDim, type Box, type FlowNode, type Overlay } from './elements.ts';
+import { areaOfPath, expansionFor, pathOfSymbol } from '../flow/flow-state.ts';
 import { layout } from './layout.ts';
 import { edgeTypes } from './edges.tsx';
 import { CanvasActions, nodeTypes } from './nodes.tsx';
@@ -15,10 +16,18 @@ export interface CanvasProps {
   dim?: Set<string> | null;
   /** Light only these nodes (and their ancestors); every other node is dimmed. Overrides `dim`. */
   lit?: Set<string> | null;
+  /** With `lit`: only these edge ids stay bright (ViewEdge id format). */
+  litEdges?: Set<string> | null;
+  /** Before/after colouring for nodes and edges. */
+  overlay?: Overlay | null;
+  /** Node ids that must be visible; hidden ones get their area and file expanded and the view re-fetched. */
+  reveal?: string[];
+  /** Called with each freshly fetched view. */
+  onView?(view: GraphView): void;
 }
 const NO_FOCUS = new Set<string>();
 
-function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null }: CanvasProps) {
+function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null, litEdges = null, overlay = null, reveal, onView }: CanvasProps) {
   const [expand, setExpand] = useState<Set<string>>(new Set());
   const [laid, setLaid] = useState<{ view: GraphView; positions: Map<string, Box> } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,17 +45,24 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
     (async () => {
       const view = await getView({ expand: [...expand], layers });
       const positions = await layout(view);
-      if (live) { setLaid({ view, positions }); setError(null); }
+      if (live) { setLaid({ view, positions }); setError(null); onView?.(view); }
     })().catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
-  }, [expand, layers]);
+  }, [expand, layers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dim = useMemo(() => (lit === null || !laid ? dimProp : litToDim(laid.view, lit)), [lit, laid, dimProp]);
 
   const { nodes, edges } = useMemo(
-    () => (laid ? toFlow(laid.view, laid.positions, { level, focus, dim }) : { nodes: [] as FlowNode[], edges: [] }),
-    [laid, level, focus, dim],
+    () => (laid ? toFlow(laid.view, laid.positions, { level, focus, dim, litEdges, overlay }) : { nodes: [] as FlowNode[], edges: [] }),
+    [laid, level, focus, dim, litEdges, overlay],
   );
+
+  // Path nodes that are not in the view: expand their area and file, which re-fetches the view.
+  useEffect(() => {
+    if (!laid || !reveal || reveal.length === 0) return;
+    const need = expansionFor(laid.view, reveal, { fileOf: pathOfSymbol, areaOf: (p) => areaOfPath(laid.view, p) }).filter((id) => !expand.has(id));
+    if (need.length > 0) setExpand((s) => new Set([...s, ...need]));
+  }, [laid, reveal, expand]);
 
   // Open fitted to the changed nodes (§8.2).
   useEffect(() => {
