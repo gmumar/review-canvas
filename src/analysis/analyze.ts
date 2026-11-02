@@ -24,8 +24,10 @@ export interface StackAnalysis {
   groups: ChangeGroup[]; collapsed: string[];
   steps: ReviewStep[];
   rewrites: Rewrite[];
+  /** Entry points on a call path (up to `maxEntryPaths` per changed symbol) to a changed symbol. */
   entries: EntryPoint[];
-  tests: { units: string[]; testedBy: Record<string, string[]> };
+  /** `testedBy` covers changed and neighbour ids only. `units` is the number of test units in the repo. */
+  tests: { units: number; testedBy: Record<string, { tests: string[]; trust: 'likely' }> };
   risks: Record<string, RiskSignal[]>;
   spec?: { items: SpecItem[]; links: SpecLink[]; status: Record<string, 'covered' | 'not-touched'>; notInSpec: string[] };
   readingPath: ReadingStep[];
@@ -69,8 +71,11 @@ export async function analyzeStack(
   const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
   const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines });
 
-  const ev = testEvidence(head, cfg);
+  const changedOrNear = new Set([...changed, ...near.keys()]);
+  const ev = testEvidence(head, cfg, undefined, new Set([...changedOrNear, ...allChanges.map(c => c.id)]));
   const risks = riskSignals(head, allChanges, ev, cfg);
+  const reportedEntries = new Set<string>();
+  for (const id of changed) for (const p of entryPaths(head, id, entries, cfg.maxEntryPaths)) reportedEntries.add(p.nodes[0]!);
 
   let spec: StackAnalysis['spec'];
   let specItems: SpecItem[] = [];
@@ -98,8 +103,11 @@ export async function analyzeStack(
     changed, neighbours: Object.fromEntries(near),
     groups, collapsed, steps,
     rewrites: findRewrites(report.layers),
-    entries,
-    tests: { units: ev.units, testedBy: Object.fromEntries(ev.testedBy) },
+    entries: entries.filter(e => reportedEntries.has(e.id)),
+    tests: {
+      units: ev.units.length,
+      testedBy: Object.fromEntries([...ev.testedBy].filter(([id]) => changedOrNear.has(id)).map(([id, tests]) => [id, { tests, trust: 'likely' as const }])),
+    },
     risks: Object.fromEntries(risks),
     ...(spec ? { spec } : {}),
     readingPath: path,

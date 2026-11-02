@@ -50,3 +50,14 @@ test('testEvidence reaches a and b through the cycle, not c', async () => {
   expect(ev.testedBy.get('sym:src/a.ts#b:function')).toEqual(['file:test/a.test.ts']);
   expect(ev.testedBy.has('sym:src/c.ts#c:function')).toBe(false);
 });
+
+test('testEvidence with targets answers only those ids, same as the full walk', async () => {
+  const g = await fixtureGraph();
+  const full = testEvidence(g, DEFAULT_CONFIG);
+  const some = testEvidence(g, DEFAULT_CONFIG, 8, ['sym:src/a.ts#b:function', 'sym:src/c.ts#c:function']);
+  expect([...some.testedBy.keys()]).toEqual(['sym:src/a.ts#b:function']);
+  expect(some.testedBy.get('sym:src/a.ts#b:function')).toEqual(full.testedBy.get('sym:src/a.ts#b:function'));
+  expect(some.units).toEqual(full.units);
+  // depth is honoured: b is two hops from the test file's call into a (test -> a -> b)
+  expect(testEvidence(g, DEFAULT_CONFIG, 1, ['sym:src/a.ts#b:function']).testedBy.size).toBe(0);
+});

@@ -78,3 +78,35 @@ test('collapsed paths feed no changed, risk, notInSpec or step output', async ()
   expect(mentions(a.readingPath)).toBe(false);
   expect(Object.keys(a.neighbours).some(id => id.includes('gen/'))).toBe(false);
 }, 60000);
+
+test('tests and entries cover only what the change touches', async () => {
+  const { makeRepo } = await import('../helpers/repo.ts');
+  const r = await makeRepo();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-analyze-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  cleanups.push(async () => { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
+  const lib = (n: number) => Array.from({ length: n }, (_, i) => `def unrelated${i}():\n    return ${i}\n`).join('\n');
+  await r.write('lib/big.py', lib(20));
+  await r.write('lib/use.py', 'from big import unrelated0\n\ndef run_all():\n    unrelated0()\n');
+  await r.write('src/core.py', 'def core():\n    return 1\n\ndef entry():\n    return core()\n');
+  await r.write('tests/test_all.py', 'from lib.big import unrelated0\nfrom src.core import core\n\ndef test_core():\n    core()\n\ndef test_big():\n    unrelated0()\n');
+  await r.commit('base');
+  await r.git('checkout', '-q', '-b', 'feat');
+  await r.write('src/core.py', 'def core():\n    return 2\n\ndef entry():\n    return core()\n');
+  await r.commit('change core');
+  const a = await analyzeStack(await openRepo(r.dir), store, {
+    top: 'feat', base: 'main', fetch: false, gh: offlineGh, cfg: DEFAULT_CONFIG, order: 'steps',
+  });
+  const allowed = new Set([...a.changed, ...Object.keys(a.neighbours)]);
+  const keys = Object.keys(a.tests.testedBy);
+  expect(keys.length).toBeGreaterThan(0);
+  for (const k of keys) expect(allowed.has(k)).toBe(true);
+  expect(a.tests.testedBy['sym:src/core.py#core:function']).toEqual({ tests: ['sym:tests/test_all.py#test_core:function'], trust: 'likely' });
+  expect(keys.some(k => k.includes('unrelated'))).toBe(false);
+  expect(a.tests.units).toBeGreaterThanOrEqual(2);
+  expect(typeof a.tests.units).toBe('number');
+  // entries: only those on a path to the changed symbol
+  const entryIds = a.entries.map(e => e.id);
+  expect(entryIds).toContain('sym:src/core.py#entry:function');
+  expect(entryIds.some(id => id.includes('unrelated') || id.includes('run_all'))).toBe(false);
+}, 60000);

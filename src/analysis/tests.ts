@@ -17,14 +17,50 @@ export interface TestEvidence { units: string[]; testedBy: Map<string, string[]>
 
 const MAX_UNITS_PER_TARGET = 20;
 
-/** Static reach from each test unit over calls/references. Every link is `likely`; no code is run. */
-export function testEvidence(g: CommitGraph, cfg: Config, maxDepth = 8): TestEvidence {
+function testUnits(g: CommitGraph, cfg: Config): { units: string[]; unitSet: Set<string> } {
   const unitSet = new Set<string>();
   for (const f of g.files) if (isTestPath(f.path, cfg)) unitSet.add(`file:${f.path}`);
   for (const s of g.symbols.values()) {
     if ((s.kind === 'function' || s.kind === 'method') && isTestSymbol(s, cfg)) unitSet.add(s.id);
   }
-  const units = [...unitSet].sort();
+  return { units: [...unitSet].sort(), unitSet };
+}
+
+/**
+ * Static reach from test units over calls/references. Every link is `likely`; no code is run.
+ * With `targets`, only those ids are answered, by a backward walk over `in` edges that stops at test
+ * units, so the cost follows the targets rather than the repository.
+ */
+export function testEvidence(g: CommitGraph, cfg: Config, maxDepth = 8, targets?: Iterable<string>): TestEvidence {
+  const { units, unitSet } = testUnits(g, cfg);
+  const testedBy = new Map<string, string[]>();
+  const finish = (target: string, found: Iterable<string>): void => {
+    const list = [...found].sort().slice(0, MAX_UNITS_PER_TARGET);
+    if (list.length > 0) testedBy.set(target, list);
+  };
+
+  if (targets) {
+    for (const target of new Set(targets)) {
+      if (unitSet.has(target)) continue;
+      const seen = new Set<string>([target]);
+      const found = new Set<string>();
+      let frontier = [target];
+      for (let depth = 1; depth <= maxDepth && frontier.length > 0; depth++) {
+        const next: string[] = [];
+        for (const id of frontier) {
+          for (const e of g.in.get(id) ?? []) {
+            if ((e.kind !== 'calls' && e.kind !== 'references') || seen.has(e.src)) continue;
+            seen.add(e.src);
+            if (unitSet.has(e.src)) found.add(e.src); // a unit ends the walk: tests reaching it count once
+            else next.push(e.src);
+          }
+        }
+        frontier = next;
+      }
+      finish(target, found);
+    }
+    return { units, testedBy };
+  }
 
   const reached = new Map<string, string[]>();
   for (const unit of units) {
@@ -45,7 +81,6 @@ export function testEvidence(g: CommitGraph, cfg: Config, maxDepth = 8): TestEvi
       frontier = next;
     }
   }
-  const testedBy = new Map<string, string[]>();
-  for (const [target, list] of reached) testedBy.set(target, list.sort().slice(0, MAX_UNITS_PER_TARGET));
+  for (const [target, list] of reached) finish(target, list);
   return { units, testedBy };
 }
