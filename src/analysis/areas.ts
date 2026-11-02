@@ -24,7 +24,9 @@ export function buildAreas(paths: string[], opts: { maxFiles?: number; minFiles?
         else bySub.set(sub, [f]);
       }
     }
-    if (files.length <= maxFiles || bySub.size === 0) {
+    // A small root still splits one level when its subdirectories are big enough to be areas of their own.
+    const splitRoot = dir === '.' && [...bySub.values()].some(f => f.length >= minFiles);
+    if ((files.length <= maxFiles && !splitRoot) || bySub.size === 0) {
       areas.push({ id: `area:${dir}`, dir, files });
       return;
     }

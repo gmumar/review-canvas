@@ -140,3 +140,25 @@ test('the store is keyed on the git toplevel, not the given subfolder', async ()
   cleanups.push(async () => { a.close(); b.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
   expect(await fs.readdir(path.join(tmp, 'home'))).toHaveLength(1);
 }, 60000);
+
+test('select emits selection; review emits annotation; annotationsFor reports stale', async () => {
+  const session = await setup();
+  const seen: string[] = [];
+  session.events.on('selection', () => seen.push('selection'));
+  session.events.on('annotation', () => seen.push('annotation'));
+  session.select([TWO]);
+  expect(session.selection).toEqual({ nodes: [TWO] });
+  expect(seen).toEqual(['selection']);
+  const v = await session.write({
+    kind: 'description', target: TWO, text: 'adds two', data: {}, citations: [{ node: TWO }],
+  } as never);
+  expect(v.ok).toBe(true);
+  const id = v.annotation!.id;
+  seen.length = 0;
+  session.review(id, 'accepted');
+  expect(seen).toEqual(['annotation']);
+  const list = session.annotationsFor(TWO);
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({ kind: 'description', text: 'adds two', stale: false, status: 'accepted' });
+  expect(session.events.getMaxListeners()).toBe(100);
+}, 60000);

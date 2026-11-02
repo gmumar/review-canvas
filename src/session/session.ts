@@ -33,6 +33,10 @@ export interface ReviewSession {
   write(w: WriteRequest, author?: 'agent' | 'reviewer'): Promise<Verdict & { annotation?: Annotation }>;
   ask(target: string, text: string): Question;
   review(id: number, status: 'accepted' | 'rejected'): Annotation;
+  /** Sets the reviewer's selection and emits 'selection'. */
+  select(nodes: string[]): void;
+  /** Active and accepted annotations of any kind on a target, with staleness. */
+  annotationsFor(target: string): (Annotation & { stale: boolean })[];
   groupsView(): (ChangeGroup & { key: string; title: string | null; stale: boolean })[];
   stepsView(): (ReviewStep & { key: string; title: string | null; after: string | null })[];
   specView(): {
@@ -95,6 +99,7 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
   const base = loadGraph(store, analysis.report.base.sha);
   const annotations = openAnnotations(store.db);
   const events = new EventEmitter();
+  events.setMaxListeners(100);
   const lineCounts = new Map<string, number>();
   const specItems = new Set((analysis.spec?.items ?? []).map(i => i.id));
 
@@ -164,7 +169,18 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
     },
 
     review(id, status) {
-      return annotations.setStatus(id, status);
+      const updated = annotations.setStatus(id, status);
+      events.emit('annotation', updated);
+      return updated;
+    },
+
+    select(nodes) {
+      this.selection = { nodes };
+      events.emit('selection', this.selection);
+    },
+
+    annotationsFor(target) {
+      return annotations.list({ target }).filter(x => x.status !== 'rejected').map(x => ({ ...x, stale: isStale(head, x) }));
     },
 
     groupsView() {

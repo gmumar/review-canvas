@@ -19,7 +19,7 @@ import { readLocalFlow } from '../flow/local.ts';
 import { openSession } from '../session/session.ts';
 import { startServer } from '../server/http.ts';
 import { readServerInfo, serverInfoPath, writeServerInfo } from '../server/info.ts';
-import '../server/questions-route.ts';
+import { registerQuestionRoute } from '../server/questions-route.ts';
 import { bridgeStdio } from '../mcp/stdio-bridge.ts';
 import { rm } from 'node:fs/promises';
 
@@ -226,6 +226,7 @@ program
     });
     let server;
     try {
+      registerQuestionRoute();
       server = await startServer(session, { port });
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
       console.log(`review-canvas serving ${server.url}`);

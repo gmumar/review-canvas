@@ -37,3 +37,8 @@ test('areaEdges counts only cross-area edges', () => {
   const fa = new Map([['src/a/x.ts', 'area:src/a'], ['src/a/z.ts', 'area:src/a'], ['src/b/y.ts', 'area:src/b']]);
   expect(areaEdges(g, fa)).toEqual([{ src: 'area:src/a', dst: 'area:src/b', calls: 1, references: 0, imports: 0 }]);
 });
+
+test('buildAreas splits a small root one level when subdirectories are big enough', () => {
+  const areas = buildAreas([...many('a', 10), ...many('b', 10), ...many('c', 10)]);
+  expect(areas.map((a) => a.id)).toEqual(['area:a', 'area:b', 'area:c']);
+});

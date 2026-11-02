@@ -2,11 +2,12 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import '../../src/server/questions-route.ts';
+import { registerQuestionRoute } from '../../src/server/questions-route.ts';
 import { startServer } from '../../src/server/http.ts';
 import { openSession } from '../../src/session/session.ts';
 import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
 
+registerQuestionRoute();
 const offlineGh = async (): Promise<string> => { throw new Error('offline'); };
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
