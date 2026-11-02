@@ -101,9 +101,35 @@ function reading(s: ReviewSession, order: ReadingOrder) {
   });
 }
 
+/** The most recent MAX_EXPAND expand ids (the client appends newest last). */
+export function lastExpand(ids: string[]): string[] {
+  return ids.slice(-MAX_EXPAND);
+}
+
+/** Adds `key` and `filled` to each gap; a gap with an active or accepted gap-link becomes an AI edge and its target joins the path. */
+export function applyGapLinks(p: FlowPath, links: Map<string, { to: string; annotationId: number }>) {
+  const nodes = [...p.nodes];
+  const edges = [...p.edges];
+  const gaps = p.gaps.map((g) => {
+    const key = gapKey(g);
+    const link = links.get(key) ?? null;
+    if (link) {
+      if (!nodes.includes(link.to)) nodes.push(link.to);
+      edges.push(p.direction === 'forward' ? { src: g.at, dst: link.to, trust: 'ai' } : { src: link.to, dst: g.at, trust: 'ai' });
+    }
+    return { key, ...g, filled: link };
+  });
+  return { ...p, nodes, edges, gaps };
+}
+
 async function trace(s: ReviewSession, id: string, dir: 'forward' | 'backward', before: boolean) {
   if (!s.head.symbols.has(id) && !s.base.symbols.has(id)) throw notFound(id);
-  const withKeys = (p: FlowPath) => ({ ...p, gaps: p.gaps.map(g => ({ key: gapKey(g), ...g })) });
+  const links = new Map<string, { to: string; annotationId: number }>();
+  for (const a of s.annotations.list({ kind: 'gap-link' })) {
+    const to = a.data?.to;
+    if ((a.status === 'active' || a.status === 'accepted') && typeof to === 'string') links.set(a.target, { to, annotationId: a.id });
+  }
+  const withKeys = (p: FlowPath) => applyGapLinks(p, links);
   const after = await addClues(s.repo, s.head, traceFlow(s.head, id, dir, TRACE_DEPTH));
   if (!before) return withKeys(after);
   const changes = s.analysis.report.layers.flatMap(l => l.changes);
@@ -141,7 +167,7 @@ export function registerApi(): void {
 
   json('GET', '/api/stack', (_req, _res, ctx) => stackOf(ctx.session));
   json('GET', '/api/view', (_req, _res, ctx) => {
-    const expand = (ctx.url.searchParams.get('expand') ?? '').split(',').filter(id => id && known(ctx.session, id)).slice(0, MAX_EXPAND);
+    const expand = lastExpand((ctx.url.searchParams.get('expand') ?? '').split(',').filter(id => id && known(ctx.session, id)));
     return buildView(ctx.session, { expand, layers: parseLayers(ctx.url.searchParams.get('layers')) });
   });
   json('GET', '/api/node/*', (_req, _res, ctx) => nodeOf(ctx.session, restId(ctx)));

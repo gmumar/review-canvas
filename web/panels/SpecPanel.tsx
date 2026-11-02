@@ -10,13 +10,16 @@ export interface SpecPanelProps {
   onPick(nodes: Set<string> | null): void;
   /** Items to mark, e.g. those linked to the selected node. */
   highlight: string[];
+  /** Changes when the app clears the highlight; drops the panel's own pick. */
+  resetKey?: number;
 }
 
-export function SpecPanel({ onPick, highlight }: SpecPanelProps) {
+export function SpecPanel({ onPick, highlight, resetKey = 0 }: SpecPanelProps) {
   const [spec, setSpec] = useState<SpecViewDto | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => { setPicked(null); }, [resetKey]);
   const load = () => getSpec().then(setSpec, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   useEffect(() => { void load(); }, []);
   useEffect(() => subscribe((e) => { if (e.event === 'annotation') void load(); }), []);
@@ -49,8 +52,10 @@ export function SpecPanel({ onPick, highlight }: SpecPanelProps) {
               {ai.map((l) => 'annotationId' in l && (
                 <div key={`${l.target}:${l.annotationId}`} className="rc-ailink">
                   <span className="rc-badge">AI</span> {l.relation} {l.target}{l.stale ? ' (stale)' : ''}
-                  <button onClick={() => review(l.annotationId, 'accepted')}>Accept</button>
-                  <button onClick={() => review(l.annotationId, 'rejected')}>Reject</button>
+                  {l.status === 'accepted' ? <span className="rc-chip">accepted</span> : (<>
+                    <button onClick={() => review(l.annotationId, 'accepted')}>Accept</button>
+                    <button onClick={() => review(l.annotationId, 'rejected')}>Reject</button>
+                  </>)}
                 </div>
               ))}
             </li>

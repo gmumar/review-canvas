@@ -20,7 +20,7 @@ import { gapKey, groupKey, stepKey } from './keys.ts';
 export { gapKey, groupKey, stepKey };
 
 export type SpecStatus = 'covered' | 'not-touched' | 'possibly-contradicted';
-export type AiSpecLink = Omit<SpecLink, 'trust'> & { trust: 'ai'; annotationId: number; relation: 'implements' | 'contradicts'; stale: boolean };
+export type AiSpecLink = Omit<SpecLink, 'trust'> & { trust: 'ai'; annotationId: number; status: 'active' | 'accepted'; relation: 'implements' | 'contradicts'; stale: boolean };
 
 export interface ReviewSession {
   repo: Repo; store: Store; cfg: Config; analysis: StackAnalysis; head: CommitGraph; base: CommitGraph;
@@ -209,7 +209,7 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
         const item = typeof x.data.item === 'string' ? x.data.item : null;
         if (item === null || !specItems.has(item) || contentHash(head, x.target) === null) continue;
         const relation = relationOf(x);
-        links.push({ item, target: x.target, via: 'symbol', trust: 'ai', evidence: x.text, annotationId: x.id, relation, stale: isStale(head, x) });
+        links.push({ item, target: x.target, via: 'symbol', trust: 'ai', evidence: x.text, annotationId: x.id, status: x.status as 'active' | 'accepted', relation, stale: isStale(head, x) });
         if (relation === 'contradicts') status[item] = 'possibly-contradicted';
         else reached.add(x.target);
       }

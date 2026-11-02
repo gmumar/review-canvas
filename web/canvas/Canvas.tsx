@@ -2,8 +2,8 @@ import { Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, useStore
 import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getView, postSelect, type GraphView, type LayersParam } from '../api.ts';
-import { toFlow, levelForZoom, litToDim, type Box, type FlowNode, type Overlay } from './elements.ts';
-import { areaOfPath, expansionFor, pathOfSymbol } from '../flow/flow-state.ts';
+import { toFlow, levelForZoom, litToDim, nearestContainer, type Box, type FlowNode, type Overlay } from './elements.ts';
+import { addExpand, areaOfPath, expansionFor, pathOfSymbol } from '../flow/flow-state.ts';
 import { layout } from './layout.ts';
 import { edgeTypes } from './edges.tsx';
 import { CanvasActions, nodeTypes } from './nodes.tsx';
@@ -12,6 +12,10 @@ export interface CanvasProps {
   layers: LayersParam;
   /** Called with the clicked node id, after the selection is posted. */
   onSelect(id: string): void;
+  /** The selected node id (it may be absent from the view: the nearest container is highlighted). */
+  selected?: string | null;
+  /** Called when the empty canvas is clicked. */
+  onPaneClick?(): void;
   focus?: Set<string>;
   dim?: Set<string> | null;
   /** Light only these nodes (and their ancestors); every other node is dimmed. Overrides `dim`. */
@@ -33,11 +37,10 @@ export interface CanvasProps {
 }
 const NO_FOCUS = new Set<string>();
 
-function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null, litEdges = null, litTrust = null, overlay = null, reveal, fit = null, refresh = 0, onView }: CanvasProps) {
+function Inner({ layers, onSelect, selected = null, onPaneClick, focus = NO_FOCUS, dim: dimProp = null, lit = null, litEdges = null, litTrust = null, overlay = null, reveal, fit = null, refresh = 0, onView }: CanvasProps) {
   const [expand, setExpand] = useState<Set<string>>(new Set());
   const [laid, setLaid] = useState<{ view: GraphView; positions: Map<string, Box> } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
   const flow = useReactFlow();
   const zoom = useStore((s) => s.transform[2]);
   const level = levelForZoom(zoom);
@@ -67,7 +70,7 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
   useEffect(() => {
     if (!laid || !reveal || reveal.length === 0) return;
     const need = expansionFor(laid.view, reveal, { fileOf: pathOfSymbol, areaOf: (p) => areaOfPath(laid.view, p) }).filter((id) => !expand.has(id));
-    if (need.length > 0) setExpand((s) => new Set([...s, ...need]));
+    if (need.length > 0) setExpand((s) => addExpand(s, need));
   }, [laid, reveal, expand]);
 
   // Open fitted to the changed nodes (§8.2), once per load and on a layer change; refetches keep the viewport.
@@ -100,7 +103,6 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
 
   const onNodeClick: NodeMouseHandler = useCallback((_e, n) => {
     if (n.id.startsWith('collapsed:')) return; // pseudo-node for generated/vendored files, not a graph id
-    setSelected(n.id);
     postSelect([n.id]).catch(() => { /* selection is advisory; the panel still opens */ });
     onSelect(n.id);
   }, [onSelect]);
@@ -108,10 +110,11 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
   const onNodeDoubleClick: NodeMouseHandler = useCallback((_e, n) => {
     const vn = laid?.view.nodes.find((x) => x.id === n.id);
     if (!vn || vn.kind === 'symbol' || vn.id.startsWith('collapsed:') || vn.expanded) return;
-    setExpand((s) => new Set(s).add(vn.id));
+    setExpand((s) => addExpand(s, [vn.id]));
   }, [laid]);
 
-  const shown = useMemo(() => nodes.map((n) => (n.id === selected ? { ...n, selected: true } : n)), [nodes, selected]);
+  const highlighted = useMemo(() => (selected !== null && laid ? nearestContainer(laid.view, selected) : undefined), [selected, laid]);
+  const shown = useMemo(() => nodes.map((n) => (n.id === highlighted ? { ...n, selected: true } : n)), [nodes, highlighted]);
 
   return (
     <CanvasActions.Provider value={actions}>
@@ -120,7 +123,7 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
       <ReactFlow nodes={shown} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable
         zoomOnDoubleClick={false} minZoom={0.05} maxZoom={2} proOptions={{ hideAttribution: true }}
-        onNodeClick={onNodeClick} onNodeDoubleClick={onNodeDoubleClick}>
+        onNodeClick={onNodeClick} onPaneClick={() => onPaneClick?.()} onNodeDoubleClick={onNodeDoubleClick}>
         <MiniMap pannable zoomable nodeColor={(n) => ((n as FlowNode).data?.colour ?? 'var(--line)')} />
         <Controls showInteractive={false} />
       </ReactFlow>

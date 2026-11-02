@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { registerApi } from '../../src/server/api.ts';
+import { registerApi, lastExpand } from '../../src/server/api.ts';
 import { startServer } from '../../src/server/http.ts';
 import { openSession } from '../../src/session/session.ts';
 import { makeRepo } from '../helpers/repo.ts';
@@ -19,12 +19,13 @@ const KEEP = 'sym:m.py#keep:function';
 const GONE = 'sym:m.py#gone:function';
 const AUTH = (token: string) => ({ Authorization: `Bearer ${token}` });
 
-async function setup() {
+async function setup(extra = '', other: Record<string, string> = {}) {
   const r = await makeRepo();
   await r.write('m.py', 'def keep():\n    return 1\n\n\ndef gone():\n    return 9\n\n\ndef caller():\n    return keep()\n');
   await r.commit('base');
   await r.git('checkout', '-q', '-b', 'feat-1');
-  await r.write('m.py', 'def keep():\n    x = 2\n    return x\n\n\ndef caller():\n    return keep()\n\n\ndef fresh():\n    return keep()\n');
+  await r.write('m.py', 'def keep():\n    x = 2\n    return x\n\n\ndef caller():\n    return keep()\n\n\ndef fresh():\n    return keep()\n' + extra);
+  for (const [f, c] of Object.entries(other)) await r.write(f, c);
   await r.commit('change');
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-api-'));
   process.env.REVIEW_CANVAS_HOME = path.join(tmp, 'home');
@@ -161,4 +162,39 @@ test('trace before=1 on a symbol added in head returns an empty before', async (
   const t = (await res.json()) as { before: { nodes: string[] }; after: { nodes: string[] } };
   expect(t.before.nodes).toEqual([]);
   expect(t.after.nodes).toContain(KEEP);
+}, 60000);
+
+test('lastExpand keeps the most recent 50 ids', () => {
+  const ids = Array.from({ length: 60 }, (_, i) => `a${i}`);
+  expect(lastExpand(ids)).toEqual(ids.slice(10));
+  expect(lastExpand(['x'])).toEqual(['x']);
+});
+
+test('trace applies active gap-links as AI edges and marks the gap filled', async () => {
+  const { session, json } = await setup('\n\ndef wiring():\n    return helper()\n', { 'h1.py': 'def helper():\n    return 1\n', 'h2.py': 'def helper():\n    return 2\n' });
+  const WIRING = 'sym:m.py#wiring:function';
+  const url = `/api/trace?id=${encodeURIComponent(WIRING)}&dir=forward`;
+  const before = await json(url);
+  expect(before.gaps.length).toBeGreaterThan(0);
+  expect(before.gaps[0].filled).toBeNull();
+  const gap = before.gaps[0].key as string;
+  const w = await session.write({ kind: 'gap-link', target: gap, text: 'dispatches to keep', citations: [{ node: KEEP }], link: { from: gap, to: KEEP }, data: { to: KEEP } });
+  expect(w.ok).toBe(true);
+  const after = await json(url);
+  expect(after.gaps[0].filled).toMatchObject({ to: KEEP });
+  expect(after.edges).toContainEqual({ src: WIRING, dst: KEEP, trust: 'ai' });
+  expect(after.nodes).toContain(KEEP);
+  await session.review(w.annotation!.id, 'rejected');
+  expect((await json(url)).gaps[0].filled).toBeNull();
+}, 60000);
+
+test('node tone for files and areas matches what the canvas shows', async () => {
+  const { session, json } = await setup();
+  const view = await json('/api/view');
+  const rolled = view.nodes.filter((n: any) => n.kind !== 'symbol');
+  expect(rolled.length).toBeGreaterThan(0);
+  for (const n of rolled) {
+    expect((await json(`/api/node/${encodeURIComponent(n.id)}`)).tone).toBe(n.tone);
+  }
+  expect(session.analysis.areas.length).toBeGreaterThan(0);
 }, 60000);

@@ -4,7 +4,9 @@ import { getGroups, getReading, type GroupsDto, type ReadingDto, type ReadingOrd
 const labelOf = (id: string): string => id.replace(/^sym:/, '').replace(/^file:/, '');
 
 /** The reading path for the chosen order (§8.6). Narration is agent text: labelled "AI", rendered as text. */
-export function ReadingPanel({ order, rev, onPick }: { order: ReadingOrder; rev: number; onPick(id: string, stepItems: string[]): void }) {
+export function ReadingPanel({ order, rev, resetKey = 0, onPick }: { order: ReadingOrder; rev: number; resetKey?: number; onPick(id: string | null, stepItems: string[]): void }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => { setPicked(null); }, [resetKey, order]);
   const [data, setData] = useState<ReadingDto | null>(null);
   const [groups, setGroups] = useState<GroupsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +24,12 @@ export function ReadingPanel({ order, rev, onPick }: { order: ReadingOrder; rev:
     <ol className="rc-reading">
       {data.steps.map((s, i) => (
         <li key={`${s.step}:${s.id}:${i}`}>
-          <button className="rc-link" onClick={() => onPick(s.id, groups?.steps.find((x) => x.id === s.step)?.items ?? [s.id])}>{labelOf(s.id)}</button>
+          <button className={`rc-link${picked === `${s.step}:${s.id}:${i}` ? ' rc-picked' : ''}`} aria-pressed={picked === `${s.step}:${s.id}:${i}`} onClick={() => {
+            const key = `${s.step}:${s.id}:${i}`;
+            if (picked === key) { setPicked(null); onPick(null, []); return; }
+            setPicked(key);
+            onPick(s.id, groups?.steps.find((x) => x.id === s.step)?.items ?? [s.id]);
+          }}>{labelOf(s.id)}</button>
           <span className="rc-meta"> layer {s.layer}</span>
           {s.narration && <div><span className="rc-badge">AI</span> {s.narration.text}</div>}
         </li>

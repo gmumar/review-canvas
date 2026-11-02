@@ -74,7 +74,9 @@ test('a contradicts spec-link marks the item possibly-contradicted', async () =>
   const view = s.specView()!;
   expect(view.status[item.id]).toBe('possibly-contradicted');
   const link = view.links.find(l => 'annotationId' in l)!;
-  expect(link).toMatchObject({ trust: 'ai', via: 'symbol', relation: 'contradicts', item: item.id });
+  expect(link).toMatchObject({ trust: 'ai', via: 'symbol', relation: 'contradicts', item: item.id, status: 'active' });
+  await s.review((link as { annotationId: number }).annotationId, 'accepted');
+  expect(s.specView()!.links.find(l => 'annotationId' in l)).toMatchObject({ status: 'accepted' });
 }, 60000);
 
 test('an implements spec-link removes the node from notInSpec', async () => {

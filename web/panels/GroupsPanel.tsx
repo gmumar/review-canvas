@@ -13,6 +13,17 @@ function writeSeen(headSha: string, seen: Set<string>): void {
   try { localStorage.setItem(seenKey(headSha), JSON.stringify([...seen])); } catch { /* storage unavailable: ticks last for this session only */ }
 }
 
+const MAX_ITEM_LINKS = 30;
+/** Each item as a button that opens its detail, whether or not the canvas shows it. */
+function ItemLinks({ items, onOpen }: { items: { id: string; name: string }[]; onOpen(id: string): void }) {
+  return (
+    <div className="rc-items">
+      {items.slice(0, MAX_ITEM_LINKS).map((i) => <button key={i.id} className="rc-link" title={i.id} onClick={() => onOpen(i.id)}>{i.name}</button>)}
+      {items.length > MAX_ITEM_LINKS && <span className="rc-meta"> +{items.length - MAX_ITEM_LINKS} more</span>}
+    </div>
+  );
+}
+
 export interface GroupsPanelProps {
   /** Bumped by live events; refetches the groups. */
   rev: number;
@@ -24,10 +35,14 @@ export interface GroupsPanelProps {
   onLit(nodes: Set<string> | null): void;
   /** Nodes to fit the canvas to, or null. */
   onFit(nodes: string[] | null): void;
+  /** Opens the detail panel for an item, even when it is not on the canvas (e.g. removed code). */
+  onOpen(id: string): void;
+  /** Changes when the app clears the highlight; drops the panel's own pick. */
+  resetKey?: number;
 }
 
 /** Change groups and review steps (§8.8 aid 2), and step-through mode (§8.9). All agent text renders as React text. */
-export function GroupsPanel({ rev, headSha, view, stepThrough, onLit, onFit }: GroupsPanelProps) {
+export function GroupsPanel({ rev, headSha, view, stepThrough, onLit, onFit, onOpen, resetKey = 0 }: GroupsPanelProps) {
   const [data, setData] = useState<GroupsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -59,7 +74,7 @@ export function GroupsPanel({ rev, headSha, view, stepThrough, onLit, onFit }: G
   const shown = !view || !current || current.items.some((id) => view.nodes.some((n) => n.id === id));
   useEffect(() => {
     setPicked(null);
-  }, [stepThrough]);
+  }, [stepThrough, resetKey]);
   useEffect(() => {
     if (!stepThrough || stepKey === null || !current) return;
     onLit(shown ? stepFocus(current) : null);
@@ -123,6 +138,7 @@ export function GroupsPanel({ rev, headSha, view, stepThrough, onLit, onFit }: G
               </button>
               {g.title !== null && <span className="rc-badge">AI</span>}
               {g.stale && <span className="rc-meta"> (stale)</span>}
+              {picked === g.key && <ItemLinks items={g.items} onOpen={onOpen} />}
               <ul>
                 {gsteps.map((s) => (
                   <li key={s.key}>
@@ -130,6 +146,7 @@ export function GroupsPanel({ rev, headSha, view, stepThrough, onLit, onFit }: G
                       {seen.has(s.key) && '✓ '}{s.title ?? itemNames(g.items.filter((i) => s.items.includes(i.id)))}
                     </button>
                     {s.title !== null && <span className="rc-badge">AI</span>}
+                    <ItemLinks items={s.items.map((id) => ({ id, name: g.items.find((i) => i.id === id)?.name ?? id.replace(/^[a-z]+:/, '').replace(/^[^#]*#/, '') }))} onOpen={onOpen} />
                     {s.after !== null && <div className="rc-meta">after this step: {s.after}</div>}
                   </li>
                 ))}

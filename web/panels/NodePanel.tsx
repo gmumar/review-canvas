@@ -5,7 +5,7 @@ import { DiffView } from './DiffView.tsx';
 
 const AiBadge = () => <span className="rc-badge" title="Written by an AI agent">AI</span>;
 
-export function NodePanel({ id }: { id: string }) {
+export function NodePanel({ id, onLoaded }: { id: string; onLoaded?(node: NodeDto): void }) {
   const [node, setNode] = useState<NodeDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -19,7 +19,7 @@ export function NodePanel({ id }: { id: string }) {
   const load = useCallback(() => {
     const seq = ++latest.current;
     return getNode(id).then(
-      (n) => { if (seq === latest.current) { setNode(n); setError(null); } },
+      (n) => { if (seq === latest.current) { setNode(n); setError(null); onLoaded?.(n); } },
       (e: unknown) => { if (seq === latest.current) setError(e instanceof Error ? e.message : String(e)); },
     );
   }, [id]);

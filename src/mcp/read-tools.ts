@@ -6,7 +6,7 @@ import { addClues, traceFlow } from '../flow/trace.ts';
 import { readLocalFlow } from '../flow/local.ts';
 import { neighbours, type CommitGraph } from '../graph/load.ts';
 import { gapKey, type ReviewSession } from '../session/session.ts';
-import { descriptionScope, listPending } from '../session/pending.ts';
+import { listPending } from '../session/pending.ts';
 import { capList, errorResult, jsonResult, notFound, type ToolResult } from './format.ts';
 
 const LIMIT = 200;
@@ -34,11 +34,25 @@ export function known(s: ReviewSession, id: string): boolean {
     || s.analysis.report.layers.some(l => `layer:${l.index}` === id);
 }
 
+/** The tone the canvas shows for a node: symbols by their own state, files and areas rolled up from their head symbols. */
 export function nodeTone(s: ReviewSession, id: string): 'changed' | 'neighbour' | 'faded' {
-  const inScope = id.startsWith('file:') && descriptionScope(s).includes(id);
-  const holdsChanged = inScope && s.analysis.changed.some(c => s.head.symbols.get(c)?.path === id.slice(5));
-  return s.analysis.changed.includes(id) || holdsChanged ? 'changed'
-    : id in s.analysis.neighbours || inScope ? 'neighbour' : 'faded';
+  const own = (sid: string): 'changed' | 'neighbour' | 'faded' =>
+    s.analysis.changed.includes(sid) ? 'changed' : sid in s.analysis.neighbours ? 'neighbour' : 'faded';
+  let paths: Set<string> | null = null;
+  if (id.startsWith('file:')) paths = new Set([id.slice(5)]);
+  else {
+    const area = s.analysis.areas.find(a => a.id === id);
+    if (area) paths = new Set(area.files);
+  }
+  if (paths === null) return own(id);
+  let best: 'changed' | 'neighbour' | 'faded' = 'faded';
+  for (const sym of s.head.symbols.values()) {
+    if (!paths.has(sym.path)) continue;
+    const t = own(sym.id);
+    if (t === 'changed') return 'changed';
+    if (t === 'neighbour') best = 'neighbour';
+  }
+  return best;
 }
 
 export function registerReadTools(server: McpServer, s: ReviewSession): void {

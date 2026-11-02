@@ -66,3 +66,18 @@ export function collapsePath(nodes: string[], visible: Set<string>, areaOf: (id:
   }
   return out;
 }
+
+/** The server honours at most this many expand ids (the most recent ones). */
+export const MAX_EXPAND = 50;
+
+/** `current` plus `add`, keeping only the most recent `max` ids so the client matches what the server uses. */
+export function addExpand(current: ReadonlySet<string>, add: Iterable<string>, max: number = MAX_EXPAND): Set<string> {
+  const out = new Set(current);
+  for (const id of add) { out.delete(id); out.add(id); }
+  return new Set([...out].slice(-max));
+}
+
+/** Selecting a node that is on the traced path keeps the trace; any other node ends it. */
+export function keepTrace(traced: ReadonlySet<string> | null, id: string): boolean {
+  return traced !== null && traced.has(id);
+}

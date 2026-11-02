@@ -6,7 +6,7 @@ import { openSession } from '../../src/session/session.ts';
 import { buildView } from '../../src/view/graph-view.ts';
 import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
 import { toFlow, visibleEdges } from '../../web/canvas/elements.ts';
-import { areaOfPath, collapsePath, edgeId, expansionFor, flowHighlight, overlayClass, pathOfSymbol } from '../../web/flow/flow-state.ts';
+import { addExpand, keepTrace, areaOfPath, collapsePath, edgeId, expansionFor, flowHighlight, overlayClass, pathOfSymbol } from '../../web/flow/flow-state.ts';
 import type { FlowPathDto, GraphView, ViewNode } from '../../web/api.ts';
 
 const node = (id: string, kind: ViewNode['kind'], label: string, parent: string | null, expanded = false): ViewNode =>
@@ -32,7 +32,7 @@ describe('flow-state', () => {
     const p: FlowPathDto = {
       start: 'a', direction: 'forward', nodes: ['a', 'b'],
       edges: [{ src: 'a', dst: 'b', trust: 'certain' }],
-      gaps: [{ key: 'k1', at: 'b', kind: 'unresolved-call', name: 'x', path: 'p.ts', line: 1, clues: [] }],
+      gaps: [{ key: 'k1', at: 'b', kind: 'unresolved-call', name: 'x', path: 'p.ts', line: 1, clues: [], filled: null }],
     };
     const h = flowHighlight(p);
     expect([...h.nodes]).toEqual(['a', 'b']);
@@ -93,5 +93,22 @@ describe('flow edge ids and lit edges', () => {
   it('flowHighlight exposes edge trust by edge id', () => {
     const h = flowHighlight({ start: 'a', direction: 'forward', nodes: ['a', 'b'], edges: [{ src: 'a', dst: 'b', trust: 'ai' }], gaps: [] });
     expect(h.trust.get(edgeId('a', 'b'))).toBe('ai');
+  });
+});
+
+describe('addExpand and keepTrace', () => {
+  it('keeps only the most recent ids', () => {
+    const cur = new Set(Array.from({ length: 50 }, (_, i) => `e${i}`));
+    const next = addExpand(cur, ['n1', 'n2']);
+    expect(next.size).toBe(50);
+    expect(next.has('e0')).toBe(false);
+    expect(next.has('e2')).toBe(true);
+    expect([...next].slice(-2)).toEqual(['n1', 'n2']);
+    expect([...addExpand(new Set(['a', 'b']), ['a'])]).toEqual(['b', 'a']);
+  });
+  it('keeps the trace only for a node on it', () => {
+    expect(keepTrace(new Set(['a', 'b']), 'b')).toBe(true);
+    expect(keepTrace(new Set(['a', 'b']), 'z')).toBe(false);
+    expect(keepTrace(null, 'a')).toBe(false);
   });
 });

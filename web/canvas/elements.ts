@@ -98,8 +98,31 @@ export function toFlow(
 }
 
 /**
- * Ids to dim so that only `lit` stays bright (plus ancestors of lit nodes). A lit id that is not in the view
- * lights its nearest visible ancestor: the longest file whose path prefixes it, else the longest area dir.
+ * The view node that stands for `id`: the node itself, else the file that holds it (exact path match, so `a.ts`
+ * never matches `a.tsx`), else the deepest area whose dir prefixes its path. The root area `.` holds everything.
+ */
+export function nearestContainer(view: GraphView, id: string): string | undefined {
+  if (view.nodes.some((n) => n.id === id)) return id;
+  const path = id.replace(/^[a-z]+:/, '').split('#')[0]!;
+  let best: ViewNode | undefined;
+  let bestLen = -1;
+  for (const n of view.nodes) {
+    if (n.kind === 'symbol') continue;
+    if (n.kind === 'file') {
+      if (!n.id.startsWith('file:') || n.id.slice(5) !== path) continue;
+      return n.id; // an exact file beats any area
+    }
+    const dir = n.label;
+    const ok = dir === '.' || dir === '' ? true : path.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+    const len = dir === '.' || dir === '' ? 0 : dir.length;
+    if (ok && len > bestLen) { best = n; bestLen = len; }
+  }
+  return best?.id;
+}
+
+/**
+ * Ids to dim so that only `lit` stays bright (plus ancestors of lit nodes, and the symbols of a lit file).
+ * A lit id that is not in the view lights its nearest container (see `nearestContainer`).
  * An empty `lit` dims nothing.
  */
 export function litToDim(view: GraphView, lit: Set<string>): Set<string> {
@@ -110,17 +133,11 @@ export function litToDim(view: GraphView, lit: Set<string>): Set<string> {
     for (let c: string | null = id; c !== null && byId.has(c) && !keep.has(c); c = byId.get(c)!.parent) keep.add(c);
   };
   for (const id of lit) {
-    if (byId.has(id)) { light(id); continue; }
-    const rest = id.replace(/^[a-z]+:/, '');
-    let best: ViewNode | undefined;
-    let bestLen = -1;
-    for (const n of view.nodes) {
-      if (n.kind === 'symbol') continue;
-      const key = n.kind === 'file' ? n.id.replace(/^file:/, '') : n.label;
-      const ok = n.kind === 'file' ? rest.startsWith(key) : key !== '' && rest.startsWith(key.endsWith('/') ? key : `${key}/`);
-      if (ok && key.length > bestLen && (n.kind === 'file' || best?.kind !== 'file')) { best = n; bestLen = key.length; }
-    }
-    if (best) light(best.id);
+    const target = nearestContainer(view, id);
+    if (target === undefined) continue;
+    light(target);
+    // A lit file is bright as a whole: its own symbols stay lit too.
+    if (target === id && byId.get(id)!.kind === 'file') for (const n of view.nodes) if (n.parent === id) keep.add(n.id);
   }
   return new Set(view.nodes.filter((n) => !keep.has(n.id)).map((n) => n.id));
 }

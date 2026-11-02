@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { edgeStyle, LAYER_COLOURS, levelForZoom, litToDim, toFlow, visibleEdges } from '../../web/canvas/elements.ts';
+import { nearestContainer, edgeStyle, LAYER_COLOURS, levelForZoom, litToDim, toFlow, visibleEdges } from '../../web/canvas/elements.ts';
 import type { GraphView, ViewEdge, ViewNode } from '../../web/api.ts';
 
 const node = (id: string, tone: ViewNode['tone'], over: Partial<ViewNode> = {}): ViewNode =>
@@ -103,4 +103,30 @@ test('litToDim lights the nearest visible ancestor of a hidden id', () => {
 test('litToDim with an empty set dims nothing', () => {
   const view: GraphView = { truncated: false, edges: [], nodes: [node('area:a', 'changed', { kind: 'area' })] };
   expect(litToDim(view, new Set()).size).toBe(0);
+});
+
+test('litToDim lights the root area for a hidden root-level id', () => {
+  const view: GraphView = { truncated: false, edges: [], nodes: [
+    node('area:.', 'changed', { kind: 'area', label: '.' }), node('area:a', 'changed', { kind: 'area', label: 'a' }),
+  ] };
+  expect([...litToDim(view, new Set(['sym:top.ts#f']))]).toEqual(['area:a']);
+  expect([...litToDim(view, new Set(['sym:a/z.ts#f']))]).toEqual(['area:.']);
+});
+
+test('nearestContainer matches files exactly, so a.ts does not match a.tsx', () => {
+  const view: GraphView = { truncated: false, edges: [], nodes: [
+    node('area:src', 'changed', { kind: 'area', label: 'src' }), node('file:src/a.tsx', 'changed', { kind: 'file', parent: 'area:src' }),
+  ] };
+  expect(nearestContainer(view, 'sym:src/a.ts#f')).toBe('area:src');
+  expect(nearestContainer(view, 'file:src/a.ts')).toBe('area:src');
+  expect(nearestContainer(view, 'sym:src/a.tsx#f')).toBe('file:src/a.tsx');
+  expect(nearestContainer(view, 'sym:other/q.ts#f')).toBeUndefined();
+});
+
+test('lighting a file keeps its own symbols bright', () => {
+  const view: GraphView = { truncated: false, edges: [], nodes: [
+    node('area:a', 'changed', { kind: 'area', label: 'a' }), node('file:a/x.ts', 'changed', { kind: 'file', parent: 'area:a' }),
+    node('sym:a/x.ts#f', 'changed', { parent: 'file:a/x.ts' }), node('sym:a/y.ts#g', 'changed', { parent: 'area:a' }),
+  ] };
+  expect([...litToDim(view, new Set(['file:a/x.ts']))]).toEqual(['sym:a/y.ts#g']);
 });
