@@ -20,6 +20,8 @@ const TYPES: Record<string, string> = {
 /** Default location of the built web app: <repo>/dist/web. */
 export const DEFAULT_DIST = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'web');
 
+const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+
 const escapeAttr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 /**
@@ -43,11 +45,15 @@ export function registerStatic(distDir: string = DEFAULT_DIST): void {
     const type = TYPES[extname(file).toLowerCase()];
     if (type === undefined) return notFound();
     if (rel === 'index.html') {
-      const html = data.toString('utf8').replace('</head>', `<meta name="rc-token" content="${escapeAttr(ctx.token)}"></head>`);
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+      const source = data.toString('utf8');
+      if (!source.includes('</head>')) return sendJson(res, 500, { error: 'index.html has no </head>' });
+      const meta = `<meta name="rc-token" content="${escapeAttr(ctx.token)}">`;
+      // A function replacer: '$' in the token must not be read as a replacement pattern.
+      const html = source.replace('</head>', () => `${meta}</head>`);
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP });
       return void res.end(html);
     }
-    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache' });
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
     res.end(data);
   });
 }

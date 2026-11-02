@@ -40,12 +40,12 @@ async function setup() {
 }
 
 /** Raw request so the path is not normalised by the URL parser. */
-function raw(port: number, rawPath: string, host = `127.0.0.1:${port}`): Promise<{ status: number; type: string; body: string }> {
+function raw(port: number, rawPath: string, host = `127.0.0.1:${port}`): Promise<{ status: number; type: string; body: string; headers: Record<string, string | string[] | undefined> }> {
   return new Promise((resolve, reject) => {
     const req = request({ host: '127.0.0.1', port, path: rawPath, headers: { host } }, (res) => {
       let body = '';
       res.on('data', (c: Buffer) => { body += c.toString('utf8'); });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), body }));
+      res.on('end', () => resolve({ headers: res.headers, status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), body }));
     });
     req.on('error', reject);
     req.end();
@@ -91,4 +91,21 @@ test('unknown /api paths are a JSON 404, never the shell', async () => {
     expect(res.type).toContain('application/json');
     expect(res.body).not.toContain('<div id="root">');
   }
+});
+
+test('index.html carries a CSP without script-unsafe-inline; files get nosniff', async () => {
+  const { server } = await setup();
+  const html = await raw(server.port, '/');
+  const csp = String(html.headers['content-security-policy']);
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).not.toMatch(/script-src/);
+  expect(csp).not.toMatch(/default-src[^;]*unsafe-inline/);
+  expect(html.headers['x-content-type-options']).toBe('nosniff');
+  expect((await raw(server.port, '/app.js')).headers['x-content-type-options']).toBe('nosniff');
+});
+
+test('the shell has no inline script', async () => {
+  const real = await fs.readFile(path.resolve('web/index.html'), 'utf8');
+  expect(real).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
 });
