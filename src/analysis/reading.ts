@@ -21,10 +21,15 @@ export function readingPath(
   const stepOf = new Map<string, string>();
   for (const s of a.steps) for (const id of s.items) if (!stepOf.has(id)) stepOf.set(id, s.id);
 
-  const linked = new Map<string, Set<string>>(); // spec item -> directly linked targets
+  const itemsOfPath = new Map<string, string[]>();
+  for (const [id, { item }] of info) itemsOfPath.set(item.path, [...(itemsOfPath.get(item.path) ?? []), id]);
+
+  // spec item -> linked targets; a `file:<p>` link also covers every changed item in that file
+  const linked = new Map<string, Set<string>>();
   for (const l of a.links) {
     const set = linked.get(l.item) ?? new Set<string>();
     set.add(l.target);
+    if (l.target.startsWith('file:')) for (const id of itemsOfPath.get(l.target.slice(5)) ?? []) set.add(id);
     linked.set(l.item, set);
   }
   const firstSpec = (id: string): string | null => a.items.find((s) => linked.get(s.id)?.has(id))?.id ?? null;

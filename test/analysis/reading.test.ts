@@ -20,6 +20,18 @@ describe('readingPath', () => {
     const r = readingPath({ ...base, groups, items: [spec('S1', 1), spec('S2', 2)], links: [link('S1', 'b'), link('S2', 'a')] }, 'spec');
     expect(r.map((x) => [x.id, x.spec])).toEqual([['b', 'S1'], ['a', 'S2'], ['c', null]]);
   });
+  it('a file: link covers the changed symbols in that file', () => {
+    const items = [item('sym:src/a.ts#f:function'), item('sym:src/b.ts#g:function')].map((x) => ({ ...x, path: x.id.includes('a.ts') ? 'src/a.ts' : 'src/b.ts' }));
+    const groups = [group('g1', items)];
+    const steps = [step('g1.s1', 'g1', items.map((x) => x.id))];
+    for (const o of ['steps', 'spec'] as const) {
+      const r = readingPath({ ...base, groups, steps, items: [spec('S1', 1)], links: [link('S1', 'file:src/a.ts')] }, o);
+      expect(r.map((x) => [x.id, x.spec])).toContainEqual(['sym:src/a.ts#f:function', 'S1']);
+      expect(r.find((x) => x.id === 'sym:src/b.ts#g:function')!.spec).toBeNull();
+    }
+    const spec1 = readingPath({ ...base, groups, steps, items: [spec('S1', 1)], links: [link('S1', 'file:src/b.ts')] }, 'spec');
+    expect(spec1.map((x) => x.id)[0]).toBe('sym:src/b.ts#g:function');
+  });
   it('steps order carries step ids', () => {
     const groups = [group('g1', [item('a'), item('c')])];
     const steps = [step('g1.s1', 'g1', ['c']), step('g1.s2', 'g1', ['a'])];
@@ -51,7 +63,7 @@ describe('readingPath', () => {
     }
   });
   it('file items link by file id', () => {
-    const groups = [group('g1', [{ ...item('file:a.ts'), kind: 'file' }, item('b')])];
+    const groups = [group('g1', [{ ...item('file:a.ts'), kind: 'file' }, { ...item('b'), path: 'b.ts' }])];
     const r = readingPath({ ...base, groups, items: [spec('S1', 1)], links: [link('S1', 'file:a.ts')] }, 'spec');
     expect(r.map((x) => [x.id, x.spec])).toEqual([['file:a.ts', 'S1'], ['b', null]]);
   });
