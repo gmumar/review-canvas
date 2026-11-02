@@ -3,8 +3,17 @@ import { DEFAULT_CONFIG } from '../../src/config/config.ts';
 import type { CommitGraph } from '../../src/graph/load.ts';
 import type { Edge, GraphSymbol } from '../../src/graph/types.ts';
 import type { ChangeGroup, ChangeItem } from '../../src/analysis/groups.ts';
-import { flowOrder, splitGroups } from '../../src/analysis/steps.ts';
+import { flowOrder, largeSymbolRanges, splitGroups } from '../../src/analysis/steps.ts';
 import { symbolBlocks } from '../../src/index/extract.ts';
+import { afterEach } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openRepo } from '../../src/git/repo.ts';
+import { indexCommit } from '../../src/index/indexer.ts';
+import { loadGraph } from '../../src/graph/load.ts';
+import { openStore } from '../../src/store/store.ts';
+import { makeRepo } from '../helpers/repo.ts';
 import { loadLanguage } from '../../src/lang/registry.ts';
 
 type Spec = { id: string; path?: string; start: number; size: number };
@@ -62,6 +71,17 @@ describe('splitGroups', () => {
     expect(steps[1].dependsOn).toEqual(['g1.s1']);
   });
 
+  it('depends on earlier steps when this step calls into them', () => {
+    // Walk order a, c, b, d: s1=[a,c]; b (in s2) calls c in s1, and nothing in s1 calls into s2.
+    const g = graph(
+      [{ id: 'a', start: 1, size: 70 }, { id: 'c', start: 100, size: 70 }, { id: 'b', start: 200, size: 70 }, { id: 'd', start: 300, size: 70 }],
+      [['a', 'c'], ['b', 'c'], ['b', 'd']],
+    );
+    const steps = run([group('g1', ['a', 'c', 'b', 'd'])], g);
+    expect(steps.map((s) => s.items)).toEqual([['a', 'c'], ['b', 'd']]);
+    expect(steps[1].dependsOn).toEqual(['g1.s1']);
+  });
+
   it('cuts at an unconnected item once the step is half full', () => {
     const g = graph([{ id: 'a', start: 1, size: 50 }, { id: 'b', start: 100, size: 30 }, { id: 'x', start: 200, size: 20 }], [['a', 'b']]);
     // 100 total fits the budget, so force a split with a second big item elsewhere
@@ -98,5 +118,30 @@ describe('symbolBlocks', () => {
     expect(symbolBlocks(lang, src, { name: 'f', startLine: 1, endLine: 5 })).toEqual([
       { startLine: 2, endLine: 2 }, { startLine: 4, endLine: 4 },
     ]);
+  });
+});
+
+describe('largeSymbolRanges', () => {
+  const cleanups: (() => void | Promise<void>)[] = [];
+  afterEach(async () => {
+    for (const c of cleanups.splice(0)) await c();
+  });
+
+  it('returns blocks only for symbols longer than maxLines', async () => {
+    const fx = await makeRepo();
+    const tmp = mkdtempSync(join(tmpdir(), 'rc-store-'));
+    const store = openStore(join(tmp, 'g.sqlite'));
+    cleanups.push(() => fx.cleanup(), () => store.close(), () => rmSync(tmp, { recursive: true, force: true }));
+    const body = Array.from({ length: 12 }, (_, i) => `  x${i}();`).join('\n');
+    await fx.write('a.ts', `export function big(){\n${body}\n}\nexport function small(){ return 1 }\n`);
+    const sha = await fx.commit('c');
+    const repo = await openRepo(fx.dir);
+    await indexCommit(repo, store, sha);
+    const g = loadGraph(store, sha);
+    const ids = [...g.symbols.keys()];
+    const r = await largeSymbolRanges(repo, g, ids, 5);
+    expect([...r.keys()]).toEqual(ids.filter((i) => i.includes('#big')));
+    expect(r.get(ids.find((i) => i.includes('#big'))!)).toHaveLength(12);
+    expect(r.get(ids.find((i) => i.includes('#big'))!)![0]).toEqual({ startLine: 2, endLine: 2 });
   });
 });

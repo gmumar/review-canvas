@@ -166,12 +166,14 @@ export function splitGroups(a: {
       const step = steps[i];
       const deps = new Set<string>();
       for (const id of step.items) {
-        // Earlier steps holding a caller/referrer of this item (review follows the call flow).
-        for (const e of flowEdges(id, 'in')) {
-          for (const sid of stepOfItem.get(e.src) ?? []) if (sid !== step.id) deps.add(sid);
+        // Earlier steps holding an item linked to this one by calls/references, in either direction.
+        for (const [dir, end] of [['in', 'src'], ['out', 'dst']] as const) {
+          for (const e of flowEdges(id, dir)) {
+            for (const sid of stepOfItem.get(e[end]) ?? []) if (sid !== step.id) deps.add(sid);
+          }
         }
       }
-      step.dependsOn = [...deps];
+      step.dependsOn = [...deps].sort();
       for (const id of step.items) stepOfItem.set(id, [...(stepOfItem.get(id) ?? []), step.id]);
     }
   }
