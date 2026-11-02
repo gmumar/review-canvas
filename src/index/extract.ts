@@ -212,3 +212,30 @@ export function symbolTokens(
     tree.delete();
   }
 }
+
+/** Line ranges of the top-level statements in one symbol's body (comments skipped), found by its rows and name. */
+export function symbolBlocks(
+  lang: LoadedLanguage,
+  source: string,
+  sym: Pick<SymbolFact, 'startLine' | 'endLine' | 'name'>,
+): { startLine: number; endLine: number }[] {
+  const tree = lang.parser.parse(source);
+  if (!tree) return [];
+  try {
+    const found = [...collectDefs(lang, tree.rootNode).values()]
+      .filter((d) => d.name === sym.name && d.node.startPosition.row + 1 === sym.startLine && d.node.endPosition.row + 1 === sym.endLine)
+      .sort((a, b) => b.node.endIndex - b.node.startIndex - (a.node.endIndex - a.node.startIndex))[0];
+    if (!found) return [];
+    const node = found.node;
+    const body =
+      node.childForFieldName('body') ??
+      [...node.namedChildren].reverse().find((c) => c.type.includes('block') || c.type.includes('body')) ??
+      null;
+    if (!body) return [];
+    return body.namedChildren
+      .filter((c) => !c.type.includes('comment'))
+      .map((c) => ({ startLine: c.startPosition.row + 1, endLine: c.endPosition.row + 1 }));
+  } finally {
+    tree.delete();
+  }
+}

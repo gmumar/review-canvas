@@ -29,6 +29,10 @@ describe('loadConfig', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('has step budget defaults', () => {
+    expect(DEFAULT_CONFIG.steps).toEqual({ maxLines: 150, maxItems: 8 });
+  });
+
   it('returns defaults when no file exists', async () => {
     expect(await loadConfig(dir)).toEqual(DEFAULT_CONFIG);
   });

@@ -10,6 +10,7 @@ export interface Config {
   maxEntryPaths: number;
   maxTraceDepth: number;
   mechanicalMin: number;
+  steps: { maxLines: number; maxItems: number }; // review-step budget
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -33,6 +34,7 @@ export const DEFAULT_CONFIG: Config = {
   maxEntryPaths: 3,
   maxTraceDepth: 6,
   mechanicalMin: 3,
+  steps: { maxLines: 150, maxItems: 8 },
 };
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
