@@ -68,3 +68,16 @@ test('toFlow without dim leaves neighbours opaque', () => {
   const { nodes } = toFlow(view, pos(['n']), { level: 3, focus: new Set(), dim: null });
   expect(nodes[0]!.style?.opacity).toBe(1);
 });
+
+test('toFlow puts parents before children whatever the input order', () => {
+  const view: GraphView = {
+    nodes: [
+      node('s1', 'changed', { parent: 'file:x' }),
+      node('file:x', 'changed', { kind: 'file', parent: 'area' }),
+      node('area', 'changed', { kind: 'area' }),
+    ],
+    edges: [], truncated: false,
+  };
+  const ids = toFlow(view, pos(['s1', 'file:x', 'area']), { level: 3, focus: new Set(), dim: null }).nodes.map((n) => n.id);
+  expect(ids).toEqual(['area', 'file:x', 's1']);
+});

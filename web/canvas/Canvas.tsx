@@ -60,6 +60,7 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim = null }: CanvasProps) 
   }), [expand]);
 
   const onNodeClick: NodeMouseHandler = useCallback((_e, n) => {
+    if (n.id.startsWith('collapsed:')) return; // pseudo-node for generated/vendored files, not a graph id
     setSelected(n.id);
     postSelect([n.id]).catch(() => { /* selection is advisory; the panel still opens */ });
     onSelect(n.id);

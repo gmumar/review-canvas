@@ -44,7 +44,11 @@ export function toFlow(
   const opacityOf = new Map<string, number>();
   const nodes: FlowNode[] = [];
   const known = new Set(view.nodes.map((n) => n.id));
-  for (const n of view.nodes) {
+  // React Flow needs a parent before its children, whatever order the view lists them in.
+  const byId = new Map(view.nodes.map((n) => [n.id, n]));
+  const depth = (n: ViewNode): number => { let d = 0; for (let p = n.parent; p !== null && d <= byId.size; p = byId.get(p)?.parent ?? null) d++; return d; };
+  const ordered = view.nodes.map((n, i) => ({ n, i, d: depth(n) })).sort((a, b) => a.d - b.d || a.i - b.i).map((x) => x.n);
+  for (const n of ordered) {
     const abs = positions.get(n.id);
     if (!abs) continue;
     const parentBox = n.parent !== null ? positions.get(n.parent) : undefined;
