@@ -57,6 +57,37 @@ describe('localFlow', () => {
   });
 });
 
+describe('multi-target assignments', () => {
+  const pairs = (f: { edges: { from: string; to: string }[] }): string[] => f.edges.map((e) => `${e.from}->${e.to}`);
+
+  it('pairs go targets with values by position', async () => {
+    const flow = await flowOf('go', 'package p\nfunc f(x int, y int) {\n\ta, b := x, y\n}');
+    expect(pairs(flow)).toEqual(['param:x->local:a', 'param:y->local:b']);
+  });
+
+  it('links a single go call to every target', async () => {
+    const flow = await flowOf('go', 'package p\nfunc f(x int) {\n\ta, b := f2(x)\n}');
+    expect(pairs(flow)).toEqual(['call:f2@3->local:a', 'call:f2@3->local:b']);
+    expect(flow.exits).toMatchObject([{ from: 'param:x', callee: 'f2', argIndex: 0 }]);
+  });
+
+  it('skips the blank identifier', async () => {
+    const flow = await flowOf('go', 'package p\nfunc f(x int, y int) {\n\ta, _ := x, y\n}');
+    expect(flow.values.some((v) => v.name === '_')).toBe(false);
+    expect(pairs(flow)).toEqual(['param:x->local:a']);
+  });
+
+  it('pairs go var specs', async () => {
+    const flow = await flowOf('go', 'package p\nfunc f(x int, y int) {\n\tvar a, b = x, y\n}');
+    expect(pairs(flow)).toEqual(['param:x->local:a', 'param:y->local:b']);
+  });
+
+  it('pairs python tuple targets', async () => {
+    const flow = await flowOf('python', 'def f(x, y):\n    a, b = x, y\n');
+    expect(pairs(flow)).toEqual(['param:x->local:a', 'param:y->local:b']);
+  });
+});
+
 describe('readLocalFlow', () => {
   const cleanups: (() => void | Promise<void>)[] = [];
   afterEach(async () => {

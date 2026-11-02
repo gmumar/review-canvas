@@ -14,3 +14,5 @@
   arguments: (argument_list) @flow.args) @flow.call
 
 (identifier) @flow.ref
+
+(assignment left: (pattern_list (identifier) @flow.lhs) right: (expression_list) @flow.rhs) @flow.assign

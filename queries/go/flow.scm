@@ -3,7 +3,7 @@
 
 (short_var_declaration left: (expression_list (identifier) @flow.lhs) right: (expression_list) @flow.rhs) @flow.assign
 (assignment_statement left: (expression_list (identifier) @flow.lhs) right: (expression_list) @flow.rhs) @flow.assign
-(var_spec name: (identifier) @flow.lhs value: (expression_list) @flow.rhs) @flow.assign
+(var_spec (identifier) @flow.lhs value: (expression_list) @flow.rhs) @flow.assign
 
 (return_statement) @flow.return
 

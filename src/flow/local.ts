@@ -25,6 +25,14 @@ function isNameOnly(n: Node): boolean {
   return false;
 }
 
+/** All targets of the assignment that `lhs` belongs to, in order (including blank ones). */
+function lhsTargets(lhs: Node): Node[] {
+  const p = lhs.parent;
+  if (p && (p.type === 'expression_list' || p.type === 'pattern_list')) return p.namedChildren;
+  if (p && p.type === 'var_spec') return p.namedChildren.filter((c) => c.type === 'identifier'); // childrenForFieldName is unreliable in 0.22
+  return [lhs];
+}
+
 export function localFlow(
   lang: LoadedLanguage,
   source: string,
@@ -59,7 +67,7 @@ export function localFlow(
       if (assign && inRange(assign)) {
         const lhs = cap('flow.lhs');
         const rhs = cap('flow.rhs');
-        if (lhs && rhs) {
+        if (lhs && rhs && lhs.text !== '_') {
           const entry = assigns.get(posKey(assign)) ?? { lhs: [], rhs };
           entry.lhs.push(lhs);
           assigns.set(posKey(assign), entry);
@@ -144,7 +152,15 @@ export function localFlow(
     };
 
     for (const a of assignList) {
-      for (const l of a.lhs) flowInto(a.rhs, nameOf.get(l.text)!, l.startPosition.row + 1);
+      const rhsItems = a.rhs.type === 'expression_list' ? a.rhs.namedChildren : [a.rhs];
+      const singleCall = rhsItems.length === 1 && calls.some((c) => posKey(c.node) === posKey(rhsItems[0]!));
+      for (const l of a.lhs) {
+        const targets = lhsTargets(l);
+        const to = nameOf.get(l.text)!;
+        const line = l.startPosition.row + 1;
+        if (targets.length === rhsItems.length) flowInto(rhsItems[targets.findIndex((t) => t.startIndex === l.startIndex)]!, to, line);
+        else if (singleCall) flowInto(rhsItems[0]!, to, line); // multi-value return
+      }
     }
     for (const r of returnList) flowInto(r, 'return', r.startPosition.row + 1);
 
