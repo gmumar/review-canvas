@@ -36,8 +36,17 @@ export function traceFlow(g: CommitGraph, start: string, direction: 'forward' | 
 
   const gaps: Gap[] = [];
   if (direction === 'forward') {
+    // Only a name that is defined in this commit but could not be pinned to one definition is a lost thread;
+    // calls into builtins and libraries are not.
+    const defined = new Set<string>();
+    for (const s of g.symbols.values()) defined.add(s.name);
+    const seenGaps = new Set<string>();
     for (const u of g.unresolved) {
-      if (u.kind === 'call' && seen.has(u.src)) gaps.push({ at: u.src, kind: 'unresolved-call', name: u.name, path: u.path, line: u.line, clues: [] });
+      if (u.kind !== 'call' || !seen.has(u.src) || !defined.has(u.name)) continue;
+      const key = `${u.src}\0${u.name}\0${u.line}`;
+      if (seenGaps.has(key)) continue;
+      seenGaps.add(key);
+      gaps.push({ at: u.src, kind: 'unresolved-call', name: u.name, path: u.path, line: u.line, clues: [] });
     }
   } else {
     for (const id of nodes) {
@@ -51,7 +60,10 @@ export function traceFlow(g: CommitGraph, start: string, direction: 'forward' | 
 }
 
 const LITERAL = /(["'`])((?:\\.|(?!\1).){3,80})\1/g;
+const MAX_LITERALS = 20;
+type Hit = { path: string; line: number };
 
+/** String-literal clues for each gap, from one batched `git grep` over at most 20 distinct literals. */
 export async function addClues(repo: Repo, g: CommitGraph, path: FlowPath, maxHits = 10): Promise<FlowPath> {
   const blobs = new Map<string, string[]>(); // path -> lines
   const lines = async (p: string): Promise<string[]> => {
@@ -64,19 +76,24 @@ export async function addClues(repo: Repo, g: CommitGraph, path: FlowPath, maxHi
     blobs.set(p, split);
     return split;
   };
-  const gaps: Gap[] = [];
+  const literalsOf = new Map<Gap, string[]>();
+  const wanted: string[] = [];
   for (const gap of path.gaps) {
     const src = (await lines(gap.path))[gap.line - 1] ?? '';
-    const literals = [...new Set([...src.matchAll(LITERAL)].map((m) => m[2]!))];
-    const clues: Clue[] = [];
-    for (const literal of literals) {
-      // Over-fetch by one hit so excluding the gap's own line still leaves up to maxHits.
-      const hits = (await repo.grep(g.commit, literal, maxHits + 1))
-        .filter((h) => !(h.path === gap.path && h.line === gap.line))
-        .slice(0, maxHits);
-      clues.push({ literal, hits });
-    }
-    gaps.push({ ...gap, clues });
+    const found = [...new Set([...src.matchAll(LITERAL)].map((m) => m[2]!))];
+    literalsOf.set(gap, found);
+    for (const l of found) if (!wanted.includes(l) && wanted.length < MAX_LITERALS) wanted.push(l);
   }
+  // Over-fetch so excluding each gap's own line still leaves up to maxHits.
+  const hitsOf: Map<string, Hit[]> = wanted.length > 0 ? await repo.grepMany(g.commit, wanted, maxHits + path.gaps.length) : new Map();
+  const gaps: Gap[] = path.gaps.map((gap) => ({
+    ...gap,
+    clues: (literalsOf.get(gap) ?? []).filter((l) => hitsOf.has(l)).map((literal) => ({
+      literal,
+      hits: (hitsOf.get(literal) ?? [])
+        .filter((h) => !(h.path === gap.path && h.line === gap.line))
+        .slice(0, maxHits),
+    })),
+  }));
   return { ...path, gaps };
 }
