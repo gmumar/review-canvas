@@ -24,7 +24,7 @@ export function descriptionScope(s: ReviewSession): string[] {
   return [...ids].sort();
 }
 
-export function listPending(s: ReviewSession, limit = 200): Pending {
+export function listPending(s: ReviewSession, limit = 50): Pending {
   let truncated = false;
   const cap = <T>(xs: T[]): T[] => {
     if (xs.length > limit) truncated = true;

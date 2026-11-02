@@ -6,6 +6,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, expect, test } from 'vitest';
 import { capList } from '../../src/mcp/format.ts';
 import { createMcpServer } from '../../src/mcp/server.ts';
+import { descriptionScope } from '../../src/session/pending.ts';
 import { openSession } from '../../src/session/session.ts';
 import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
 
@@ -112,4 +113,46 @@ test('trace_flow starts at the id; neighbours, entry paths and tests answer', as
   for (const name of ['trace_flow', 'get_neighbors', 'get_entry_paths', 'get_tests_for']) {
     expect((await call(name, { id: 'sym:nope', direction: 'forward' })).isError).toBe(true);
   }
+}, 60000);
+
+test('a removed symbol is readable from the base', async () => {
+  const { call, session } = await setup();
+  const id = 'sym:shared.py#shared:function';
+  expect(session.base.symbols.has(id)).toBe(true);
+  session.head.symbols.delete(id);
+  const src = (await call('get_source', { id })).json;
+  expect(src).toMatchObject({ path: 'shared.py', at: 'base' });
+  expect(src.code).toContain('def shared');
+  const node = (await call('get_node', { id })).json;
+  expect(node).toMatchObject({ id, at: 'base', facts: { name: 'shared', path: 'shared.py' } });
+}, 60000);
+
+test('file: nodes in the description scope are neighbour or changed, not faded', async () => {
+  const { call, session } = await setup();
+  expect((await call('get_node', { id: 'file:f2.py' })).json.tone).toBe('changed');
+  const files = descriptionScope(session).filter(id => id.startsWith('file:'));
+  expect(files.length).toBeGreaterThan(0);
+  for (const id of files) expect(['changed', 'neighbour']).toContain((await call('get_node', { id })).json.tone);
+}, 60000);
+
+test('get_change_groups lists item ids, filters by key and truncates', async () => {
+  const { call, session } = await setup();
+  const all = (await call('get_change_groups')).json;
+  expect(all.truncated).toBe(false);
+  expect(all.groups.length).toBeGreaterThan(1);
+  for (const g of all.groups) for (const item of g.items) expect(typeof item).toBe('string');
+  const one = (await call('get_change_groups', { key: all.groups[0].key })).json;
+  expect(one.groups.map((g: { key: string }) => g.key)).toEqual([all.groups[0].key]);
+  const cut = (await call('get_change_groups', { limit: 1 })).json;
+  expect(cut.groups).toHaveLength(1);
+  expect(cut.truncated).toBe(true);
+  expect(session.groupsView().length).toBe(all.groups.length);
+}, 60000);
+
+test('list_pending caps each list at 50 by default', async () => {
+  const { call, session } = await setup();
+  for (let i = 0; i < 60; i++) session.ask(TWO, `q${i}`);
+  const p = (await call('list_pending')).json;
+  expect(p.questions).toHaveLength(50);
+  expect(p.truncated).toBe(true);
 }, 60000);

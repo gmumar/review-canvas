@@ -9,7 +9,7 @@ export function registerPrompts(server: McpServer): void {
     'Prepare this stack for review. Call the tools in this order:',
     '1. get_stack',
     '2. list_pending',
-    '3. For each step, call get_source on its items, then set_step_title.',
+    '3. For each step, take its items from get_change_groups (get_stack gives only counts), call get_source on them, then set_step_title.',
     '4. name_change_group for each group (keys from get_change_groups).',
     '5. set_description for each pending description.',
     '6. propose_spec_link for each change that has no spec link.',
@@ -20,7 +20,10 @@ export function registerPrompts(server: McpServer): void {
     'Fill in what is missing. Call list_pending, then handle each list:',
     '- descriptions: get_source, then set_description.',
     '- gaps: trace_flow to see the gap, get_source, then propose_gap_link.',
-    '- questions: get_node/get_source, then answer_question.',
+    '- questions: each has an id, target and text; get_node/get_source on the target, then answer_question.',
+    '- unlinked: spec items or changes with no link; propose_spec_link.',
+    '- groups: untitled groups; get_change_groups, then name_change_group.',
+    '- steps: untitled steps; get_change_groups, then set_step_title.',
     RULES,
   ].join('\n')));
 

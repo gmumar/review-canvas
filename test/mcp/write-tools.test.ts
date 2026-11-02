@@ -130,3 +130,11 @@ test('set_description does not advertise layer: targets', async () => {
   const t = (await client.listTools()).tools.find(x => x.name === 'set_description')!;
   expect(t.description).not.toContain('layer:');
 }, 60000);
+
+test('prompts point steps at get_change_groups and cover all six pending lists', async () => {
+  const { client } = await setup();
+  const text = async (name: string) => ((await client.getPrompt({ name })).messages[0]!.content as { text: string }).text;
+  expect(await text('prep_stack_for_review')).toMatch(/3\. .*get_change_groups/);
+  const fill = await text('fill_in_the_gaps');
+  for (const list of ['descriptions', 'gaps', 'questions', 'unlinked', 'groups', 'steps']) expect(fill).toContain(`- ${list}:`);
+}, 60000);
