@@ -1,0 +1,194 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { entryPaths } from '../analysis/entries.ts';
+import { readingPath, type ReadingOrder } from '../analysis/reading.ts';
+import { testEvidence } from '../analysis/tests.ts';
+import { compareFlows, idMapFrom } from '../flow/compare.ts';
+import { addClues, traceFlow, type FlowPath } from '../flow/trace.ts';
+import { known, nodeTone } from '../mcp/read-tools.ts';
+import type { ReviewSession } from '../session/session.ts';
+import { gapKey } from '../session/session.ts';
+import { buildView, type LayerMode } from '../view/graph-view.ts';
+import { symbolDiff } from '../view/diff.ts';
+import { addRoute, type RouteContext } from './http.ts';
+import { readJson, sendJson } from './util.ts';
+
+let registered = false;
+const PING_MS = 15_000;
+const TRACE_DEPTH = 5;
+const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
+const EVENTS = ['annotation', 'question', 'selection'] as const;
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+const notFound = (id: string): HttpError => new HttpError(404, `not found: ${id}`);
+
+type Handler = (req: IncomingMessage, res: ServerResponse, ctx: RouteContext) => Promise<unknown> | unknown;
+
+/** Registers a token-protected JSON route; thrown HttpErrors become their status. */
+function json(method: string, pattern: string, fn: Handler): void {
+  addRoute(method, pattern, async (req, res, ctx) => {
+    try {
+      sendJson(res, 200, await fn(req, res, ctx));
+    } catch (err) {
+      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message });
+      throw err;
+    }
+  });
+}
+
+const restId = (ctx: RouteContext): string => {
+  try { return decodeURIComponent(ctx.params.rest ?? ''); } catch { throw new HttpError(400, 'bad id encoding'); }
+};
+
+function parseLayers(v: string | null): LayerMode {
+  if (v === null || v === 'stack') return { kind: 'stack' };
+  const m = /^(one|upto):(\d+)$/.exec(v);
+  if (!m) throw new HttpError(400, `bad layers: ${v}`);
+  return { kind: m[1] === 'one' ? 'one' : 'upTo', layer: Number(m[2]) };
+}
+
+function stackOf(s: ReviewSession) {
+  return {
+    base: s.analysis.report.base,
+    source: s.analysis.report.source,
+    notes: s.analysis.report.notes,
+    layers: s.analysis.report.layers.map((l) => {
+      const changes: Record<string, number> = {};
+      for (const c of l.changes) changes[c.kind] = (changes[c.kind] ?? 0) + 1;
+      return { index: l.index, branch: l.branch, pr: l.pr ? { number: l.pr.number, title: l.pr.title, url: l.pr.url } : null, changes };
+    }),
+    steps: s.analysis.steps.length,
+  };
+}
+
+function nodeOf(s: ReviewSession, id: string) {
+  if (!known(s, id)) throw notFound(id);
+  const headSym = s.head.symbols.get(id);
+  const sym = headSym ?? s.base.symbols.get(id);
+  const path = sym?.path ?? (id.startsWith('file:') ? id.slice(5) : null);
+  const specView = s.specView();
+  return {
+    id, at: sym && !headSym ? 'base' : 'head', tone: nodeTone(s, id),
+    facts: sym
+      ? { kind: sym.kind, name: sym.name, qualifiedName: sym.qualifiedName, path: sym.path, startLine: sym.startLine, endLine: sym.endLine }
+      : { kind: id.split(':')[0] },
+    descriptions: s.annotationsFor(id).filter(a => a.kind === 'description'),
+    risks: s.analysis.risks[id] ?? [],
+    testedBy: s.analysis.tests.testedBy[id]?.tests ?? [],
+    spec: specView ? specView.links.filter(l => l.target === id || (path !== null && l.target === `file:${path}`)) : [],
+    groups: s.groupsView().filter(g => g.items.some(i => i.id === id)).map(g => ({ key: g.key, id: g.id, title: g.title })),
+    steps: s.stepsView().filter(st => st.items.includes(id)).map(st => ({ key: st.key, id: st.id, title: st.title })),
+    questions: s.annotations.questions().filter(q => q.target === id),
+  };
+}
+
+function reading(s: ReviewSession, order: ReadingOrder) {
+  const { analysis, head } = s;
+  const stepKey = new Map(s.stepsView().map(st => [st.id, st.key]));
+  const steps = readingPath({
+    items: analysis.spec?.items ?? [], links: analysis.spec?.links ?? [], groups: analysis.groups, steps: analysis.steps,
+    head, entries: new Set(analysis.entries.map(e => e.id)),
+  }, order);
+  return steps.map((r) => {
+    const key = stepKey.get(r.step);
+    const narration = key === undefined ? [] : s.annotations.list({ kind: 'narration', target: key }).filter(a => a.status !== 'rejected');
+    return { ...r, narration: narration.at(-1) ?? null };
+  });
+}
+
+async function trace(s: ReviewSession, id: string, dir: 'forward' | 'backward', before: boolean) {
+  if (!s.head.symbols.has(id) && !s.base.symbols.has(id)) throw notFound(id);
+  const withKeys = (p: FlowPath) => ({ ...p, gaps: p.gaps.map(g => ({ key: gapKey(g), ...g })) });
+  const after = await addClues(s.repo, s.head, traceFlow(s.head, id, dir, TRACE_DEPTH));
+  if (!before) return withKeys(after);
+  const changes = s.analysis.report.layers.flatMap(l => l.changes);
+  const baseId = changes.find(c => c.id === id)?.baseId ?? id;
+  const beforePath = await addClues(s.repo, s.base, traceFlow(s.base, baseId, dir, TRACE_DEPTH));
+  return { before: withKeys(beforePath), after: withKeys(after), diff: compareFlows(beforePath, after, idMapFrom(changes)) };
+}
+
+/** Streams session events as server-sent events; listeners go away when the client does. */
+function events(req: IncomingMessage, res: ServerResponse, ctx: RouteContext): void {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+  const bus = ctx.session.events;
+  const listeners = EVENTS.map((name) => {
+    const fn = (payload: unknown): void => { res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`); };
+    bus.on(name, fn);
+    return [name, fn] as const;
+  });
+  const ping = setInterval(() => res.write(': ping\n\n'), PING_MS);
+  const close = (): void => {
+    clearInterval(ping);
+    for (const [name, fn] of listeners) bus.off(name, fn);
+  };
+  req.on('close', close);
+  res.on('close', close);
+  res.write(': open\n\n');
+}
+
+/** Registers the canvas API routes (all token-protected). Idempotent. */
+export function registerApi(): void {
+  if (registered) return;
+  registered = true;
+
+  json('GET', '/api/stack', (_req, _res, ctx) => stackOf(ctx.session));
+  json('GET', '/api/view', (_req, _res, ctx) => {
+    const expand = (ctx.url.searchParams.get('expand') ?? '').split(',').filter(Boolean);
+    return buildView(ctx.session, { expand, layers: parseLayers(ctx.url.searchParams.get('layers')) });
+  });
+  json('GET', '/api/node/*', (_req, _res, ctx) => nodeOf(ctx.session, restId(ctx)));
+  json('GET', '/api/diff/*', async (_req, _res, ctx) => {
+    const id = restId(ctx);
+    try { return await symbolDiff(ctx.session, id); } catch (err) {
+      if (err instanceof Error && err.message.startsWith('not found:')) throw notFound(id);
+      throw err;
+    }
+  });
+  json('GET', '/api/spec', (_req, _res, ctx) => ctx.session.specView() ?? { spec: null });
+  json('GET', '/api/groups', (_req, _res, ctx) => ({ groups: ctx.session.groupsView(), steps: ctx.session.stepsView() }));
+  json('GET', '/api/reading', (_req, _res, ctx) => {
+    const order = ctx.url.searchParams.get('order') ?? 'steps';
+    if (!ORDERS.includes(order as ReadingOrder)) throw new HttpError(400, `bad order: ${order}`);
+    return { order, steps: reading(ctx.session, order as ReadingOrder) };
+  });
+  json('GET', '/api/trace', (_req, _res, ctx) => {
+    const id = ctx.url.searchParams.get('id');
+    if (!id) throw new HttpError(400, 'id is required');
+    const dir = ctx.url.searchParams.get('dir') ?? 'forward';
+    if (dir !== 'forward' && dir !== 'backward') throw new HttpError(400, `bad dir: ${dir}`);
+    return trace(ctx.session, id, dir, ctx.url.searchParams.get('before') === '1');
+  });
+  json('GET', '/api/paths/*', (_req, _res, ctx) => {
+    const id = restId(ctx);
+    const { session: s } = ctx;
+    if (!s.head.symbols.has(id)) throw notFound(id);
+    return { id, paths: entryPaths(s.head, id, s.analysis.entries, s.cfg.maxEntryPaths) };
+  });
+  json('GET', '/api/tests/*', (_req, _res, ctx) => {
+    const id = restId(ctx);
+    const { session: s } = ctx;
+    if (!s.head.symbols.has(id)) throw notFound(id);
+    return { id, tests: testEvidence(s.head, s.cfg, 8, [id]).testedBy.get(id) ?? [], trust: 'likely' };
+  });
+  json('POST', '/api/select', async (req, _res, ctx) => {
+    const v = await body<{ nodes?: unknown }>(req);
+    if (!Array.isArray(v?.nodes) || !v.nodes.every(n => typeof n === 'string')) throw new HttpError(400, 'body must be {nodes: string[]}');
+    ctx.session.select(v.nodes as string[]);
+    return { ok: true };
+  });
+  json('POST', '/api/review', async (req, _res, ctx) => {
+    const v = await body<{ id?: unknown; status?: unknown }>(req);
+    if (typeof v?.id !== 'number' || (v.status !== 'accepted' && v.status !== 'rejected')) {
+      throw new HttpError(400, "body must be {id: number, status: 'accepted'|'rejected'}");
+    }
+    if (!ctx.session.annotations.list().some(a => a.id === v.id)) throw notFound(`annotation ${v.id}`);
+    return ctx.session.review(v.id, v.status);
+  });
+  addRoute('GET', '/api/events', events);
+}
+
+async function body<T>(req: IncomingMessage): Promise<T | undefined> {
+  try { return (await readJson(req)) as T | undefined; } catch { throw new HttpError(400, 'invalid JSON body'); }
+}

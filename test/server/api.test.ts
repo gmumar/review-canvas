@@ -1,0 +1,139 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, expect, test } from 'vitest';
+import { registerApi } from '../../src/server/api.ts';
+import { startServer } from '../../src/server/http.ts';
+import { openSession } from '../../src/session/session.ts';
+import { makeRepo } from '../helpers/repo.ts';
+
+registerApi();
+const offlineGh = async (): Promise<string> => { throw new Error('offline'); };
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) await c();
+  delete process.env.REVIEW_CANVAS_HOME;
+});
+
+const KEEP = 'sym:m.py#keep:function';
+const GONE = 'sym:m.py#gone:function';
+
+async function setup() {
+  const r = await makeRepo();
+  await r.write('m.py', 'def keep():\n    return 1\n\n\ndef gone():\n    return 9\n\n\ndef caller():\n    return keep()\n');
+  await r.commit('base');
+  await r.git('checkout', '-q', '-b', 'feat-1');
+  await r.write('m.py', 'def keep():\n    x = 2\n    return x\n\n\ndef caller():\n    return keep()\n');
+  await r.commit('change');
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-api-'));
+  process.env.REVIEW_CANVAS_HOME = path.join(tmp, 'home');
+  const session = await openSession({ repoDir: r.dir, top: 'feat-1', fetch: false, gh: offlineGh });
+  const server = await startServer(session);
+  cleanups.push(async () => { await server.close(); session.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
+  const get = (p: string, token: string | null = server.token) =>
+    fetch(`${server.url}${p}`, { headers: token === null ? {} : { Authorization: `Bearer ${token}` } });
+  const json = async (p: string): Promise<Record<string, any>> => { const res = await get(p); expect(res.status).toBe(200); return (await res.json()) as Record<string, any>; };
+  return { session, server, get, json };
+}
+
+test('every route needs the token', async () => {
+  const { get, server } = await setup();
+  for (const p of ['/api/stack', '/api/view', `/api/node/${encodeURIComponent(KEEP)}`, '/api/spec', '/api/groups', '/api/reading', '/api/events']) {
+    expect((await get(p, null)).status).toBe(401);
+  }
+  for (const [p, body] of [['/api/select', { nodes: [] }], ['/api/review', { id: 1, status: 'accepted' }]] as const) {
+    const res = await fetch(`${server.url}${p}`, { method: 'POST', body: JSON.stringify(body) });
+    expect(res.status).toBe(401);
+  }
+}, 60000);
+
+test('read routes return their top-level keys', async () => {
+  const { json } = await setup();
+  const enc = encodeURIComponent(KEEP);
+  const stack = await json('/api/stack');
+  expect(Object.keys(stack)).toEqual(expect.arrayContaining(['base', 'source', 'notes', 'layers', 'steps']));
+  expect(typeof stack.steps).toBe('number');
+  expect(stack.layers[0]).toMatchObject({ index: 0, branch: 'feat-1' });
+  expect(Object.keys(await json('/api/view?layers=one:0'))).toEqual(expect.arrayContaining(['nodes', 'edges', 'truncated']));
+  const node = await json(`/api/node/${enc}`);
+  expect(node).toMatchObject({ id: KEEP, at: 'head', tone: 'changed' });
+  expect(Object.keys(node)).toEqual(expect.arrayContaining(['facts', 'descriptions', 'risks', 'testedBy', 'spec', 'groups', 'steps', 'questions']));
+  expect((await json(`/api/node/${encodeURIComponent(GONE)}`)).at).toBe('base');
+  expect(Object.keys(await json('/api/groups'))).toEqual(['groups', 'steps']);
+  expect(Array.isArray((await json('/api/reading?order=by-pr')).steps)).toBe(true);
+  expect(Object.keys(await json(`/api/paths/${enc}`))).toContain('paths');
+  expect(await json(`/api/tests/${enc}`)).toMatchObject({ id: KEEP, trust: 'likely' });
+  const trace = await json(`/api/trace?id=${encodeURIComponent('sym:m.py#caller:function')}&dir=forward`);
+  expect(trace).toMatchObject({ direction: 'forward' });
+  expect(trace.nodes).toContain(KEEP);
+}, 60000);
+
+test('unknown ids give 404; bad params give 400', async () => {
+  const { get } = await setup();
+  const res = await get(`/api/node/${encodeURIComponent('sym:x.py#y:function')}`);
+  expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: 'not found: sym:x.py#y:function' });
+  expect((await get(`/api/diff/${encodeURIComponent('sym:x.py#y:function')}`)).status).toBe(404);
+  expect((await get('/api/trace?id=sym:nope')).status).toBe(404);
+  expect((await get('/api/view?layers=bogus')).status).toBe(400);
+  expect((await get('/api/reading?order=bogus')).status).toBe(400);
+}, 60000);
+
+test('diff: modified has add and del, removed is all del', async () => {
+  const { json } = await setup();
+  const mod = await json(`/api/diff/${encodeURIComponent(KEEP)}`);
+  expect(mod.lines.some((l: { kind: string }) => l.kind === 'add')).toBe(true);
+  expect(mod.lines.some((l: { kind: string }) => l.kind === 'del')).toBe(true);
+  const gone = await json(`/api/diff/${encodeURIComponent(GONE)}`);
+  expect(gone.lines.length).toBeGreaterThan(0);
+  expect(gone.lines.every((l: { kind: string }) => l.kind === 'del')).toBe(true);
+}, 60000);
+
+test('spec is null without a spec', async () => {
+  const { json } = await setup();
+  expect(await json('/api/spec')).toEqual({ spec: null });
+}, 60000);
+
+test('trace with before=1 returns before, after and diff', async () => {
+  const { json } = await setup();
+  const t = await json(`/api/trace?id=${encodeURIComponent('sym:m.py#caller:function')}&dir=forward&before=1`);
+  expect(Object.keys(t).sort()).toEqual(['after', 'before', 'diff']);
+  expect(t.diff.nodes.length).toBeGreaterThan(0);
+}, 60000);
+
+test('review sets status and returns the annotation', async () => {
+  const { session, server } = await setup();
+  const w = await session.write({ kind: 'description', target: KEEP, text: 'keeps', citations: [{ node: KEEP }] });
+  expect(w.ok).toBe(true);
+  const id = w.annotation!.id;
+  const res = await fetch(`${server.url}/api/review`, {
+    method: 'POST', headers: { Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ id, status: 'accepted' }),
+  });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ id, status: 'accepted' });
+  const bad = await fetch(`${server.url}/api/review`, { method: 'POST', headers: { Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ id, status: 'nope' }) });
+  expect(bad.status).toBe(400);
+}, 60000);
+
+test('select emits one selection event on the stream', async () => {
+  const { server } = await setup();
+  const ctl = new AbortController();
+  const res = await fetch(`${server.url}/api/events`, { headers: { Authorization: `Bearer ${server.token}` }, signal: ctl.signal });
+  expect(res.status).toBe(200);
+  expect(res.headers.get('content-type')).toContain('text/event-stream');
+  const post = await fetch(`${server.url}/api/select`, {
+    method: 'POST', headers: { Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ nodes: [KEEP] }),
+  });
+  expect(await post.json()).toEqual({ ok: true });
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let text = '';
+  while (!text.includes('event: selection') || !text.endsWith('\n\n')) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += dec.decode(value);
+  }
+  ctl.abort();
+  expect(text).toContain(`event: selection\ndata: ${JSON.stringify({ nodes: [KEEP] })}\n\n`);
+  expect(text.match(/event: selection/g)).toHaveLength(1);
+}, 60000);

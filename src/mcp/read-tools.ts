@@ -14,7 +14,7 @@ const PENDING_LIMIT = 50;
 const GROUP_LIMIT = 50;
 const limitArg = (dflt: number = LIMIT) => z.number().int().positive().optional().describe(`max items, default ${dflt}`);
 
-async function readLines(s: ReviewSession, path: string, g: CommitGraph = s.head): Promise<string[] | null> {
+export async function readLines(s: ReviewSession, path: string, g: CommitGraph = s.head): Promise<string[] | null> {
   const f = g.files.find(x => x.path === path);
   if (!f) return null;
   for await (const b of s.repo.readBlobs([f.blobSha])) {
@@ -26,12 +26,19 @@ async function readLines(s: ReviewSession, path: string, g: CommitGraph = s.head
   return null;
 }
 
-function known(s: ReviewSession, id: string): boolean {
+export function known(s: ReviewSession, id: string): boolean {
   return s.head.symbols.has(id)
     || s.base.symbols.has(id)
     || (id.startsWith('file:') && s.head.files.some(f => f.path === id.slice(5)))
     || s.analysis.areas.some(a => a.id === id)
     || s.analysis.report.layers.some(l => `layer:${l.index}` === id);
+}
+
+export function nodeTone(s: ReviewSession, id: string): 'changed' | 'neighbour' | 'faded' {
+  const inScope = id.startsWith('file:') && descriptionScope(s).includes(id);
+  const holdsChanged = inScope && s.analysis.changed.some(c => s.head.symbols.get(c)?.path === id.slice(5));
+  return s.analysis.changed.includes(id) || holdsChanged ? 'changed'
+    : id in s.analysis.neighbours || inScope ? 'neighbour' : 'faded';
 }
 
 export function registerReadTools(server: McpServer, s: ReviewSession): void {
@@ -68,10 +75,7 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
     if (!known(s, id)) return notFound(id);
     const headSym = s.head.symbols.get(id);
     const sym = headSym ?? s.base.symbols.get(id);
-    const inScope = id.startsWith('file:') && descriptionScope(s).includes(id);
-    const holdsChanged = inScope && s.analysis.changed.some(c => s.head.symbols.get(c)?.path === id.slice(5));
-    const tone = s.analysis.changed.includes(id) || holdsChanged ? 'changed'
-      : id in s.analysis.neighbours || inScope ? 'neighbour' : 'faded';
+    const tone = nodeTone(s, id);
     return {
       id, tone, ...(sym && !headSym ? { at: 'base' } : {}),
       facts: sym
