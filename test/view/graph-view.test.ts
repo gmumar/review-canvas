@@ -65,7 +65,7 @@ const mkSym = (path: string, name: string, line = 1): GraphSymbol => ({
   id: `sym:${path}#${name}:function`, path, name, qualifiedName: name, kind: 'function', ordinal: 0,
   startLine: line, endLine: line + 1, hasChildren: false, textHash: 't', tokensHash: 't', codeHash: 't', codeTokens: 1,
 });
-function fake(files: string[], syms: GraphSymbol[], changedIds: string[], edges: Edge[] = [], collapsed: string[] = [], areas?: Record<string, string[]>): ReviewSession {
+function fake(files: string[], syms: GraphSymbol[], changedIds: string[], edges: Edge[] = [], collapsed: string[] = [], areas?: Record<string, string[]>, labelRows: unknown[] = []): ReviewSession {
   const out = new Map<string, Edge[]>();
   for (const e of edges) out.set(e.src, [...(out.get(e.src) ?? []), e]);
   const head = { commit: 'c', files: files.map((p) => ({ path: p })), symbols: new Map(syms.map((x) => [x.id, x])), out, in: new Map(), unresolved: [] } as unknown as CommitGraph;
@@ -73,7 +73,7 @@ function fake(files: string[], syms: GraphSymbol[], changedIds: string[], edges:
   return {
     head, cfg: { ...DEFAULT_CONFIG, collapsed },
     analysis: { areas: Object.entries(areas ?? { '.': files }).map(([dir, fs]) => ({ id: `area:${dir}`, dir, files: fs })), report: { layers: [{ index: 0, changes }] }, neighbours: {}, risks: {} },
-    annotations: { list: () => [] }, describe: () => null,
+    annotations: { list: () => labelRows }, describe: () => null,
   } as unknown as ReviewSession;
 }
 
@@ -106,4 +106,19 @@ test('a collapsed path shows as one generated/vendored file node', () => {
   const node = v.nodes.find((n) => n.id === 'collapsed:area:.')!;
   expect(node).toMatchObject({ kind: 'file', label: '2 generated/vendored files', parent: 'area:.', expanded: false });
   expect(v.nodes.some((n) => n.id.startsWith('file:vendor'))).toBe(false);
+});
+
+test('edge labels show on symbol edges; rejected labels do not', () => {
+  const a = mkSym('a.ts', 'a');
+  const b = mkSym('b.ts', 'b');
+  const c = mkSym('c.ts', 'c');
+  const e = (dst: string, kind: Edge['kind']): Edge => ({ src: a.id, dst, kind, trust: 'certain', source: 'ast' });
+  const rows = [
+    { kind: 'edge-label', target: `edge:${a.id}->${b.id}`, text: 'parses input', status: 'active' },
+    { kind: 'edge-label', target: `edge:${a.id}->${c.id}`, text: 'bad', status: 'rejected' },
+  ];
+  const s = fake(['a.ts', 'b.ts', 'c.ts'], [a, b, c], [a.id, b.id, c.id], [e(b.id, 'references'), e(c.id, 'calls')], [], undefined, rows);
+  const v = buildView(s, { expand: [], layers: stack });
+  expect(v.edges.find((x) => x.dst === b.id)!.label).toBe('parses input');
+  expect(v.edges.find((x) => x.dst === c.id)!.label).toBeUndefined();
 });
