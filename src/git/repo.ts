@@ -18,6 +18,8 @@ export interface Repo {
   listRefs(): Promise<RefInfo[]>;
   refExists(ref: string): Promise<boolean>;
   fetch(remote: string, branches: string[]): Promise<boolean>;
+  /** Branch names (from `names`) that exist on the remote; null if the remote is unreachable. */
+  remoteHeads(remote: string, names: string[]): Promise<Set<string> | null>;
 }
 
 export async function openRepo(startDir: string): Promise<Repo> {
@@ -117,6 +119,22 @@ export async function openRepo(startDir: string): Promise<Repo> {
         return true;
       } catch {
         return false;
+      }
+    },
+    async remoteHeads(remote, names) {
+      if (names.length === 0) return new Set();
+      try {
+        const out = await git('ls-remote', '--heads', remote, ...names);
+        const wanted = new Set(names);
+        const found = new Set<string>();
+        for (const line of lines(out)) {
+          const ref = line.split('\t')[1] ?? '';
+          const name = ref.replace(/^refs\/heads\//, '');
+          if (wanted.has(name)) found.add(name);
+        }
+        return found;
+      } catch {
+        return null;
       }
     },
     async fetch(remote, branches) {

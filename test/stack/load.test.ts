@@ -88,3 +88,54 @@ test('diff reads only changed paths', async () => {
     }
   } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
 }, 60000);
+
+test('fetches only heads that exist on origin', async () => {
+  const r = await makeRepo();
+  const clone = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-clone-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    await r.write('base.txt', 'base\n'); await r.commit('base');
+    await r.git('checkout', '-q', '-b', 'feat-1'); await r.write('a.py', 'def a(): pass\n'); await r.commit('f1');
+    await r.checkout('main');
+    await run('git', ['clone', '-q', r.dir, clone]);
+    await run('git', ['-C', clone, 'branch', 'feat-1', 'origin/feat-1']);
+    const gh = async (): Promise<string> => JSON.stringify([pr(1, 'feat-1', 'main'), pr(2, 'gone', 'feat-1')]);
+    const report = await loadStack(await openRepo(clone), store, { top: 'feat-1', fetch: true, gh });
+    expect(report.notes.some(n => n.includes('fetch failed'))).toBe(false);
+    expect(report.layers.map(l => l.branch)).toEqual(['feat-1']);
+  } finally {
+    store.close(); await r.cleanup();
+    await fs.rm(clone, { recursive: true, force: true }); await fs.rm(tmp, { recursive: true, force: true });
+  }
+}, 60000);
+
+test('merged top gets a note', async () => {
+  const r = await makeRepo();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    await r.write('base.txt', 'base\n'); await r.commit('base');
+    await r.git('checkout', '-q', '-b', 'done'); await r.write('a.py', 'def a(): pass\n'); await r.commit('d1');
+    await r.checkout('main'); await r.git('merge', '-q', '--no-ff', '-m', 'merge done', 'done');
+    await r.write('m.txt', 'm\n'); await r.commit('more main');
+    const report = await loadStack(await openRepo(r.dir), store, { top: 'done', fetch: false, gh: failingGh });
+    expect(report.layers.length).toBe(0);
+    expect(report.notes).toContain('top branch done is already merged into main');
+  } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
+}, 60000);
+
+test('report keeps commits and PR body', async () => {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    const prs = [pr(1, 'feat-1', 'main'), pr(2, 'feat-2', 'feat-1'), pr(3, 'feat-3', 'feat-2')].map(p => ({ ...p, body: `body${p.number}` }));
+    const gh = async (): Promise<string> => JSON.stringify(prs);
+    const report = await loadStack(await openRepo(r.dir), store, { top: 'feat-3', fetch: false, gh });
+    for (const l of report.layers) {
+      expect(l.commits.length).toBeGreaterThan(0);
+      expect(l.pr?.body).toBe(`body${l.pr!.number}`);
+    }
+  } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
+}, 60000);

@@ -24,11 +24,13 @@ export async function fetchOpenPrs(gh: GhRunner): Promise<PrMeta[] | null> {
   try {
     const out = await gh([
       'pr', 'list', '--state', 'open', '--limit', '200',
-      '--json', 'number,title,body,url,headRefName,baseRefName',
+      '--json', 'number,title,body,url,headRefName,baseRefName,isCrossRepository',
     ]);
     const data: unknown = JSON.parse(out);
     if (!Array.isArray(data)) return null;
-    return data.map((p: PrMeta) => ({
+    return data
+      .filter((p: PrMeta & { isCrossRepository?: boolean }) => !p.isCrossRepository)
+      .map((p: PrMeta) => ({
       number: p.number, title: p.title ?? '', body: p.body ?? '', url: p.url ?? '',
       headRefName: p.headRefName, baseRefName: p.baseRefName,
     }));

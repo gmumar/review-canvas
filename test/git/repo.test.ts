@@ -43,3 +43,14 @@ test('openRepo from a subdirectory uses the repo root', async () => {
   expect(repo.dir).toBe(await fs.realpath(r.dir));
   expect((await repo.listTree(c)).map(t => t.path).sort()).toEqual(['sub/deep/a.py', 'top.py']);
 });
+
+test('remoteHeads lists existing heads, null on a bad remote', async () => {
+  const r = await makeRepo(); await r.write('a', '1'); await r.commit('1'); await r.branch('a');
+  const clone = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-'));
+  try {
+    await promisify(execFile)('git', ['clone', '-q', r.dir, clone]);
+    const repo = await openRepo(clone);
+    expect(await repo.remoteHeads('origin', ['a', 'gone'])).toEqual(new Set(['a']));
+    expect(await repo.remoteHeads('nope', ['a'])).toBeNull();
+  } finally { await r.cleanup(); await fs.rm(clone, { recursive: true, force: true }); }
+});

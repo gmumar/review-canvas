@@ -13,8 +13,8 @@ export interface StackReport {
   base: { branch: string; sha: string };
   source: Stack['source'];
   notes: string[];
-  layers: (Omit<StackLayer, 'commits' | 'pr'> & {
-    pr: { number: number; title: string; url: string } | null;
+  layers: (Omit<StackLayer, 'pr'> & {
+    pr: { number: number; title: string; url: string; body: string } | null;
     changes: SymbolChange[];
   })[];
 }
@@ -41,8 +41,10 @@ export async function loadStack(
     const heads = [...new Set(prs.map(p => p.headRefName))].slice(0, MAX_FETCH_BRANCHES);
     const baseName = base.replace(/^origin\//, '');
     if (await repo.refExists(`origin/${baseName}`)) heads.push(baseName);
-    if (await repo.fetch('origin', [...new Set(heads)])) fetched = true;
-    else extraNotes.push('fetch failed; using local branches');
+    const existing = await repo.remoteHeads('origin', [...new Set(heads)]);
+    if (existing === null) extraNotes.push('fetch failed; using local branches');
+    else if (existing.size > 0 && (await repo.fetch('origin', [...existing]))) fetched = true;
+    else if (existing.size > 0) extraNotes.push('fetch failed; using local branches');
   }
 
   const refOpts = { preferRemote: fetched };
@@ -60,14 +62,18 @@ export async function loadStack(
   const shas = new Set([stack.baseSha, ...stack.layers.flatMap((l) => [l.headSha, l.diffBaseSha])]);
   for (const sha of shas) await indexCommit(repo, store, sha);
 
-  const layers = stack.layers.map(({ commits: _commits, pr, ...rest }) => {
+  const layers = stack.layers.map(({ pr, ...rest }) => {
     const changed = new Set(store.getChangedPaths(rest.diffBaseSha, rest.headSha));
     return {
       ...rest,
-      pr: pr ? { number: pr.number, title: pr.title, url: pr.url } : null,
+      pr: pr ? { number: pr.number, title: pr.title, url: pr.url, body: pr.body } : null,
       changes: diffSymbols(getSymbols(store, rest.diffBaseSha, changed), getSymbols(store, rest.headSha, changed)),
     };
   });
+
+  if (stack.layers.length === 0) {
+    extraNotes.push(`top branch ${opts.top.replace(/^origin\//, '')} is already merged into ${stack.baseBranch.replace(/^origin\//, '')}`);
+  }
 
   return {
     base: { branch: stack.baseBranch, sha: stack.baseSha },

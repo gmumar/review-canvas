@@ -30,3 +30,16 @@ test('githubChain terminates on a loop', () => {
   const prs = [pr(1, 'a', 'b'), pr(2, 'b', 'a')];
   expect(githubChain(prs, 'a', 'main').length).toBeLessThanOrEqual(2);
 });
+
+test('drops cross-repository PRs', async () => {
+  let seen: string[] = [];
+  const out = await fetchOpenPrs(async args => {
+    seen = args;
+    return JSON.stringify([
+      { ...pr(1, 'patch-1', 'main'), isCrossRepository: true },
+      { ...pr(2, 'patch-1', 'main'), isCrossRepository: false },
+    ]);
+  });
+  expect(out!.map(p => p.number)).toEqual([2]);
+  expect(seen[seen.indexOf('--json') + 1]).toContain('isCrossRepository');
+});
