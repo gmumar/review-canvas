@@ -115,7 +115,16 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
   return {
     repo, store, cfg, analysis, head, base, specPath: a.specPath, annotations, events, selection: null, lineCounts,
 
-    async write(w, author = 'agent') {
+    async write(w0, author = 'agent') {
+      // Group and step writes cite no code themselves: ground them in the items they cover.
+      let w = w0;
+      if (w.target.startsWith('group:') || w.target.startsWith('step:')) {
+        const ids = w.target.startsWith('group:')
+          ? analysis.groups.filter((_, i) => groupKeys[i] === w.target).flatMap(g => g.items.map(i => i.id))
+          : analysis.steps.filter((_, i) => stepKeys[i] === w.target).flatMap(st => st.items);
+        const implied = ids.filter(id => !id.startsWith('file:')).map(id => ({ node: id }));
+        if (implied.length > 0) w = { ...w, citations: [...w.citations, ...implied] };
+      }
       const paths = new Set<string>();
       for (const c of w.citations) if (c.path !== undefined) paths.add(c.path);
       const own = pathOfTarget(head, w.target);

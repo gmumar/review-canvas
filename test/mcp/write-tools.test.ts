@@ -82,3 +82,14 @@ test('lists the 3 prompts and prep prompt names set_step_title', async () => {
   expect(text).toContain('set_step_title');
   expect(text).toContain('Cite every node you mention; backtick code names; never guess. If a write is rejected, read the reason and retry.');
 }, 60000);
+
+test('step title may backtick its own items; unrelated names are still rejected', async () => {
+  const { call, session } = await setup();
+  const step = session.stepsView().find(st => st.items.some(i => i.startsWith('sym:')))!;
+  const own = session.head.symbols.get(step.items.find(i => i.startsWith('sym:'))!)!;
+  const ok = await call('set_step_title', { step: step.key, title: `Adds \`${own.name}\`` });
+  expect(ok.isError).toBe(false);
+  const other = [...session.head.symbols.values()].find(x => x.name === 'shared')!;
+  const bad = await call('set_step_title', { step: step.key, title: `Touches \`${other.name}\`` });
+  expect(bad.isError).toBe(true);
+}, 60000);
