@@ -1,0 +1,102 @@
+import { readFile } from 'node:fs/promises';
+import type { Config } from '../config/config.ts';
+import type { Repo } from '../git/repo.ts';
+import type { Store } from '../store/store.ts';
+import type { GhRunner } from '../stack/github.ts';
+import { loadStack, type StackReport } from '../stack/load.ts';
+import { findRewrites, type Rewrite } from '../stack/rewrites.ts';
+import { indexCommit } from '../index/indexer.ts';
+import { loadGraph, neighbours } from '../graph/load.ts';
+import { parseSpec, type SpecItem } from '../spec/parse.ts';
+import { linkSpec, specCoverage, type SpecLink } from '../spec/link.ts';
+import { areaEdges, areaOf, buildAreas, type Area, type AreaEdge } from './areas.ts';
+import { testEvidence } from './tests.ts';
+import { riskSignals, type RiskSignal } from './risk.ts';
+import { entryPaths, findEntries, type EntryPoint } from './entries.ts';
+import { editSignatures, type GroupLayer } from './mechanical.ts';
+import { changeGroups, type ChangeGroup } from './groups.ts';
+import { largeSymbolRanges, splitGroups, type ReviewStep } from './steps.ts';
+import { readingPath, type ReadingOrder, type ReadingStep } from './reading.ts';
+
+export interface StackAnalysis {
+  report: StackReport;
+  areas: Area[]; areaEdges: AreaEdge[];
+  changed: string[]; neighbours: Record<string, number>;
+  groups: ChangeGroup[]; collapsed: string[];
+  steps: ReviewStep[];
+  rewrites: Rewrite[];
+  entries: EntryPoint[];
+  tests: { units: string[]; testedBy: Record<string, string[]> };
+  risks: Record<string, RiskSignal[]>;
+  spec?: { items: SpecItem[]; links: SpecLink[]; status: Record<string, 'covered' | 'not-touched'>; notInSpec: string[] };
+  readingPath: ReadingStep[];
+}
+
+export async function analyzeStack(
+  repo: Repo,
+  store: Store,
+  opts: { top: string; base?: string; fetch: boolean; gh: GhRunner; specPath?: string; cfg: Config; order: ReadingOrder },
+): Promise<StackAnalysis> {
+  const { cfg } = opts;
+  const report = await loadStack(repo, store, { top: opts.top, base: opts.base, fetch: opts.fetch, gh: opts.gh });
+  const headSha = report.layers.length > 0 ? report.layers[report.layers.length - 1].headSha : report.base.sha;
+  await indexCommit(repo, store, headSha);
+  await indexCommit(repo, store, report.base.sha);
+  const head = loadGraph(store, headSha);
+  const base = loadGraph(store, report.base.sha);
+
+  const areas = buildAreas(head.files.map(f => f.path));
+  const edgesOfAreas = areaEdges(head, areaOf(areas));
+
+  const allChanges = report.layers.flatMap(l => l.changes);
+  const changed = [...new Set(allChanges.map(c => c.id).filter(id => head.symbols.has(id)))];
+  const near = neighbours(head, changed, cfg.neighbourHops);
+
+  const groupLayers: GroupLayer[] = report.layers.map(l => ({
+    index: l.index, diffBaseSha: l.diffBaseSha, headSha: l.headSha, changes: l.changes,
+    changedPaths: store.getChangedPaths(l.diffBaseSha, l.headSha),
+  }));
+  const signatures = await editSignatures(repo, store, groupLayers);
+  const { groups, collapsed } = changeGroups({ layers: groupLayers, head, base, signatures, cfg });
+
+  const entries = findEntries(store, head, cfg);
+  const entryIds = new Set(entries.map(e => e.id));
+  const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines);
+  const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg });
+
+  const ev = testEvidence(head, cfg);
+  const risks = riskSignals(head, allChanges, ev, cfg);
+
+  let spec: StackAnalysis['spec'];
+  let specItems: SpecItem[] = [];
+  let links: SpecLink[] = [];
+  if (opts.specPath) {
+    specItems = parseSpec(await readFile(opts.specPath, 'utf8'));
+    const texts: { layer: number; text: string }[] = [];
+    for (const l of report.layers) {
+      for (const text of await repo.commitMessages(l.commits)) texts.push({ layer: l.index, text });
+      if (l.pr?.body) texts.push({ layer: l.index, text: l.pr.body });
+    }
+    const changedSet = new Set(changed);
+    links = linkSpec(specItems, {
+      paths: head.files.map(f => f.path), symbols: [...head.symbols.values()], changedIds: changedSet, texts,
+    });
+    const changedPaths = new Set(groupLayers.flatMap(l => l.changedPaths));
+    spec = { items: specItems, links, ...specCoverage(specItems, links, changedSet, changedPaths) };
+  }
+
+  const path = readingPath({ items: specItems, links, groups, steps, head, entries: entryIds }, opts.order);
+
+  return {
+    report,
+    areas, areaEdges: edgesOfAreas,
+    changed, neighbours: Object.fromEntries(near),
+    groups, collapsed, steps,
+    rewrites: findRewrites(report.layers),
+    entries,
+    tests: { units: ev.units, testedBy: Object.fromEntries(ev.testedBy) },
+    risks: Object.fromEntries(risks),
+    ...(spec ? { spec } : {}),
+    readingPath: path,
+  };
+}

@@ -66,3 +66,11 @@ test('grep returns path and line, handles ":" in paths, empty on no match', asyn
     expect(await repo.grep(c, 'absent', 10)).toEqual([]);
   } finally { await r.cleanup(); }
 });
+test('commitMessages returns full messages in input order', async () => {
+  const r = await makeRepo(); await r.write('a', '1'); const c1 = await r.commit('first\n\nbody one');
+  await r.write('a', '2'); const c2 = await r.commit('second');
+  const repo = await openRepo(r.dir);
+  expect(await repo.commitMessages([c2, c1])).toEqual(['second', 'first\n\nbody one']);
+  expect(await repo.commitMessages([])).toEqual([]);
+  await r.cleanup();
+});

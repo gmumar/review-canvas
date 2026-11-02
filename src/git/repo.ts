@@ -22,6 +22,8 @@ export interface Repo {
   grep(commit: string, literal: string, max: number): Promise<{ path: string; line: number }[]>;
   /** Branch names (from `names`) that exist on the remote; null if the remote is unreachable. */
   remoteHeads(remote: string, names: string[]): Promise<Set<string> | null>;
+  /** Full commit messages, in the order of `shas`. */
+  commitMessages(shas: string[]): Promise<string[]>;
 }
 
 export async function openRepo(startDir: string): Promise<Repo> {
@@ -138,6 +140,11 @@ export async function openRepo(startDir: string): Promise<Repo> {
       } catch {
         return null;
       }
+    },
+    async commitMessages(shas) {
+      if (shas.length === 0) return [];
+      const out = await git('log', '--no-walk=unsorted', '--format=%B%x00', ...shas, '--');
+      return out.split('\0').slice(0, shas.length).map(m => m.trim());
     },
     async grep(commit, literal, max) {
       let out: string;
