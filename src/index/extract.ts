@@ -183,3 +183,35 @@ function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>, nameKey: string
   cursor.delete();
   return { all, code };
 }
+
+/** Own code leaves of one symbol (as hashed into `codeHash`), found by its rows and name. */
+export function symbolTokens(
+  lang: LoadedLanguage,
+  source: string,
+  sym: Pick<SymbolFact, 'startLine' | 'endLine' | 'name'>,
+): string[] {
+  const tree = lang.parser.parse(source);
+  if (!tree) return [];
+  try {
+    const defs = new Map<string, Def>();
+    for (const m of lang.tags.matches(tree.rootNode)) {
+      const nameCap = m.captures.find((c) => c.name === 'name');
+      if (!nameCap) continue;
+      for (const c of m.captures) {
+        if (!c.name.startsWith('definition.') || !SYMBOL_KINDS.has(c.name.slice('definition.'.length))) continue;
+        const key = posKey(nameCap.node);
+        const prev = defs.get(key);
+        if (!prev || c.node.endIndex - c.node.startIndex > prev.node.endIndex - prev.node.startIndex) {
+          defs.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: c.name.slice('definition.'.length) as SymbolKind });
+        }
+      }
+    }
+    const defKeys = new Set([...defs.values()].map((d) => posKey(d.node)));
+    const found = [...defs.values()]
+      .filter((d) => d.name === sym.name && d.node.startPosition.row + 1 === sym.startLine && d.node.endPosition.row + 1 === sym.endLine)
+      .sort((a, b) => b.node.endIndex - b.node.startIndex - (a.node.endIndex - a.node.startIndex))[0];
+    return found ? ownLeaves(found.node, defKeys, posKey(found.nameNode)).code : [];
+  } finally {
+    tree.delete();
+  }
+}
