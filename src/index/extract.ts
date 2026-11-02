@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type Parser from 'web-tree-sitter';
-import type { FileFacts, ImportFact, RefFact, SymbolFact, SymbolKind } from '../graph/types.ts';
+import type { EntryFact, FileFacts, ImportFact, RefFact, SymbolFact, SymbolKind } from '../graph/types.ts';
 import type { LoadedLanguage } from '../lang/registry.ts';
 
 const SYMBOL_KINDS = new Set<string>(['function', 'method', 'class', 'interface', 'type', 'module', 'constant', 'macro']);
@@ -22,7 +22,7 @@ const stripImport = (s: string): string => s.replace(/^["'<]+|["'>]+$/g, '');
 
 export function extractFile(lang: LoadedLanguage, source: string): FileFacts {
   const tree = lang.parser.parse(source);
-  if (!tree) return { symbols: [], refs: [], imports: [] };
+  if (!tree) return { symbols: [], refs: [], imports: [], entries: [] };
   try {
     return extractTree(lang, tree.rootNode);
   } finally {
@@ -131,7 +131,22 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
     }
   }
 
-  return { symbols, refs, imports };
+  const entries: EntryFact[] = [];
+  if (lang.entries) {
+    const seenEntries = new Set<string>();
+    for (const m of lang.entries.matches(root)) {
+      for (const c of m.captures) {
+        if (c.name !== 'entry.registered' && c.name !== 'entry.main') continue;
+        const key = `${c.name}|${posKey(c.node)}`;
+        if (seenEntries.has(key)) continue;
+        seenEntries.add(key);
+        const line = c.node.startPosition.row + 1;
+        entries.push(c.name === 'entry.main' ? { name: null, line, kind: 'main' } : { name: c.node.text, line, kind: 'registered' });
+      }
+    }
+  }
+
+  return { symbols, refs, imports, entries };
 }
 
 function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>, nameKey: string): { all: string[]; code: string[] } {

@@ -14,7 +14,8 @@ export interface SymbolFact {
 }
 export interface RefFact { name: string; kind: 'call' | 'type' | 'class' | 'implementation'; line: number; enclosing: number | null; member: boolean } // index into symbols
 export interface ImportFact { source: string; line: number } // quotes and <> stripped
-export interface FileFacts { symbols: SymbolFact[]; refs: RefFact[]; imports: ImportFact[] }
+export interface EntryFact { name: string | null; line: number; kind: 'main' | 'registered' } // name null = the file itself
+export interface FileFacts { symbols: SymbolFact[]; refs: RefFact[]; imports: ImportFact[]; entries: EntryFact[] }
 
 export interface CommitFile { path: string; blobSha: string; lang: LanguageId | null; status: 'parsed' | 'skipped' | 'unsupported' | 'failed' }
 export interface GraphSymbol extends SymbolFact { id: string; path: string }

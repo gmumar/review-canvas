@@ -30,7 +30,7 @@ describe('store', () => {
         hasChildren: false, textHash: 'a', tokensHash: 'b', codeHash: 'c', codeTokens: 3,
       }],
       refs: [{ name: 'g', kind: 'call', line: 2, enclosing: 0, member: false }],
-      imports: [{ source: './x', line: 1 }],
+      imports: [{ source: './x', line: 1 }], entries: [],
     };
     expect(store.hasBlob('b1', 'typescript')).toBe(false);
     store.putBlob('b1', 'typescript', facts, 'parsed');
@@ -84,7 +84,7 @@ describe('store', () => {
   });
 
   it('keys blob facts by sha and language', () => {
-    store.putBlob('same', 'javascript', { symbols: [], refs: [], imports: [] }, 'parsed');
+    store.putBlob('same', 'javascript', { symbols: [], refs: [], imports: [], entries: [] }, 'parsed');
     expect(store.hasBlob('same', 'javascript')).toBe(true);
     expect(store.hasBlob('same', 'typescript')).toBe(false);
     expect(store.getBlobFacts('same', 'typescript')).toBeNull();
@@ -112,11 +112,11 @@ describe('extractor version', () => {
   it('is checked by default using INDEX_VERSION', () => {
     const path = join(dir, 'def.sqlite');
     const a = openStore(path, { indexVersion: 1 });
-    a.putBlob('b1', 'python', { symbols: [], refs: [], imports: [] }, 'parsed');
+    a.putBlob('b1', 'python', { symbols: [], refs: [], imports: [], entries: [] }, 'parsed');
     a.close();
     const b = openStore(path);
     expect(b.hasBlob('b1', 'python')).toBe(false);
-    b.putBlob('b2', 'python', { symbols: [], refs: [], imports: [] }, 'parsed');
+    b.putBlob('b2', 'python', { symbols: [], refs: [], imports: [], entries: [] }, 'parsed');
     b.close();
     const c = openStore(path);
     expect(c.hasBlob('b2', 'python')).toBe(true);
@@ -126,7 +126,7 @@ describe('extractor version', () => {
   it('drops cached blobs when the extractor version changes', () => {
     const path = join(dir, 'ver.sqlite');
     const a = openStore(path, { indexVersion: 1 });
-    a.putBlob('b1', 'python', { symbols: [], refs: [], imports: [] }, 'parsed');
+    a.putBlob('b1', 'python', { symbols: [], refs: [], imports: [], entries: [] }, 'parsed');
     a.close();
     const same = openStore(path, { indexVersion: 1 });
     expect(same.hasBlob('b1', 'python')).toBe(true);
@@ -144,7 +144,7 @@ describe('extractor version', () => {
     old.exec("INSERT INTO meta (key, value) VALUES ('extractor_version', '3')");
     old.close();
     const s = openStore(path);
-    const facts = (n: string) => ({ symbols: [], refs: [], imports: [{ source: n, line: 1 }] });
+    const facts = (n: string) => ({ symbols: [], refs: [], imports: [{ source: n, line: 1 }], entries: [] });
     s.putBlob('x', 'python', facts('py'), 'parsed');
     s.putBlob('x', 'go', facts('go'), 'parsed');
     expect(s.getBlobFacts('x', 'go')).toEqual(facts('go'));

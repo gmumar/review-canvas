@@ -109,3 +109,18 @@ test('marks member calls', async () => {
     expect(f.refs.filter((r) => r.kind === 'call').map((r) => [r.name, r.member]), lang).toEqual(want);
   }
 });
+
+test('registered entries', async () => {
+  const entries = async (id: LanguageId, src: string) =>
+    extractFile(await loadLanguage(id), src).entries.map((e) => ({ name: e.name, kind: e.kind }));
+  const h = [{ name: 'h', kind: 'registered' }];
+  expect(await entries('javascript', "router.post('/x', h)")).toEqual(h);
+  expect(await entries('typescript', "router.post('/x', h)")).toEqual(h);
+  expect(await entries('python', '@app.route("/x")\ndef h(): pass\n')).toEqual(h);
+  expect(await entries('go', 'package m\nfunc f() { http.HandleFunc("/x", h) }\n')).toEqual(h);
+  expect(await entries('java', 'class C { @GetMapping("/x") void h(){} }')).toEqual(h);
+  expect(await entries('rust', '#[get("/x")]\nfn h(){}')).toEqual(h);
+  expect(await entries('rust', '#[test]\nfn h(){}')).toEqual([]);
+  expect(await entries('python', 'if __name__ == "__main__":\n    run()\n')).toEqual([{ name: null, kind: 'main' }]);
+  expect(await entries('c', 'int main(){return 0;}')).toEqual([]);
+});
