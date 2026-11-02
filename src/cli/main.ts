@@ -18,7 +18,9 @@ import { compareFlows, idMapFrom } from '../flow/compare.ts';
 import { readLocalFlow } from '../flow/local.ts';
 import { openSession } from '../session/session.ts';
 import { startServer } from '../server/http.ts';
-import { serverInfoPath, writeServerInfo } from '../server/info.ts';
+import { readServerInfo, serverInfoPath, writeServerInfo } from '../server/info.ts';
+import '../server/questions-route.ts';
+import { bridgeStdio } from '../mcp/stdio-bridge.ts';
 import { rm } from 'node:fs/promises';
 
 const ORDERS = ['steps', 'spec', 'tests-first', 'by-pr'];
@@ -210,24 +212,53 @@ program
     try {
       server = await startServer(session, { port });
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
-    } catch (e) {
+      console.log(`review-canvas serving ${server.url}`);
+      console.log(`MCP: ${server.url}/mcp  token: ${server.token}`);
+      await new Promise<void>(done => {
+        process.once('SIGINT', done);
+        process.once('SIGTERM', done);
+      });
+    } finally {
       await server?.close();
       session.close();
-      throw e;
+      await rm(await serverInfoPath(repoDir), { force: true });
     }
-    console.log(`review-canvas serving ${server.url}`);
-    console.log(`MCP: ${server.url}/mcp  token: ${server.token}`);
-    const running = server;
-    await new Promise<void>(done => {
-      process.once('SIGINT', () => {
-        void (async () => {
-          await running.close();
-          session.close();
-          await rm(await serverInfoPath(repoDir), { force: true });
-          done();
-        })();
+  }));
+
+const NO_SERVER = 'no review-canvas server running in this repo; run review-canvas serve first';
+
+program
+  .command('mcp')
+  .description('Bridge stdio to the running review-canvas server (for an MCP client config)')
+  .option('--repo <dir>', 'repository directory', process.cwd())
+  .action(guarded(async (opts: { repo: string }) => {
+    const info = await readServerInfo(resolve(opts.repo));
+    if (!info) throw new Error(NO_SERVER);
+    await bridgeStdio(info);
+  }));
+
+program
+  .command('ask')
+  .description('Ask a question about a symbol or file; the agent answers it through MCP')
+  .argument('<target>', 'symbol id or file path')
+  .argument('<question...>', 'the question')
+  .option('--repo <dir>', 'repository directory', process.cwd())
+  .action(guarded(async (target: string, question: string[], opts: { repo: string }) => {
+    const info = await readServerInfo(resolve(opts.repo));
+    if (!info) throw new Error(NO_SERVER);
+    let res: Response;
+    try {
+      res = await fetch(`${info.url}/api/questions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${info.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ target, text: question.join(' ') }),
       });
-    });
+    } catch {
+      throw new Error(NO_SERVER);
+    }
+    const json = await res.json() as { id?: number; error?: string };
+    if (!res.ok) throw new Error(json.error ?? `server returned ${res.status}`);
+    console.log(`question:${json.id}`);
   }));
 
 await program.parseAsync(process.argv);
