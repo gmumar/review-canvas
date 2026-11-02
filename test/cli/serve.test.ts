@@ -51,3 +51,30 @@ test('serve + ask + list_pending, then SIGINT cleans up server.json', async () =
     await fs.rm(tmp, { recursive: true, force: true });
   }
 }, 90000);
+
+test('serve shutdown leaves a server.json that belongs to another pid', async () => {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-serve-'));
+  const home = path.join(tmp, 'home');
+  const env = { ...process.env, REVIEW_CANVAS_HOME: home, REVIEW_CANVAS_GH: '/usr/bin/false' };
+  const child = spawn(process.execPath, [bin, 'serve', 'feat-3', '--no-fetch', '--port', '0', '--repo', r.dir], { env });
+  try {
+    let out = '';
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.on('data', d => { out += d; if (/token: \S+/.test(out)) resolve(); });
+      child.once('exit', c => reject(new Error(`serve exited early (${c})`)));
+    });
+    const info = path.join(home, (await fs.readdir(home))[0]!, 'server.json');
+    const mine = JSON.parse(await fs.readFile(info, 'utf8')) as { pid: number };
+    expect(mine.pid).toBe(child.pid);
+    await fs.writeFile(info, JSON.stringify({ ...mine, pid: mine.pid + 1 }));
+    const code = new Promise<number | null>(res => child.once('exit', res));
+    child.kill('SIGINT');
+    expect(await code).toBe(0);
+    await fs.access(info);
+  } finally {
+    child.kill('SIGKILL');
+    await r.cleanup();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+}, 90000);

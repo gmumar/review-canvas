@@ -23,6 +23,18 @@ import '../server/questions-route.ts';
 import { bridgeStdio } from '../mcp/stdio-bridge.ts';
 import { rm } from 'node:fs/promises';
 
+/** The git toplevel of a directory: server.json lives next to the store, which is keyed on it. */
+const toplevel = async (dir: string): Promise<string> => (await openRepo(resolve(dir))).dir;
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
 const ORDERS = ['steps', 'spec', 'tests-first', 'by-pr'];
 
 /** Wraps a command action: prints a one-line error and sets exit code 1 on failure. */
@@ -204,7 +216,7 @@ program
   }) => {
     const port = opts.port === undefined ? undefined : Number(opts.port);
     if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error(`invalid port: ${opts.port}`);
-    const repoDir = resolve(opts.repo);
+    const repoDir = await toplevel(opts.repo);
     const stop = new Promise<void>(done => {
       process.once('SIGINT', done);
       process.once('SIGTERM', done);
@@ -226,7 +238,8 @@ program
         try {
           session.close();
         } finally {
-          await rm(await serverInfoPath(repoDir), { force: true });
+          // Only remove server.json if it is still ours: another server may have replaced it.
+          if ((await readServerInfo(repoDir))?.pid === process.pid) await rm(await serverInfoPath(repoDir), { force: true });
         }
       }
     }
@@ -239,8 +252,9 @@ program
   .description('Bridge stdio to the running review-canvas server (for an MCP client config)')
   .option('--repo <dir>', 'repository directory', process.cwd())
   .action(guarded(async (opts: { repo: string }) => {
-    const info = await readServerInfo(resolve(opts.repo));
+    const info = await readServerInfo(await toplevel(opts.repo));
     if (!info) throw new Error(NO_SERVER);
+    if (!alive(info.pid)) throw new Error('review-canvas server in this repo is not running (stale server.json); run review-canvas serve');
     await bridgeStdio(info);
   }));
 
@@ -251,7 +265,7 @@ program
   .argument('<question...>', 'the question')
   .option('--repo <dir>', 'repository directory', process.cwd())
   .action(guarded(async (target: string, question: string[], opts: { repo: string }) => {
-    const info = await readServerInfo(resolve(opts.repo));
+    const info = await readServerInfo(await toplevel(opts.repo));
     if (!info) throw new Error(NO_SERVER);
     let res: Response;
     try {

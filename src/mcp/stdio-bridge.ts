@@ -12,7 +12,8 @@ export async function bridgeStdio(info: { url: string; token: string }): Promise
     const finish = (err?: unknown): void => {
       if (done) return;
       done = true;
-      void Promise.allSettled([stdio.close(), http.close()]).then(() => (err ? reject(err instanceof Error ? err : new Error(String(err))) : resolve()));
+      // End the server-side MCP session first, so it does not linger after the bridge exits.
+      void http.terminateSession().catch(() => undefined).then(() => Promise.allSettled([stdio.close(), http.close()])).then(() => (err ? reject(err instanceof Error ? err : new Error(String(err))) : resolve()));
     };
     stdio.onmessage = m => { http.send(m).catch(finish); };
     http.onmessage = m => { stdio.send(m).catch(finish); };
