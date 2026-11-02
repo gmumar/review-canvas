@@ -74,3 +74,57 @@ test('commitMessages returns full messages in input order', async () => {
   expect(await repo.commitMessages([])).toEqual([]);
   await r.cleanup();
 });
+
+test('remoteHeads and fetch never prompt and bound ssh; ls-remote has a timeout and `--`', async () => {
+  const r = await makeRepo(); await r.write('a', '1'); await r.commit('1');
+  const bin = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-fakegit-'));
+  const log = path.join(bin, 'log.txt');
+  const realGit = (await promisify(execFile)('which', ['git'])).stdout.trim();
+  await fs.writeFile(path.join(bin, 'git'),
+    `#!/bin/sh\ncase " $* " in *" ls-remote "*|*" fetch "*) echo "$* | $GIT_TERMINAL_PROMPT | $GIT_SSH_COMMAND" >> "${log}"; exit 0;; esac\nexec "${realGit}" "$@"\n`,
+    { mode: 0o755 });
+  const oldPath = process.env.PATH; const oldSsh = process.env.GIT_SSH_COMMAND;
+  try {
+    const repo = await openRepo(r.dir);
+    process.env.PATH = `${bin}:${oldPath}`; delete process.env.GIT_SSH_COMMAND;
+    await repo.remoteHeads('origin', ['a']);
+    await repo.fetch('origin', ['a']);
+    process.env.GIT_SSH_COMMAND = 'ssh -i mine';
+    await repo.remoteHeads('origin', ['a']);
+    const rows = (await fs.readFile(log, 'utf8')).trim().split('\n');
+    expect(rows[0]).toBe('-C ' + repo.dir + ' ls-remote --heads origin -- a | 0 | ssh -o BatchMode=yes -o ConnectTimeout=10');
+    expect(rows[1]).toContain('| 0 | ssh -o BatchMode=yes -o ConnectTimeout=10');
+    expect(rows[2]).toContain('| 0 | ssh -i mine');
+  } finally {
+    process.env.PATH = oldPath;
+    if (oldSsh === undefined) delete process.env.GIT_SSH_COMMAND; else process.env.GIT_SSH_COMMAND = oldSsh;
+    await r.cleanup(); await fs.rm(bin, { recursive: true, force: true });
+  }
+});
+
+test('grepMany attributes hits to each literal with one git grep', async () => {
+  const r = await makeRepo();
+  try {
+    await r.write('a.txt', 'alpha\nbeta alpha\n'); await r.write('b.txt', 'gamma\n');
+    const c = await r.commit('c'); const repo = await openRepo(r.dir);
+    const got = await repo.grepMany(c, ['alpha', 'gamma', 'zeta'], 10);
+    expect(got.get('alpha')).toEqual([{ path: 'a.txt', line: 1 }, { path: 'a.txt', line: 2 }]);
+    expect(got.get('gamma')).toEqual([{ path: 'b.txt', line: 1 }]);
+    expect(got.get('zeta')).toEqual([]);
+    expect((await repo.grepMany(c, ['alpha'], 1)).get('alpha')).toHaveLength(1);
+  } finally { await r.cleanup(); }
+});
+
+test('changedLines returns new-side added/changed line numbers per path', async () => {
+  const r = await makeRepo();
+  try {
+    await r.write('a.txt', '1\n2\n3\n4\n5\n6\n'); await r.write('b.txt', 'x\n');
+    const c1 = await r.commit('c1');
+    await r.write('a.txt', '1\nTWO\n3\n4\n5\n6\nseven\neight\n'); await r.write('b.txt', 'x\n'); await r.write('n.txt', 'new\nfile\n');
+    const c2 = await r.commit('c2'); const repo = await openRepo(r.dir);
+    const got = await repo.changedLines(c1, c2, ['a.txt', 'b.txt', 'n.txt']);
+    expect(got.get('a.txt')).toEqual([2, 7, 8]);
+    expect(got.get('n.txt')).toEqual([1, 2]);
+    expect(got.has('b.txt')).toBe(false);
+  } finally { await r.cleanup(); }
+});

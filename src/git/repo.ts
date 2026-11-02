@@ -5,6 +5,15 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const MAX_BUFFER = 256 * 1024 * 1024;
 
+/** Environment for commands that may touch the network: never prompt, never wait on ssh. */
+function networkEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes -o ConnectTimeout=10',
+  };
+}
+
 export type TreeEntry = { path: string; blobSha: string; size: number };
 export type RefInfo = { name: string; sha: string; remote: boolean };
 
@@ -20,6 +29,10 @@ export interface Repo {
   fetch(remote: string, branches: string[]): Promise<boolean>;
   /** Fixed-string search of text files in a commit; at most `max` hits. */
   grep(commit: string, literal: string, max: number): Promise<{ path: string; line: number }[]>;
+  /** One `git grep` for several literals; hits are attributed back to each literal (at most `max` per literal). */
+  grepMany(commit: string, literals: string[], max: number): Promise<Map<string, { path: string; line: number }[]>>;
+  /** Added or changed line numbers (new side) per path, from `git diff -U0 base head`. */
+  changedLines(base: string, head: string, paths: string[]): Promise<Map<string, number[]>>;
   /** Branch names (from `names`) that exist on the remote; null if the remote is unreachable. */
   remoteHeads(remote: string, names: string[]): Promise<Set<string> | null>;
   /** Full commit messages, in the order of `shas`. */
@@ -40,6 +53,36 @@ export async function openRepo(startDir: string): Promise<Repo> {
   };
 
   const lines = (out: string): string[] => out.split('\n').filter(l => l !== '');
+
+  const grepLiterals = async (commit: string, literals: string[], max: number): Promise<Map<string, { path: string; line: number }[]>> => {
+    const result = new Map<string, { path: string; line: number }[]>();
+    const unique = [...new Set(literals)];
+    for (const l of unique) result.set(l, []);
+    if (unique.length === 0) return result;
+    let out: string;
+    try {
+      out = await git('grep', '-n', '-F', '-I', '--null', ...unique.flatMap(l => ['-e', l]), commit, '--');
+    } catch (e) {
+      if ((e as { code?: number }).code === 1) return result; // no match
+      throw e;
+    }
+    const prefix = `${commit}:`;
+    for (const rec of out.split('\n')) {
+      if (rec === '') continue;
+      // "<commit>:<path>\0<line>\0<text>"
+      const first = rec.indexOf('\0');
+      const second = rec.indexOf('\0', first + 1);
+      if (first === -1 || second === -1) continue;
+      const raw = rec.slice(0, first);
+      const hit = { path: raw.startsWith(prefix) ? raw.slice(prefix.length) : raw, line: Number(rec.slice(first + 1, second)) };
+      const text = rec.slice(second + 1);
+      for (const l of unique) {
+        const list = result.get(l)!;
+        if (list.length < max && text.includes(l)) list.push(hit);
+      }
+    }
+    return result;
+  };
 
   return {
     dir,
@@ -128,7 +171,11 @@ export async function openRepo(startDir: string): Promise<Repo> {
     async remoteHeads(remote, names) {
       if (names.length === 0) return new Set();
       try {
-        const out = await git('ls-remote', '--heads', remote, ...names);
+        const { stdout: out } = await run('git', ['-C', dir, 'ls-remote', '--heads', remote, '--', ...names], {
+          maxBuffer: MAX_BUFFER,
+          timeout: 15_000,
+          env: networkEnv(),
+        });
         const wanted = new Set(names);
         const found = new Set<string>();
         for (const line of lines(out)) {
@@ -147,33 +194,39 @@ export async function openRepo(startDir: string): Promise<Repo> {
       return out.split('\0').slice(0, shas.length).map(m => m.trim());
     },
     async grep(commit, literal, max) {
-      let out: string;
-      try {
-        out = await git('grep', '-n', '-F', '-I', '--null', '-e', literal, commit, '--');
-      } catch (e) {
-        if ((e as { code?: number }).code === 1) return []; // no match
-        throw e;
+      return (await grepLiterals(commit, [literal], max)).get(literal) ?? [];
+    },
+    async grepMany(commit, literals, max) {
+      return grepLiterals(commit, literals, max);
+    },
+    async changedLines(base, head, paths) {
+      const result = new Map<string, number[]>();
+      if (paths.length === 0) return result;
+      const out = await git('diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, head, '--', ...paths);
+      let current: number[] | null = null;
+      for (const line of out.split('\n')) {
+        if (line.startsWith('+++ ')) {
+          const p = line.slice(4);
+          if (p === '/dev/null') { current = null; continue; }
+          const name = p.startsWith('b/') ? p.slice(2) : p;
+          current = result.get(name) ?? [];
+          result.set(name, current);
+        } else if (current && line.startsWith('@@')) {
+          const m = /\+(\d+)(?:,(\d+))?/.exec(line);
+          if (!m) continue;
+          const start = Number(m[1]);
+          const count = m[2] === undefined ? 1 : Number(m[2]);
+          for (let i = 0; i < count; i++) current.push(start + i);
+        }
       }
-      const hits: { path: string; line: number }[] = [];
-      for (const rec of out.split('\n')) {
-        if (rec === '') continue;
-        // "<commit>:<path>\0<line>\0<text>"
-        const first = rec.indexOf('\0');
-        const second = rec.indexOf('\0', first + 1);
-        if (first === -1 || second === -1) continue;
-        const prefix = `${commit}:`;
-        const raw = rec.slice(0, first);
-        hits.push({ path: raw.startsWith(prefix) ? raw.slice(prefix.length) : raw, line: Number(rec.slice(first + 1, second)) });
-        if (hits.length >= max) break;
-      }
-      return hits;
+      return result;
     },
     async fetch(remote, branches) {
       try {
         await run('git', ['-C', dir, 'fetch', '--quiet', remote, ...branches], {
           maxBuffer: MAX_BUFFER,
           timeout: 60_000,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+          env: networkEnv(),
         });
         return true;
       } catch {
