@@ -21,6 +21,7 @@ export interface LoadedLanguage {
   parser: Parser;
   tags: Parser.Query;
   imports: Parser.Query | null;
+  flow: Parser.Query | null;
 }
 
 const QUERIES_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'queries');
@@ -56,12 +57,14 @@ async function load(id: LanguageId): Promise<LoadedLanguage> {
     .filter((t): t is string => t !== null)
     .join('\n');
   const importsText = def.queryDirs.map((d) => readQuery(d, 'imports.scm')).find((t) => t !== null) ?? null;
+  const flowText = def.queryDirs.map((d) => readQuery(d, 'flow.scm')).find((t) => t !== null) ?? null;
 
   return {
     id,
     parser,
     tags: language.query(tagsText),
     imports: importsText === null ? null : language.query(importsText),
+    flow: flowText === null ? null : language.query(flowText),
   };
 }
 
