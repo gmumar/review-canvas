@@ -1,0 +1,33 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+
+const RULES = 'Cite every node you mention; backtick code names; never guess. If a write is rejected, read the reason and retry.';
+
+const userText = (text: string) => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] });
+
+export function registerPrompts(server: McpServer): void {
+  server.registerPrompt('prep_stack_for_review', { description: 'Title steps and groups, describe changes and link them to the spec.' }, () => userText([
+    'Prepare this stack for review. Call the tools in this order:',
+    '1. get_stack',
+    '2. list_pending',
+    '3. For each step, call get_source on its items, then set_step_title.',
+    '4. name_change_group for each group (keys from get_change_groups).',
+    '5. set_description for each pending description.',
+    '6. propose_spec_link for each change that has no spec link.',
+    RULES,
+  ].join('\n')));
+
+  server.registerPrompt('fill_in_the_gaps', { description: 'Handle everything list_pending reports.' }, () => userText([
+    'Fill in what is missing. Call list_pending, then handle each list:',
+    '- descriptions: get_source, then set_description.',
+    '- gaps: trace_flow to see the gap, get_source, then propose_gap_link.',
+    '- questions: get_node/get_source, then answer_question.',
+    RULES,
+  ].join('\n')));
+
+  server.registerPrompt('answer_my_review_questions', { description: 'Answer the reviewer\'s open questions.' }, () => userText([
+    'Answer my review questions. Call list_pending and read its questions list. For each question:',
+    '1. get_node and get_source for the code it is about.',
+    '2. answer_question with the question number.',
+    RULES,
+  ].join('\n')));
+}

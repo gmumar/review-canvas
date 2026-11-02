@@ -1,0 +1,84 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { afterEach, expect, test } from 'vitest';
+import { createMcpServer } from '../../src/mcp/server.ts';
+import { openSession } from '../../src/session/session.ts';
+import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
+
+const offlineGh = async (): Promise<string> => { throw new Error('offline'); };
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) await c();
+  delete process.env.REVIEW_CANVAS_HOME;
+});
+
+const TWO = 'sym:f2.py#two:function';
+
+async function setup() {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-mcpw-'));
+  process.env.REVIEW_CANVAS_HOME = path.join(tmp, 'home');
+  const session = await openSession({ repoDir: r.dir, top: 'feat-3', fetch: false, gh: offlineGh });
+  const client = new Client({ name: 'test', version: '0.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([createMcpServer(session).connect(a), client.connect(b)]);
+  cleanups.push(async () => { await client.close(); session.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const res = await client.callTool({ name, arguments: args });
+    const text = (res.content as { text: string }[])[0]!.text;
+    return { isError: res.isError === true, text, json: res.isError ? null : JSON.parse(text) };
+  };
+  return { session, client, call };
+}
+
+test('set_description with a valid citation is ok and shows in get_node', async () => {
+  const { call } = await setup();
+  const w = await call('set_description', { target: TWO, text: 'Calls `two` helper.', citations: [{ node: TWO }] });
+  expect(w.isError).toBe(false);
+  expect(w.json.ok).toBe(true);
+  expect((await call('get_node', { id: TWO })).json.description.text).toBe('Calls `two` helper.');
+}, 60000);
+
+test('set_description with a misspelt name is rejected with did-you-mean', async () => {
+  const { call } = await setup();
+  const w = await call('set_description', { target: TWO, text: 'Uses `tow` here.', citations: [{ node: TWO }] });
+  expect(w.isError).toBe(true);
+  expect(w.text).toMatch(/did you mean/i);
+}, 60000);
+
+test('name_change_group with an unknown key is rejected', async () => {
+  const { call } = await setup();
+  const w = await call('name_change_group', { group: 'group:deadbeef0000', title: 'Nope' });
+  expect(w.isError).toBe(true);
+  expect(w.text).toContain('target group:deadbeef0000 not found');
+}, 60000);
+
+test('set_step_title shows in get_change_groups', async () => {
+  const { call, session } = await setup();
+  const key = session.stepsView()[0]!.key;
+  expect((await call('set_step_title', { step: key, title: 'First step' })).json.ok).toBe(true);
+  const steps = (await call('get_change_groups')).json.steps as { key: string; title: string }[];
+  expect(steps.find(x => x.key === key)?.title).toBe('First step');
+}, 60000);
+
+test('answer_question answers an asked question and clears it from pending', async () => {
+  const { call, session } = await setup();
+  const q = session.ask(TWO, 'What does this do?');
+  expect((await call('list_pending')).json.questions).toContain(q.id);
+  const w = await call('answer_question', { question: q.id, text: 'It is `two`.', citations: [{ node: TWO }] });
+  expect(w.isError).toBe(false);
+  expect((await call('list_pending')).json.questions).toEqual([]);
+}, 60000);
+
+test('lists the 3 prompts and prep prompt names set_step_title', async () => {
+  const { client } = await setup();
+  const names = (await client.listPrompts()).prompts.map(p => p.name);
+  expect(names).toEqual(expect.arrayContaining(['prep_stack_for_review', 'fill_in_the_gaps', 'answer_my_review_questions']));
+  const p = await client.getPrompt({ name: 'prep_stack_for_review' });
+  const text = (p.messages[0]!.content as { text: string }).text;
+  expect(text).toContain('set_step_title');
+  expect(text).toContain('Cite every node you mention; backtick code names; never guess. If a write is rejected, read the reason and retry.');
+}, 60000);
