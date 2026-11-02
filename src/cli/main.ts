@@ -22,6 +22,7 @@ import { readServerInfo, serverInfoPath, writeServerInfo } from '../server/info.
 import { registerApi } from '../server/api.ts';
 import { DEFAULT_DIST, registerStatic } from '../server/static.ts';
 import { registerQuestionRoute } from '../server/questions-route.ts';
+import { openerFor } from './opener.ts';
 import { bridgeStdio } from '../mcp/stdio-bridge.ts';
 import { access, rm } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
@@ -53,10 +54,7 @@ async function ensureWebBuilt(): Promise<void> {
 
 /** Opens a URL in the default browser: a fixed command with an args array, never a shell string. */
 function openBrowser(url: string): void {
-  const [cmd, args]: [string, string[]] =
-    process.platform === 'darwin' ? ['open', [url]]
-    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]]
-    : ['xdg-open', [url]];
+  const { cmd, args } = openerFor(process.platform, url);
   const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
   child.on('error', () => console.error(`review-canvas: could not open a browser; open ${url} yourself`));
   child.unref();

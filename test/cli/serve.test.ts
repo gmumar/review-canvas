@@ -108,3 +108,40 @@ test('serve prints the open line, serves the page with the token, and /api/view 
     await fs.rm(tmp, { recursive: true, force: true });
   }
 }, 90000);
+
+test('serve runs the opener unless --no-open is given', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-serve-'));
+  const stubs = path.join(tmp, 'bin');
+  await fs.mkdir(stubs);
+  const marker = path.join(tmp, 'opened');
+  for (const name of ['open', 'xdg-open', 'explorer.exe']) {
+    const f = path.join(stubs, name);
+    await fs.writeFile(f, `#!/bin/sh\necho "$1" >> "${marker}"\n`);
+    await fs.chmod(f, 0o755);
+  }
+  const run = async (extra: string[]): Promise<void> => {
+    const { repo: r } = await makeThreeLayerStack();
+    const env = { ...process.env, PATH: `${stubs}:${process.env.PATH}`, REVIEW_CANVAS_HOME: path.join(tmp, 'home'), REVIEW_CANVAS_GH: '/usr/bin/false' };
+    delete env.REVIEW_CANVAS_NO_OPEN;
+    const child = spawn(process.execPath, [bin, 'serve', 'feat-3', '--no-fetch', '--port', '0', '--repo', r.dir, ...extra], { env });
+    try {
+      let out = '';
+      await new Promise<void>((resolve, reject) => {
+        child.stdout.on('data', d => { out += d; if (/review-canvas: open \S+\n/.test(out)) resolve(); });
+        child.once('exit', c => reject(new Error(`serve exited early (${c})`)));
+      });
+      await new Promise(res => setTimeout(res, 500));
+    } finally {
+      child.kill('SIGKILL');
+      await r.cleanup();
+    }
+  };
+  try {
+    await run(['--no-open']);
+    await expect(fs.access(marker)).rejects.toThrow();
+    await run([]);
+    expect((await fs.readFile(marker, 'utf8')).trim()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+}, 90000);
