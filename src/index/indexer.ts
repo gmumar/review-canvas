@@ -12,9 +12,10 @@ export type IndexResult = {
   unsupported: number; failed: number; symbols: number; edges: number;
 };
 
-export function getSymbols(store: Store, commit: string): GraphSymbol[] {
+export function getSymbols(store: Store, commit: string, paths?: Set<string>): GraphSymbol[] {
   const out: GraphSymbol[] = [];
   for (const f of store.getCommitFiles(commit)) {
+    if (paths && !paths.has(f.path)) continue;
     if (f.status !== 'parsed') continue;
     const facts = store.getBlobFacts(f.blobSha, f.lang);
     if (!facts) continue;
@@ -29,17 +30,12 @@ export async function indexCommit(repo: Repo, store: Store, rev: string): Promis
     commit, files: 0, parsed: 0, reused: 0, skipped: 0, unsupported: 0, failed: 0, symbols: 0, edges: 0,
   };
 
-  if (store.hasCommit(commit)) {
-    for (const f of store.getCommitFiles(commit)) {
-      result.files++;
-      if (f.status === 'skipped') result.skipped++;
-      else if (f.status === 'unsupported') result.unsupported++;
-      else if (f.status === 'failed') result.failed++;
-      else result.reused++;
-    }
-    result.symbols = getSymbols(store, commit).length;
-    result.edges = store.getEdges(commit).length;
-    return result;
+  const known = store.getCommitSummary(commit);
+  if (known) {
+    return {
+      commit, files: known.files, parsed: 0, reused: known.parsed, skipped: known.skipped,
+      unsupported: known.unsupported, failed: known.failed, symbols: known.symbols, edges: known.edges,
+    };
   }
 
   const tree = await repo.listTree(commit);
@@ -112,12 +108,12 @@ export async function indexCommit(repo: Repo, store: Store, rev: string): Promis
   inputs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const { edges, unresolved } = resolveGraph(inputs);
   // One transaction; the commit marker is written last so a crash never leaves an empty indexed commit.
+  result.symbols = inputs.reduce((n, f) => n + (f.facts?.symbols.length ?? 0), 0);
+  result.edges = edges.length;
   store.transaction(() => {
     for (const b of newBlobs) store.putBlob(b.sha, b.lang, b.facts, b.facts ? 'parsed' : 'failed');
     store.replaceGraph(commit, edges, unresolved);
-    store.putCommit(commit, files);
+    store.putCommit(commit, files, result.symbols);
   });
-  result.symbols = inputs.reduce((n, f) => n + (f.facts?.symbols.length ?? 0), 0);
-  result.edges = edges.length;
   return result;
 }

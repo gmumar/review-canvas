@@ -44,7 +44,7 @@ describe('store', () => {
   it('commit files and graph are per commit', () => {
     const files = [{ path: 'a.ts', blobSha: 'b1', lang: 'typescript' as const, status: 'parsed' as const }];
     expect(store.hasCommit('c1')).toBe(false);
-    store.putCommit('c1', files);
+    store.putCommit('c1', files, 0);
     expect(store.hasCommit('c1')).toBe(true);
     expect(store.getCommitFiles('c1')).toEqual(files);
 
@@ -60,6 +60,15 @@ describe('store', () => {
     store.replaceGraph('c1', [], []);
     expect(store.getEdges('c1')).toEqual([]);
     expect(store.getUnresolved('c1')).toEqual([]);
+  });
+
+  it('getChangedPaths', () => {
+    const f = (path: string, blobSha: string) => ({ path, blobSha, lang: null, status: 'unsupported' as const });
+    store.putCommit('A', [f('a', 'x'), f('b', 'y')], 0);
+    store.putCommit('B', [f('a', 'x'), f('b', 'z'), f('c', 'w')], 0);
+    expect(store.getChangedPaths('A', 'B')).toEqual(['b', 'c']);
+    expect(store.getChangedPaths('B', 'A')).toEqual(['b', 'c']);
+    expect(store.getChangedPaths('A', 'A')).toEqual([]);
   });
 
   it('pr cache replaces the whole cache and records fetch time', () => {

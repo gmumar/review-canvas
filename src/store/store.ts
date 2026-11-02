@@ -11,7 +11,10 @@ export interface Store {
   putBlob(sha: string, lang: LanguageId | null, facts: FileFacts | null, status: CommitFile['status']): void;
   getBlobFacts(sha: string, lang: LanguageId | null): FileFacts | null;
   hasCommit(sha: string): boolean;
-  putCommit(sha: string, files: CommitFile[]): void;
+  putCommit(sha: string, files: CommitFile[], symbolCount: number): void;
+  getCommitSummary(sha: string): CommitSummary | null;
+  /** Sorted paths whose blob differs between two indexed commits, or that exist in only one of them. */
+  getChangedPaths(a: string, b: string): string[];
   getCommitFiles(sha: string): CommitFile[];
   replaceGraph(commit: string, edges: Edge[], unresolved: UnresolvedRef[]): void;
   getEdges(commit: string, filter?: { kind?: EdgeKind; src?: string; dst?: string }): Edge[];
@@ -23,9 +26,15 @@ export interface Store {
   close(): void;
 }
 
+export interface CommitSummary {
+  files: number; parsed: number; skipped: number; unsupported: number; failed: number; symbols: number; edges: number;
+}
+
+const META_SCHEMA = 'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)';
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS blobs (sha TEXT NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, facts_json TEXT, PRIMARY KEY (sha, lang));
-CREATE TABLE IF NOT EXISTS commits (sha TEXT PRIMARY KEY, indexed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS commits (sha TEXT PRIMARY KEY, indexed_at INTEGER NOT NULL, symbols INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS commit_files (
   commit_sha TEXT NOT NULL, path TEXT NOT NULL, blob_sha TEXT NOT NULL, lang TEXT, status TEXT NOT NULL,
   PRIMARY KEY (commit_sha, path)
@@ -39,7 +48,6 @@ CREATE TABLE IF NOT EXISTS unresolved (
   commit_sha TEXT NOT NULL, src TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS unresolved_commit ON unresolved (commit_sha);
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_cache (head_ref TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
 `;
 
@@ -49,7 +57,7 @@ export function openStore(dbPath: string, opts?: { indexVersion?: number }): Sto
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec('PRAGMA busy_timeout = 5000');
-  db.exec(SCHEMA);
+  db.exec(META_SCHEMA);
   {
     const want = String(opts?.indexVersion ?? INDEX_VERSION);
     const row = db.prepare("SELECT value FROM meta WHERE key IN ('index_version', 'extractor_version') ORDER BY key = 'index_version' DESC").get() as
@@ -67,6 +75,8 @@ export function openStore(dbPath: string, opts?: { indexVersion?: number }): Sto
         db.exec('ROLLBACK');
         throw err;
       }
+    } else {
+      db.exec(SCHEMA);
     }
   }
 
@@ -101,13 +111,35 @@ export function openStore(dbPath: string, opts?: { indexVersion?: number }): Sto
       return row?.facts_json ? (JSON.parse(row.facts_json) as FileFacts) : null;
     },
     hasCommit: (sha) => db.prepare('SELECT 1 FROM commits WHERE sha = ?').get(sha) !== undefined,
-    putCommit(sha, files) {
+    putCommit(sha, files, symbolCount) {
       tx(() => {
         db.prepare('DELETE FROM commit_files WHERE commit_sha = ?').run(sha);
         const ins = db.prepare('INSERT INTO commit_files (commit_sha, path, blob_sha, lang, status) VALUES (?, ?, ?, ?, ?)');
         for (const f of files) ins.run(sha, f.path, f.blobSha, f.lang, f.status);
-        db.prepare('INSERT OR REPLACE INTO commits (sha, indexed_at) VALUES (?, ?)').run(sha, Date.now());
+        db.prepare('INSERT OR REPLACE INTO commits (sha, indexed_at, symbols) VALUES (?, ?, ?)').run(sha, Date.now(), symbolCount);
       });
+    },
+    getCommitSummary(sha) {
+      const c = db.prepare('SELECT symbols FROM commits WHERE sha = ?').get(sha) as { symbols: number } | undefined;
+      if (!c) return null;
+      const rows = db.prepare('SELECT status, COUNT(*) AS n FROM commit_files WHERE commit_sha = ? GROUP BY status').all(sha) as
+        { status: CommitFile['status']; n: number }[];
+      const by = (st: CommitFile['status']): number => rows.find((r) => r.status === st)?.n ?? 0;
+      const e = db.prepare('SELECT COUNT(*) AS n FROM edges WHERE commit_sha = ?').get(sha) as { n: number };
+      return {
+        files: rows.reduce((n, r) => n + r.n, 0), parsed: by('parsed'), skipped: by('skipped'),
+        unsupported: by('unsupported'), failed: by('failed'), symbols: c.symbols, edges: e.n,
+      };
+    },
+    getChangedPaths(a, b) {
+      const rows = db.prepare(`
+        SELECT x.path AS path FROM commit_files x LEFT JOIN commit_files y ON y.commit_sha = ? AND y.path = x.path
+          WHERE x.commit_sha = ? AND (y.path IS NULL OR y.blob_sha != x.blob_sha)
+        UNION
+        SELECT y.path AS path FROM commit_files y LEFT JOIN commit_files x ON x.commit_sha = ? AND x.path = y.path
+          WHERE y.commit_sha = ? AND x.path IS NULL
+        ORDER BY path`).all(b, a, a, b) as { path: string }[];
+      return rows.map((r) => r.path);
     },
     getCommitFiles(sha) {
       const rows = db.prepare('SELECT path, blob_sha, lang, status FROM commit_files WHERE commit_sha = ? ORDER BY path').all(sha) as

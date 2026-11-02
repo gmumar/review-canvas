@@ -57,17 +57,17 @@ export async function loadStack(
     }
   }
 
-  await indexCommit(repo, store, stack.baseSha);
-  for (const l of stack.layers) {
-    await indexCommit(repo, store, l.headSha);
-    await indexCommit(repo, store, l.diffBaseSha);
-  }
+  const shas = new Set([stack.baseSha, ...stack.layers.flatMap((l) => [l.headSha, l.diffBaseSha])]);
+  for (const sha of shas) await indexCommit(repo, store, sha);
 
-  const layers = stack.layers.map(({ commits: _commits, pr, ...rest }) => ({
-    ...rest,
-    pr: pr ? { number: pr.number, title: pr.title, url: pr.url } : null,
-    changes: diffSymbols(getSymbols(store, rest.diffBaseSha), getSymbols(store, rest.headSha)),
-  }));
+  const layers = stack.layers.map(({ commits: _commits, pr, ...rest }) => {
+    const changed = new Set(store.getChangedPaths(rest.diffBaseSha, rest.headSha));
+    return {
+      ...rest,
+      pr: pr ? { number: pr.number, title: pr.title, url: pr.url } : null,
+      changes: diffSymbols(getSymbols(store, rest.diffBaseSha, changed), getSymbols(store, rest.headSha, changed)),
+    };
+  });
 
   return {
     base: { branch: stack.baseBranch, sha: stack.baseSha },

@@ -5,6 +5,9 @@ import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from 'vitest';
 import { openRepo } from '../../src/git/repo.ts';
+import { getSymbols } from '../../src/index/indexer.ts';
+import { diffSymbols } from '../../src/diff/symbols.ts';
+import { vi } from 'vitest';
 import { openStore } from '../../src/store/store.ts';
 import { loadStack } from '../../src/stack/load.ts';
 import type { PrMeta } from '../../src/graph/types.ts';
@@ -57,4 +60,31 @@ test('fetch refreshes the stack from origin and notes the divergence', async () 
     store.close(); await r.cleanup();
     await fs.rm(clone, { recursive: true, force: true }); await fs.rm(tmp, { recursive: true, force: true });
   }
+}, 60000);
+
+test('diff reads only changed paths', async () => {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    const repo = await openRepo(r.dir);
+    const opts = { top: 'feat-3', fetch: false, gh: failingGh };
+    await loadStack(repo, store, opts); // index everything
+    const spy = vi.spyOn(store, 'getBlobFacts');
+    const report = await loadStack(repo, store, opts);
+    const allowed = new Set<string>();
+    for (const l of report.layers) {
+      const changed = new Set(store.getChangedPaths(l.diffBaseSha, l.headSha));
+      for (const sha of [l.diffBaseSha, l.headSha]) {
+        for (const f of store.getCommitFiles(sha)) if (changed.has(f.path)) allowed.add(f.blobSha);
+      }
+    }
+    expect(spy.mock.calls.length).toBeGreaterThan(0);
+    for (const [blob] of spy.mock.calls) expect(allowed.has(blob)).toBe(true);
+    spy.mockRestore();
+    for (const l of report.layers) {
+      expect(l.changes.length).toBeGreaterThan(0);
+      expect(l.changes).toEqual(diffSymbols(getSymbols(store, l.diffBaseSha), getSymbols(store, l.headSha)));
+    }
+  } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
 }, 60000);

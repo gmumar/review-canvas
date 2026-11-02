@@ -108,3 +108,18 @@ test('language load errors are not cached as failed', async () => {
   const r = await indexCommit(repo, store, 'HEAD');
   expect(r).toMatchObject({ parsed: 1, failed: 0 });
 });
+
+test('re-indexing a known commit reads no facts', async () => {
+  const { fx, store, repo } = await setup();
+  await fx.write('a.py', 'def helper():\n    pass\n');
+  await fx.write('b.ts', "import { helper } from './a';\nexport function main() { helper(); }\n");
+  await fx.write('notes.txt', 'hi\n');
+  await fx.commit('one');
+  const first = await indexCommit(repo, store, 'HEAD');
+  const facts = vi.spyOn(store, 'getBlobFacts');
+  const edges = vi.spyOn(store, 'getEdges');
+  const second = await indexCommit(repo, store, 'HEAD');
+  expect(facts).toHaveBeenCalledTimes(0);
+  expect(edges).toHaveBeenCalledTimes(0);
+  expect(second).toEqual({ ...first, parsed: 0, reused: first.parsed + first.reused });
+});
