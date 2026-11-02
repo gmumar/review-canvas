@@ -38,3 +38,14 @@ describe('parseSpec', () => {
     expect(items[3].done).toBe(true);
   });
 });
+
+describe('parseSpec fences', () => {
+  it('skips an indented fence inside a list item', () => {
+    const items = parseSpec('# T\n## Setup\n1. Install\n\n    ```yaml\n    - name: not an item\n    ```\n2. Run\n');
+    expect(items.map((i) => i.text)).toEqual(['T', 'Setup', 'Install', 'Run']);
+  });
+  it('closes only on the same character and at least the same length', () => {
+    const md = '# T\n## A\n````md\n```\n- inside\n```\n- still inside\n````\n- real item\n~~~\n```\n- tilde inside\n~~~\n- after tilde\n';
+    expect(parseSpec(md).map((i) => i.text)).toEqual(['T', 'A', 'real item', 'after tilde']);
+  });
+});

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 export interface SpecItem { id: string; hash: string; kind: 'heading' | 'list' | 'task'; level: number; text: string; line: number; parent: string | null; done?: boolean }
 
-const FENCE = /^ {0,3}(```|~~~)/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const LIST = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
 const TASK = /^\[( |x|X)\]\s+(.*)$/;
@@ -21,12 +21,13 @@ export function parseSpec(markdown: string): SpecItem[] {
   const lines = markdown.split(/\r?\n/);
   type Raw = { level: number; text: string; line: number } | { indent: number; text: string; line: number; done: boolean | null };
   const raws: Raw[] = [];
-  let fence: string | null = null;
+  let fence: string | null = null; // the opening fence; only the same character, at least as long, closes it
   lines.forEach((line, idx) => {
     const f = FENCE.exec(line);
     if (f) {
-      if (fence === null) fence = f[1];
-      else if (fence === f[1]) fence = null;
+      if (fence === null) {
+        if (!(f[1][0] === '`' && f[2].includes('`'))) fence = f[1]; // a backtick fence's info string has no backtick
+      } else if (f[1][0] === fence[0] && f[1].length >= fence.length && f[2].trim() === '') fence = null;
       return;
     }
     if (fence !== null) return;

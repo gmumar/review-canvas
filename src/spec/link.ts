@@ -9,6 +9,13 @@ export interface LinkContext {
 
 const SPEC_ID = /\bS\d+(?:\.\d+)*(?::\d+(?:\.\d+)*)?\b/g;
 
+/** A bare top-level id counts only as `[S3]`, `(S3)` or `§S3`. */
+function isMarked(text: string, index: number, id: string): boolean {
+  const before = text[index - 1];
+  const after = text[index + id.length];
+  return before === '§' || (before === '[' && after === ']') || (before === '(' && after === ')');
+}
+
 interface Token { text: string; code: boolean }
 
 function tokens(text: string): Token[] {
@@ -63,7 +70,9 @@ export function linkSpec(items: SpecItem[], ctx: LinkContext): SpecLink[] {
     }
     for (const t of ctx.texts) {
       for (const m of t.text.matchAll(SPEC_ID)) {
-        if (m[0] === item.id) add(item.id, `layer:${t.layer}`, 'spec-id', m[0]);
+        if (m[0] !== item.id) continue;
+        if (!/[.:]/.test(m[0]) && !isMarked(t.text, m.index!, m[0])) continue; // a bare `S3` is also an ordinary word
+        add(item.id, `layer:${t.layer}`, 'spec-id', m[0]);
       }
     }
   }

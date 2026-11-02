@@ -39,3 +39,21 @@ describe('linkSpec', () => {
     expect(cov.notInSpec).toEqual([other.id]);
   });
 });
+
+describe('bare spec ids in commit text', () => {
+  const spec = parseSpec('# Title\n## Goals\n- one\n## More\n- two\n## Third\n');
+  const idsLinked = (text: string, id: string): boolean =>
+    linkSpec(spec, { paths: [], symbols: [], changedIds: new Set(), texts: [{ layer: 0, text }] })
+      .some((l) => l.item === id && l.via === 'spec-id');
+  it('matches a bare top-level id only in marked form', () => {
+    expect(spec.map((i) => i.id)).toContain('S3');
+    expect(idsLinked('fix S3 of the parser', 'S3')).toBe(false);
+    expect(idsLinked('S3 is fine', 'S3')).toBe(false);
+    expect(idsLinked('done [S3]', 'S3')).toBe(true);
+    expect(idsLinked('done (S3)', 'S3')).toBe(true);
+    expect(idsLinked('see §S3', 'S3')).toBe(true);
+  });
+  it('still matches ids with a dot or colon unmarked', () => {
+    expect(idsLinked('implements S1:1 here', 'S1:1')).toBe(true);
+  });
+});
