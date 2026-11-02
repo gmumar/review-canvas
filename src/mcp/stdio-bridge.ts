@@ -19,7 +19,9 @@ export async function bridgeStdio(info: { url: string; token: string }): Promise
     stdio.onclose = () => finish();
     http.onclose = () => finish();
     stdio.onerror = finish;
-    http.onerror = () => { /* transient stream errors; requests surface their own failures via send() */ };
+    http.onerror = finish;
+    process.stdin.once('end', () => finish());
+    process.stdin.once('close', () => finish());
     Promise.all([stdio.start(), http.start()]).catch(finish);
   });
 }

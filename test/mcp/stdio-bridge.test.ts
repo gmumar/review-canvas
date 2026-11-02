@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -49,4 +49,21 @@ test('mcp without a running server exits 1 with a clear error', async () => {
     .then(() => null, (e: { code: number; stderr: string }) => e);
   expect(err?.code).toBe(1);
   expect(err?.stderr.trim()).toBe('error: no review-canvas server running in this repo; run review-canvas serve first');
+}, 60000);
+
+test('the bridge exits when stdin closes', async () => {
+  const { r, home } = await setup();
+  const session = await openSession({ repoDir: r.dir, top: 'feat-3', fetch: false, gh: offlineGh });
+  const server = await startServer(session);
+  cleanups.push(async () => { await server.close(); session.close(); });
+  await writeServerInfo(r.dir, { url: server.url, token: server.token, pid: process.pid });
+  const child = spawn(process.execPath, [bin, 'mcp', '--repo', r.dir], { env: { ...process.env, REVIEW_CANVAS_HOME: home } });
+  try {
+    const exited = new Promise<number | null>(res => child.once('exit', res));
+    await new Promise(res => setTimeout(res, 1500));
+    child.stdin.end();
+    expect(await Promise.race([exited, new Promise(res => setTimeout(() => res('timeout'), 10000))])).toBe(0);
+  } finally {
+    child.kill('SIGKILL');
+  }
 }, 60000);

@@ -205,6 +205,10 @@ program
     const port = opts.port === undefined ? undefined : Number(opts.port);
     if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error(`invalid port: ${opts.port}`);
     const repoDir = resolve(opts.repo);
+    const stop = new Promise<void>(done => {
+      process.once('SIGINT', done);
+      process.once('SIGTERM', done);
+    });
     const session = await openSession({
       repoDir, top, base: opts.base, specPath: opts.spec, configFile: opts.config, fetch: opts.fetch, gh: defaultGh(repoDir),
     });
@@ -214,14 +218,17 @@ program
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
       console.log(`review-canvas serving ${server.url}`);
       console.log(`MCP: ${server.url}/mcp  token: ${server.token}`);
-      await new Promise<void>(done => {
-        process.once('SIGINT', done);
-        process.once('SIGTERM', done);
-      });
+      await stop;
     } finally {
-      await server?.close();
-      session.close();
-      await rm(await serverInfoPath(repoDir), { force: true });
+      try {
+        await server?.close();
+      } finally {
+        try {
+          session.close();
+        } finally {
+          await rm(await serverInfoPath(repoDir), { force: true });
+        }
+      }
     }
   }));
 

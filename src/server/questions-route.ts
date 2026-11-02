@@ -23,8 +23,11 @@ addRoute('POST', '/api/questions', async (req, res, ctx) => {
   if (typeof v?.target !== 'string' || typeof v.text !== 'string' || !v.target || !v.text) {
     return reply(400, { error: 'body must be {target, text} strings' });
   }
-  if (!ctx.session.head.symbols.has(v.target) && !ctx.session.head.files.some(f => f.path === String(v.target).replace(/^file:/, ''))) {
-    return reply(400, { error: `unknown target: ${v.target}` });
-  }
-  reply(200, ctx.session.ask(v.target, v.text));
+  const raw = v.target;
+  const target = raw.startsWith('sym:') || raw.startsWith('file:') ? raw : `file:${raw}`;
+  const known = target.startsWith('sym:')
+    ? ctx.session.head.symbols.has(target)
+    : ctx.session.head.files.some(f => f.path === target.slice('file:'.length));
+  if (!known) return reply(400, { error: `unknown target: ${raw}` });
+  reply(200, ctx.session.ask(target, v.text));
 });
