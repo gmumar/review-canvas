@@ -5,7 +5,6 @@ import type { Store } from '../store/store.ts';
 import type { GhRunner } from '../stack/github.ts';
 import { loadStack, type StackReport } from '../stack/load.ts';
 import { findRewrites, type Rewrite } from '../stack/rewrites.ts';
-import { indexCommit } from '../index/indexer.ts';
 import { loadGraph, neighbours } from '../graph/load.ts';
 import { parseSpec, type SpecItem } from '../spec/parse.ts';
 import { linkSpec, specCoverage, type SpecLink } from '../spec/link.ts';
@@ -40,8 +39,6 @@ export async function analyzeStack(
   const { cfg } = opts;
   const report = await loadStack(repo, store, { top: opts.top, base: opts.base, fetch: opts.fetch, gh: opts.gh });
   const headSha = report.layers.length > 0 ? report.layers[report.layers.length - 1].headSha : report.base.sha;
-  await indexCommit(repo, store, headSha);
-  await indexCommit(repo, store, report.base.sha);
   const head = loadGraph(store, headSha);
   const base = loadGraph(store, report.base.sha);
 

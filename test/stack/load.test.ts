@@ -110,6 +110,27 @@ test('fetches only heads that exist on origin', async () => {
   }
 }, 60000);
 
+test('notes when none of the PR heads exist on origin', async () => {
+  const r = await makeRepo();
+  const clone = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-clone-'));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    await r.write('base.txt', 'base\n'); await r.commit('base');
+    await r.git('checkout', '-q', '-b', 'feat-1'); await r.write('a.py', 'def a(): pass\n'); await r.commit('f1');
+    await r.checkout('main');
+    await run('git', ['clone', '-q', r.dir, clone]);
+    await run('git', ['-C', clone, 'branch', 'feat-1', 'origin/feat-1']);
+    const gh = async (): Promise<string> => JSON.stringify([pr(7, 'gone-1', 'main'), pr(8, 'gone-2', 'gone-1')]);
+    const report = await loadStack(await openRepo(clone), store, { top: 'feat-1', fetch: true, gh });
+    expect(report.notes).toContain('no PR heads found on origin; using local branches');
+    expect(report.notes.some(n => n.includes('fetch failed'))).toBe(false);
+  } finally {
+    store.close(); await r.cleanup();
+    await fs.rm(clone, { recursive: true, force: true }); await fs.rm(tmp, { recursive: true, force: true });
+  }
+}, 60000);
+
 test('merged top gets a note', async () => {
   const r = await makeRepo();
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));

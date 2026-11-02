@@ -38,13 +38,20 @@ export async function loadStack(
   const base = opts.base ?? (await defaultBase(repo));
 
   if (opts.fetch && prs !== null) {
-    const heads = [...new Set(prs.map(p => p.headRefName))].slice(0, MAX_FETCH_BRANCHES);
+    const prHeads = [...new Set(prs.map(p => p.headRefName))].slice(0, MAX_FETCH_BRANCHES);
+    const heads = [...prHeads];
     const baseName = base.replace(/^origin\//, '');
     if (await repo.refExists(`origin/${baseName}`)) heads.push(baseName);
     const existing = await repo.remoteHeads('origin', [...new Set(heads)]);
-    if (existing === null) extraNotes.push('fetch failed; using local branches');
-    else if (existing.size > 0 && (await repo.fetch('origin', [...existing]))) fetched = true;
-    else if (existing.size > 0) extraNotes.push('fetch failed; using local branches');
+    if (existing === null) {
+      extraNotes.push('fetch failed; using local branches');
+    } else {
+      if (!prHeads.some(h => existing.has(h))) extraNotes.push('no PR heads found on origin; using local branches');
+      if (existing.size > 0) {
+        if (await repo.fetch('origin', [...existing])) fetched = true;
+        else extraNotes.push('fetch failed; using local branches');
+      }
+    }
   }
 
   const refOpts = { preferRemote: fetched };
