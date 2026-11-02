@@ -15,7 +15,7 @@ import { riskSignals, type RiskSignal } from './risk.ts';
 import { entryPaths, findEntries, type EntryPoint } from './entries.ts';
 import { editSignatures, type GroupLayer } from './mechanical.ts';
 import { changeGroups, type ChangeGroup } from './groups.ts';
-import { largeSymbolRanges, splitGroups, type ReviewStep } from './steps.ts';
+import { changedLinesByItem, largeSymbolRanges, splitGroups, type ReviewStep } from './steps.ts';
 import { readingPath, type ReadingOrder, type ReadingStep } from './reading.ts';
 
 export interface StackAnalysis {
@@ -61,8 +61,10 @@ export async function analyzeStack(
 
   const entries = findEntries(store, head, cfg);
   const entryIds = new Set(entries.map(e => e.id));
-  const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines);
-  const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg });
+  const touchedPaths = [...new Set(groupLayers.flatMap(l => [...l.changedPaths, ...l.changes.map(c => c.path)]))];
+  const changedLines = changedLinesByItem(head, groups, await repo.changedLines(report.base.sha, headSha, touchedPaths));
+  const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
+  const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines });
 
   const ev = testEvidence(head, cfg);
   const risks = riskSignals(head, allChanges, ev, cfg);

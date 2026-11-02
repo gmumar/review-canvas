@@ -2,9 +2,11 @@ import type { Config } from '../config/config.ts';
 import type { Repo } from '../git/repo.ts';
 import type { CommitGraph } from '../graph/load.ts';
 import type { Edge, GraphSymbol } from '../graph/types.ts';
-import { symbolBlocks } from '../index/extract.ts';
+import { symbolBlocksMany } from '../index/extract.ts';
 import { loadLanguage } from '../lang/registry.ts';
 import type { ChangeGroup } from './groups.ts';
+
+const CONTAINER_KINDS = new Set<string>(['class', 'interface', 'module']);
 
 type Range = { startLine: number; endLine: number };
 
@@ -51,34 +53,107 @@ export function flowOrder(ids: string[], g: CommitGraph, entries: Set<string>): 
   return order;
 }
 
-/** Blocks of each symbol longer than `maxLines`, read from the graph's commit (one blob read per file). */
-export async function largeSymbolRanges(
-  repo: Repo, g: CommitGraph, ids: string[], maxLines: number,
-): Promise<Map<string, Range[]>> {
-  const large = ids.map((id) => g.symbols.get(id)).filter((s): s is GraphSymbol => !!s && s.endLine - s.startLine + 1 > maxLines);
-  const fileOf = new Map(g.files.map((f) => [f.path, f]));
-  const wanted = new Set<string>();
-  for (const s of large) {
-    const f = fileOf.get(s.path);
-    if (f && f.lang) wanted.add(f.blobSha);
-  }
-  const sources = new Map<string, string>();
-  for await (const b of repo.readBlobs([...wanted])) sources.set(b.sha, b.content.toString('utf8'));
-
-  const out = new Map<string, Range[]>();
-  for (const s of large) {
-    const f = fileOf.get(s.path);
-    const src = f && sources.get(f.blobSha);
-    if (!f || !f.lang || src === undefined) continue;
-    const blocks = symbolBlocks(await loadLanguage(f.lang), src, s);
-    if (blocks.length > 0) out.set(s.id, blocks);
+/** Line intervals of the symbols directly contained in `s` (by `contains` edges), clipped to `s`. */
+function childRanges(g: CommitGraph, s: GraphSymbol): Range[] {
+  const out: Range[] = [];
+  for (const e of g.out.get(s.id) ?? []) {
+    if (e.kind !== 'contains') continue;
+    const c = g.symbols.get(e.dst);
+    if (c && c.path === s.path) out.push({ startLine: Math.max(c.startLine, s.startLine), endLine: Math.min(c.endLine, s.endLine) });
   }
   return out;
+}
+
+const inAny = (line: number, ranges: Range[]): boolean => ranges.some((r) => line >= r.startLine && line <= r.endLine);
+
+/** Lines of a symbol that belong to it and not to a symbol it contains. */
+export function ownLineCount(g: CommitGraph, s: GraphSymbol): number {
+  const kids = childRanges(g, s);
+  if (kids.length === 0) return s.endLine - s.startLine + 1;
+  let n = 0;
+  for (let l = s.startLine; l <= s.endLine; l++) if (!inAny(l, kids)) n++;
+  return n;
+}
+
+/**
+ * Changed head lines inside each modified/moved/renamed item's own lines (child symbols excluded).
+ * `linesByPath` holds the new-side changed lines of the whole stack diff, per path.
+ */
+export function changedLinesByItem(
+  head: CommitGraph, groups: ChangeGroup[], linesByPath: Map<string, number[]>,
+): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (item.kind === 'added' || item.kind === 'removed' || item.kind === 'file') continue;
+      const s = head.symbols.get(item.id);
+      if (!s) continue;
+      const kids = childRanges(head, s);
+      out.set(item.id, (linesByPath.get(s.path) ?? []).filter((l) => l >= s.startLine && l <= s.endLine && !inAny(l, kids)));
+    }
+  }
+  return out;
+}
+
+/**
+ * Blocks of each symbol whose size exceeds `maxLines`, read from the graph's commit (one blob read and
+ * one parse per file). Size is the item's changed-line count when known, else its own lines. Containers
+ * (class, interface, module) are never split: their members are their own items.
+ */
+export async function largeSymbolRanges(
+  repo: Repo, g: CommitGraph, ids: string[], maxLines: number, changedLines?: Map<string, number[]>,
+): Promise<Map<string, Range[]>> {
+  const sizeOf = (s: GraphSymbol): number => changedLines?.get(s.id)?.length ?? ownLineCount(g, s);
+  const large = ids
+    .map((id) => g.symbols.get(id))
+    .filter((s): s is GraphSymbol => !!s && !CONTAINER_KINDS.has(s.kind) && sizeOf(s) > maxLines);
+  const fileOf = new Map(g.files.map((f) => [f.path, f]));
+  const byBlob = new Map<string, { lang: NonNullable<(typeof g.files)[number]['lang']>; syms: GraphSymbol[] }>();
+  for (const s of large) {
+    const f = fileOf.get(s.path);
+    if (!f || !f.lang) continue;
+    const e = byBlob.get(f.blobSha) ?? { lang: f.lang, syms: [] };
+    e.syms.push(s);
+    byBlob.set(f.blobSha, e);
+  }
+  const out = new Map<string, Range[]>();
+  for await (const b of repo.readBlobs([...byBlob.keys()])) {
+    const e = byBlob.get(b.sha);
+    if (!e) continue;
+    const blocks = symbolBlocksMany(await loadLanguage(e.lang), b.content.toString('utf8'), e.syms);
+    e.syms.forEach((s, i) => { if (blocks[i]!.length > 0) out.set(s.id, blocks[i]!); });
+  }
+  return out;
+}
+
+/**
+ * Cut a symbol into contiguous chunks along its statement blocks, each at most `maxLines` of span where
+ * possible. The chunks cover the symbol exactly: the first starts at its first line, each next one right
+ * after the previous, the last ends at its last line.
+ */
+function chunkSymbol(s: { startLine: number; endLine: number }, blocks: Range[], maxLines: number): Range[] {
+  const chunks: Range[] = [];
+  let start = blocks[0]!.startLine;
+  let end = blocks[0]!.endLine;
+  for (const b of blocks.slice(1)) {
+    if (b.endLine - start + 1 > maxLines) {
+      chunks.push({ startLine: start, endLine: end });
+      start = b.startLine;
+    }
+    end = b.endLine;
+  }
+  chunks.push({ startLine: start, endLine: end });
+  chunks[0]!.startLine = s.startLine;
+  for (let i = 1; i < chunks.length; i++) chunks[i]!.startLine = chunks[i - 1]!.endLine + 1;
+  chunks[chunks.length - 1]!.endLine = s.endLine;
+  return chunks;
 }
 
 export function splitGroups(a: {
   groups: ChangeGroup[]; head: CommitGraph; base: CommitGraph; entries: Set<string>;
   ranges: Map<string, Range[]>; cfg: Config;
+  /** Changed head lines per modified/moved/renamed item (see `changedLinesByItem`); absent ids count their own lines. */
+  changedLines?: Map<string, number[]>;
 }): ReviewStep[] {
   const { head, base, cfg } = a;
   const { maxLines, maxItems } = cfg.steps;
@@ -98,8 +173,11 @@ export function splitGroups(a: {
   }
 
   const sizeOf = (id: string): number => {
-    const s = head.symbols.get(id) ?? base.symbols.get(id);
-    return s ? s.endLine - s.startLine + 1 : 1;
+    const changed = a.changedLines?.get(id);
+    if (changed) return Math.max(1, changed.length);
+    const inHead = head.symbols.get(id);
+    const s = inHead ?? base.symbols.get(id);
+    return s ? Math.max(1, ownLineCount(inHead ? head : base, s)) : 1;
   };
   const flowEdges = (id: string, dir: 'out' | 'in'): Edge[] => (merged[dir].get(id) ?? []).filter((e) => FLOW.has(e.kind));
   const linked = (id: string, others: string[]): boolean => {
@@ -135,17 +213,14 @@ export function splitGroups(a: {
         if (size > maxLines) {
           flush();
           const blocks = a.ranges.get(id);
-          if (blocks && blocks.length > 0) {
-            let start = blocks[0].startLine;
-            let end = blocks[0].endLine;
-            for (const b of blocks.slice(1)) {
-              if (b.endLine - start + 1 > maxLines) {
-                push([id], end - start + 1, { startLine: start, endLine: end });
-                start = b.startLine;
-              }
-              end = b.endLine;
+          const sym = head.symbols.get(id);
+          if (blocks && blocks.length > 0 && sym) {
+            const changed = a.changedLines?.get(id);
+            for (const chunk of chunkSymbol(sym, blocks, maxLines)) {
+              const own = changed?.filter((l) => l >= chunk.startLine && l <= chunk.endLine);
+              if (own && own.length === 0) continue; // nothing changed in this part
+              push([id], own ? own.length : chunk.endLine - chunk.startLine + 1, chunk);
             }
-            push([id], end - start + 1, { startLine: start, endLine: end });
           } else {
             push([id], size);
           }

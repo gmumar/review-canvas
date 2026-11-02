@@ -145,3 +145,79 @@ describe('largeSymbolRanges', () => {
     expect(r.get(ids.find((i) => i.includes('#big'))!)![0]).toEqual({ startLine: 2, endLine: 2 });
   });
 });
+
+describe('step sizes follow changed lines (I3)', () => {
+  const cfgSmall = { ...DEFAULT_CONFIG, steps: { ...DEFAULT_CONFIG.steps, maxLines: 10 } };
+  const modified = (id: string): ChangeGroup => ({ id: 'g1', class: 'behaviour', items: [{ id, layers: [1], kind: 'modified', path: 'a.ts', name: id }] });
+
+  it('a one-line edit in a 200-line function is one step of about one line', () => {
+    const g = graph([{ id: 'big', start: 1, size: 200 }], []);
+    const ranges = new Map([['big', [{ startLine: 2, endLine: 199 }]]]);
+    const steps = splitGroups({ groups: [modified('big')], head: g, base: empty, entries: new Set(), ranges, cfg: DEFAULT_CONFIG, changedLines: new Map([['big', [57]]]) });
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ items: ['big'], lines: 1 });
+    expect(steps[0].range).toBeUndefined();
+  });
+
+  it('emits only the sub-steps that hold edits, and the ranges leave no gaps (M3)', () => {
+    const g = graph([{ id: 'big', start: 1, size: 42 }], []);
+    const blocks = [2, 12, 22, 32].map((s) => ({ startLine: s, endLine: s + 9 }));
+    const changed = [3, 4, 5, 6, 7, 8, 33, 34, 35, 36, 37, 38];
+    const run = (c?: number[]) => splitGroups({
+      groups: [modified('big')], head: g, base: empty, entries: new Set(), ranges: new Map([['big', blocks]]), cfg: cfgSmall,
+      changedLines: c ? new Map([['big', c]]) : undefined,
+    });
+    expect(run(changed).map((s) => [s.range, s.lines])).toEqual([
+      [{ startLine: 1, endLine: 11 }, 6],
+      [{ startLine: 32, endLine: 42 }, 6],
+    ]);
+    // Without change info every chunk is kept and together they cover the symbol exactly.
+    const all = run().map((s) => s.range!);
+    expect(all[0].startLine).toBe(1);
+    expect(all[all.length - 1].endLine).toBe(42);
+    for (let i = 1; i < all.length; i++) expect(all[i].startLine).toBe(all[i - 1].endLine + 1);
+  });
+});
+
+describe('class items (I4)', () => {
+  const cleanups2: (() => void | Promise<void>)[] = [];
+  afterEach(async () => { for (const c of cleanups2.splice(0)) await c(); });
+
+  it('a modified class (own edit plus two added methods) is small and has no sub-steps of its own', async () => {
+    const { analyzeStack } = await import('../../src/analysis/analyze.ts');
+    const fx = await makeRepo();
+    const tmp = mkdtempSync(join(tmpdir(), 'rc-store-'));
+    const store = openStore(join(tmp, 'g.sqlite'));
+    cleanups2.push(() => fx.cleanup(), () => store.close(), () => rmSync(tmp, { recursive: true, force: true }));
+    await fx.write('k.ts', 'export class K {\n  a() {\n    return 1;\n  }\n}\n');
+    await fx.commit('base');
+    await fx.git('checkout', '-q', '-b', 'feat');
+    const method = (n: string) => `  ${n}() {\n    const x = 1;\n    const y = 2;\n    const z = 3;\n    return x + y + z;\n  }\n`;
+    await fx.write('k.ts', `export class K {\n  tag = 1;\n  a() {\n    return 1;\n  }\n${method('b')}${method('c')}}\n`);
+    await fx.commit('add methods');
+    const cfg = { ...DEFAULT_CONFIG, steps: { ...DEFAULT_CONFIG.steps, maxLines: 3 } };
+    const a = await analyzeStack(await openRepo(fx.dir), store, {
+      top: 'feat', base: 'main', fetch: false, gh: async () => { throw new Error('offline'); }, cfg, order: 'steps',
+    });
+    const classId = a.changed.find((id) => id.endsWith('#K:class'))!;
+    expect(classId).toBeTruthy();
+    const classSteps = a.steps.filter((s) => s.items.includes(classId));
+    expect(classSteps).toHaveLength(1);
+    expect(classSteps[0].range).toBeUndefined();
+    expect(classSteps[0].lines).toBeLessThanOrEqual(2);
+  }, 60000);
+
+  it('never splits containers into blocks', async () => {
+    const fx = await makeRepo();
+    const tmp = mkdtempSync(join(tmpdir(), 'rc-store-'));
+    const store = openStore(join(tmp, 'g.sqlite'));
+    cleanups2.push(() => fx.cleanup(), () => store.close(), () => rmSync(tmp, { recursive: true, force: true }));
+    await fx.write('k.ts', `export class K {\n${Array.from({ length: 12 }, (_, i) => `  p${i} = ${i};`).join('\n')}\n}\n`);
+    const sha = await fx.commit('c');
+    const repo = await openRepo(fx.dir);
+    await indexCommit(repo, store, sha);
+    const g = loadGraph(store, sha);
+    const r = await largeSymbolRanges(repo, g, [...g.symbols.keys()], 3);
+    expect([...r.keys()].some((id) => id.endsWith(':class'))).toBe(false);
+  });
+});
