@@ -326,7 +326,7 @@ A large change is hard to hold in your head all at once. The tool breaks it into
   - The symbol is split into sub-steps along its own top-level statement blocks, merged up to the budget.
   - Each sub-step shows a line range of that symbol.
 - **Each step records:**
-  - the earlier steps it depends on (a symbol it calls or references was in an earlier step)
+  - the earlier steps it depends on (it calls, references, or is called by a symbol in an earlier step)
   - its size
 - **Not split:**
   - mechanical-edit groups, which are already one item with a count
