@@ -54,6 +54,7 @@ function parseLayers(v: string | null): LayerMode {
 function stackOf(s: ReviewSession) {
   return {
     base: s.analysis.report.base,
+    head: s.head.commit,
     source: s.analysis.report.source,
     notes: s.analysis.report.notes,
     layers: s.analysis.report.layers.map((l) => {

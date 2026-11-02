@@ -24,12 +24,16 @@ export interface CanvasProps {
   overlay?: Overlay | null;
   /** Node ids that must be visible; hidden ones get their area and file expanded and the view re-fetched. */
   reveal?: string[];
+  /** Fit the viewport to these nodes whenever the list changes. */
+  fit?: string[] | null;
+  /** Bump to re-fetch the view (live annotation updates). */
+  refresh?: number;
   /** Called with each freshly fetched view. */
   onView?(view: GraphView): void;
 }
 const NO_FOCUS = new Set<string>();
 
-function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null, litEdges = null, litTrust = null, overlay = null, reveal, onView }: CanvasProps) {
+function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null, litEdges = null, litTrust = null, overlay = null, reveal, fit = null, refresh = 0, onView }: CanvasProps) {
   const [expand, setExpand] = useState<Set<string>>(new Set());
   const [laid, setLaid] = useState<{ view: GraphView; positions: Map<string, Box> } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +54,7 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
       if (live) { setLaid({ view, positions }); setError(null); onView?.(view); }
     })().catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
-  }, [expand, layers]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [expand, layers, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dim = useMemo(() => (lit === null || !laid ? dimProp : litToDim(laid.view, lit)), [lit, laid, dimProp]);
 
@@ -75,6 +79,15 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
     const t = setTimeout(() => { void flow.fitView({ nodes: target, padding: 0.2, maxZoom: 1 }); }, 0);
     return () => clearTimeout(t);
   }, [laid, flow]);
+
+  useEffect(() => {
+    if (!laid || !fit || fit.length === 0) return;
+    const present = new Set(laid.view.nodes.map((n) => n.id));
+    const target = fit.filter((id) => present.has(id)).map((id) => ({ id }));
+    if (target.length === 0) return;
+    const t = setTimeout(() => { void flow.fitView({ nodes: target, padding: 0.3, maxZoom: 1, duration: 200 }); }, 0);
+    return () => clearTimeout(t);
+  }, [laid, fit, flow]);
 
   const actions = useMemo(() => ({
     collapse: (id: string) => setExpand((s) => { const n = new Set(s); n.delete(id); return n; }),

@@ -21,6 +21,7 @@ export type LayersParam = 'stack' | `one:${number}` | `upto:${number}`;
 
 export interface StackDto {
   base: { branch: string; sha: string };
+  head: string;
   source: string;
   notes: string[];
   layers: { index: number; branch: string; pr: { number: number; title: string; url: string } | null; changes: Record<string, number> }[];

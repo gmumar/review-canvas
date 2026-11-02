@@ -84,3 +84,8 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-s
 .rc-ov-same .rc-node { border-color: var(--line); }
 .rc-ov-removed-key { color: #cf222e; }
 .rc-ov-added-key { color: #1a7f37; }
+.rc-live { font-size: 12px; color: var(--muted); }
+.rc-live.on { color: #2a9d4b; }
+.rc-stepbar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }
+.rc-steps, .rc-groups, .rc-reading { padding: 8px 12px; }
+.rc-group.rc-picked, .rc-link.rc-picked { outline: 2px solid var(--accent); }

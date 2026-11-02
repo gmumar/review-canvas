@@ -32,7 +32,7 @@ export function parseSse(): (chunk: string) => SseEvent[] {
 const BACKOFF_MS = [1000, 2000, 5000, 10000];
 
 /** Subscribes to /api/events over fetch streaming (EventSource cannot send the bearer header). Returns unsubscribe. */
-export function subscribe(onEvent: (e: SseEvent) => void): () => void {
+export function subscribe(onEvent: (e: SseEvent) => void, onState?: (connected: boolean) => void): () => void {
   const ctl = new AbortController();
   void (async () => {
     let failures = 0;
@@ -41,6 +41,7 @@ export function subscribe(onEvent: (e: SseEvent) => void): () => void {
         const res = await fetch('/api/events', { headers: { Authorization: `Bearer ${token()}` }, signal: ctl.signal });
         if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
         failures = 0;
+        onState?.(true);
         const parse = parseSse();
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
         for (;;) {
@@ -51,6 +52,7 @@ export function subscribe(onEvent: (e: SseEvent) => void): () => void {
       } catch {
         if (ctl.signal.aborted) return;
       }
+      onState?.(false);
       const wait = BACKOFF_MS[Math.min(failures, BACKOFF_MS.length - 1)]!;
       failures++;
       await new Promise<void>((r) => { const t = setTimeout(r, wait); ctl.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });

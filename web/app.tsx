@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, getSpec, getStack, type GraphView, type SpecViewDto, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
+import { applyEvent, emptyLive } from './live.ts';
+import { GroupsPanel } from './panels/GroupsPanel.tsx';
+import { ReadingPanel } from './panels/ReadingPanel.tsx';
 import { Canvas } from './canvas/Canvas.tsx';
 import { NodePanel } from './panels/NodePanel.tsx';
 import { FlowControls, type FlowView } from './flow/FlowControls.tsx';
@@ -27,13 +30,18 @@ export function App() {
   const [flow, setFlow] = useState<FlowView | null>(null);
   const [pathPick, setPathPick] = useState<{ nodes: Set<string>; edges: Set<string> } | null>(null);
   const [view, setView] = useState<GraphView | null>(null);
+  const [live, setLive] = useState(emptyLive);
+  const [connected, setConnected] = useState(false);
+  const [stepLit, setStepLit] = useState<Set<string> | null>(null);
+  const [fit, setFit] = useState<string[] | null>(null);
   const [spec, setSpec] = useState<SpecViewDto>({ spec: null });
 
   useEffect(() => {
     getStack().then(setStack, (e: unknown) => setError(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : String(e instanceof Error ? e.message : e)));
   }, []);
   useEffect(() => { getSpec().then(setSpec, () => { /* the spec panel reports its own errors */ }); }, []);
-  useEffect(() => subscribe(() => { /* Tasks 5-8 react to annotation, question and selection events */ }), []);
+  useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
+  useEffect(() => { if (stepThrough) setTab('steps'); }, [stepThrough]);
 
   const pickReveal = useMemo(() => (pathPick ? [...pathPick.nodes] : undefined), [pathPick]);
 
@@ -56,6 +64,7 @@ export function App() {
             {ORDERS.map(o => <option key={o} value={o}>{o}</option>)}
           </select>
         </label>
+        <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
         <label><input type="checkbox" checked={stepThrough} onChange={e => setStepThrough(e.target.checked)} /> Step through</label>
       </header>
       <div className="body">
@@ -63,13 +72,13 @@ export function App() {
           <div className="tabs" role="tablist">
             {TABS.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
           </div>
-          {tab === 'spec'
-            ? <SpecPanel onPick={setLit} highlight={selected ? itemsForNode(spec, selected) : []} />
-            : <div className="placeholder">{TABS.find(t => t.id === tab)!.label} (coming soon)</div>}
+          {tab === 'spec' && <SpecPanel onPick={setLit} highlight={selected ? itemsForNode(spec, selected) : []} />}
+          {tab === 'steps' && <GroupsPanel rev={live.rev} headSha={stack.head} stepThrough={stepThrough} onLit={stepThrough ? setStepLit : setLit} onFit={setFit} />}
+          {tab === 'reading' && <ReadingPanel order={order} rev={live.rev} onPick={(id, items) => { setLit(new Set(items)); setFit([id]); }} />}
         </nav>
         <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={(id) => { setSelected(id); setPathPick(null); }} onView={setView}
-          lit={flow?.lit ?? pathPick?.nodes ?? lit} litEdges={flow?.litEdges ?? pathPick?.edges ?? null} litTrust={flow?.litTrust ?? null} overlay={flow?.overlay ?? null}
-          reveal={flow?.reveal ?? pickReveal} /></main>
+          lit={flow?.lit ?? pathPick?.nodes ?? (stepThrough ? stepLit : null) ?? lit} fit={fit} refresh={live.rev} litEdges={flow?.litEdges ?? pathPick?.edges ?? null} litTrust={flow?.litTrust ?? null} overlay={flow?.overlay ?? null}
+          reveal={flow?.reveal ?? pickReveal ?? fit ?? undefined} /></main>
         <aside className="panel right" aria-label="Node detail">{selected ? <>
           <NodePanel id={selected} />
           {selected.startsWith('sym:') && <>
