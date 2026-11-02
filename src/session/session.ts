@@ -49,6 +49,21 @@ const lineCount = (text: string): number => {
   return text.endsWith('\n') ? n - 1 : n;
 };
 
+function gapKeysOf(head: CommitGraph, changed: string[]): string[] {
+  const keys: string[] = [];
+  for (const id of changed) {
+    const kind = head.symbols.get(id)?.kind;
+    if (kind !== 'function' && kind !== 'method') continue;
+    for (const gap of traceFlow(head, id, 'forward', 1).gaps) keys.push(gapKey(gap));
+  }
+  return keys;
+}
+
+/** Gap keys the session accepts as targets: forward gaps one hop out of each changed function or method. */
+export function sessionGapKeys(s: ReviewSession): string[] {
+  return gapKeysOf(s.head, s.analysis.changed);
+}
+
 function pathOfTarget(g: CommitGraph, id: string): string | null {
   if (id.startsWith('sym:')) return g.symbols.get(id)?.path ?? null;
   if (id.startsWith('file:')) return id.slice(5);
@@ -85,12 +100,7 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
 
   const groupKeys = analysis.groups.map(g => groupKey(g.items.map(i => i.id)));
   const stepKeys = analysis.steps.map(s => stepKey(s.items, s.range));
-  const gapKeys: string[] = [];
-  for (const id of analysis.changed) {
-    const kind = head.symbols.get(id)?.kind;
-    if (kind !== 'function' && kind !== 'method') continue;
-    for (const gap of traceFlow(head, id, 'forward', 1).gaps) gapKeys.push(gapKey(gap));
-  }
+  const gapKeys = gapKeysOf(head, analysis.changed);
   const validTargets = (): Set<string> => new Set([
     ...analysis.areas.map(ar => ar.id), ...groupKeys, ...stepKeys, ...gapKeys,
     ...annotations.questions().map(q => `question:${q.id}`),
