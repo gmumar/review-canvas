@@ -13,7 +13,7 @@ import { loadConfig } from '../config/config.ts';
 import { loadGraph } from '../graph/load.ts';
 import { diffSymbols } from '../diff/symbols.ts';
 import { getSymbols } from '../index/indexer.ts';
-import { addClues, traceFlow } from '../flow/trace.ts';
+import { addClues, traceFlow, type FlowPath } from '../flow/trace.ts';
 import { compareFlows, idMapFrom } from '../flow/compare.ts';
 import { readLocalFlow } from '../flow/local.ts';
 
@@ -117,31 +117,37 @@ program
   .argument('<symbolId>', 'symbol id')
   .option('--rev <rev>', 'revision', 'HEAD')
   .option('--backward', 'trace callers instead of callees')
-  .option('--depth <n>', 'maximum depth', '8')
+  .option('--depth <n>', 'maximum depth (default: maxTraceDepth from the config)')
   .option('--before <rev>', 'also trace at this revision and print { before, after, diff }')
+  .option('--config <file>', 'config file (default: .review-canvas.json in the repo)')
   .option('--repo <dir>', 'repository directory', process.cwd())
-  .action(guarded(async (id: string, opts: { rev: string; backward?: boolean; depth: string; before?: string; repo: string }) => {
+  .action(guarded(async (id: string, opts: { rev: string; backward?: boolean; depth?: string; before?: string; config?: string; repo: string }) => {
     const dir = opts.backward ? 'backward' : 'forward';
-    const depth = Number(opts.depth);
-    if (!Number.isInteger(depth) || depth < 0) throw new Error(`invalid depth: ${opts.depth}`);
     const repo = await openRepo(opts.repo);
+    const cfg = await loadConfig(repo.dir, opts.config);
+    const depth = opts.depth === undefined ? cfg.maxTraceDepth : Number(opts.depth);
+    if (!Number.isInteger(depth) || depth < 0) throw new Error(`invalid depth: ${opts.depth}`);
     const store = openStore(await storePathFor(repo.dir));
     try {
-      const trace = async (rev: string) => {
-        const g = loadGraph(store, (await indexCommit(repo, store, rev)).commit);
-        if (!g.symbols.has(id)) throw new Error(`unknown symbol: ${id}`);
-        return { g, flow: await addClues(repo, g, traceFlow(g, id, dir, depth)) };
-      };
-      const after = await trace(opts.rev);
+      const graphAt = async (rev: string) => loadGraph(store, (await indexCommit(repo, store, rev)).commit);
+      const after = await graphAt(opts.rev);
+      if (!after.symbols.has(id)) throw new Error(`unknown symbol: ${id}`);
+      const afterFlow = await addClues(repo, after, traceFlow(after, id, dir, depth));
       if (!opts.before) {
-        console.log(JSON.stringify(after.flow, null, 2));
+        console.log(JSON.stringify(afterFlow, null, 2));
         return;
       }
-      const before = await trace(opts.before);
-      const paths = new Set(store.getChangedPaths(before.g.commit, after.g.commit));
-      const changes = diffSymbols(getSymbols(store, before.g.commit, paths), getSymbols(store, after.g.commit, paths));
-      const diff = compareFlows(before.flow, after.flow, idMapFrom(changes));
-      console.log(JSON.stringify({ before: before.flow, after: after.flow, diff }, null, 2));
+      const before = await graphAt(opts.before);
+      const paths = new Set(store.getChangedPaths(before.commit, after.commit));
+      const changes = diffSymbols(getSymbols(store, before.commit, paths), getSymbols(store, after.commit, paths));
+      const idMap = idMapFrom(changes);
+      // The symbol may have had another id before (moved or renamed), or not exist yet (new in `rev`).
+      const beforeId = [...idMap].find(([, now]) => now === id)?.[0] ?? id;
+      const beforeFlow: FlowPath = before.symbols.has(beforeId)
+        ? await addClues(repo, before, traceFlow(before, beforeId, dir, depth))
+        : { start: beforeId, direction: dir, nodes: [], edges: [], gaps: [] };
+      const diff = compareFlows(beforeFlow, afterFlow, idMap);
+      console.log(JSON.stringify({ before: beforeFlow, after: afterFlow, diff }, null, 2));
     } finally {
       store.close();
     }
@@ -152,13 +158,13 @@ program
   .description('Show call paths from entry points to a symbol')
   .argument('<symbolId>', 'symbol id')
   .option('--rev <rev>', 'revision', 'HEAD')
-  .option('--max <n>', 'maximum number of paths', '5')
-  .option('--config <file>', 'config file')
+  .option('--max <n>', 'maximum number of paths (default: maxEntryPaths from the config)')
+  .option('--config <file>', 'config file (default: .review-canvas.json in the repo)')
   .option('--repo <dir>', 'repository directory', process.cwd())
-  .action(guarded(async (id: string, opts: { rev: string; max: string; config?: string; repo: string }) => {
-    const max = Number(opts.max);
-    if (!Number.isInteger(max) || max < 1) throw new Error(`invalid max: ${opts.max}`);
+  .action(guarded(async (id: string, opts: { rev: string; max?: string; config?: string; repo: string }) => {
     const cfg = await loadConfig(resolve(opts.repo), opts.config);
+    const max = opts.max === undefined ? cfg.maxEntryPaths : Number(opts.max);
+    if (!Number.isInteger(max) || max < 1) throw new Error(`invalid max: ${opts.max}`);
     await withGraph(opts.repo, opts.rev, async ({ store, g }) => {
       if (!g.symbols.has(id)) throw new Error(`unknown symbol: ${id}`);
       console.log(JSON.stringify(entryPaths(g, id, findEntries(store, g, cfg), max), null, 2));
