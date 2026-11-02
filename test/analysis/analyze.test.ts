@@ -110,3 +110,25 @@ test('tests and entries cover only what the change touches', async () => {
   expect(entryIds).toContain('sym:src/core.py#entry:function');
   expect(entryIds.some(id => id.includes('unrelated') || id.includes('run_all'))).toBe(false);
 }, 60000);
+
+test('a change under a collapsed path appears in no rewrites', async () => {
+  const { makeRepo } = await import('../helpers/repo.ts');
+  const r = await makeRepo();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-analyze-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  cleanups.push(async () => { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
+  await r.write('base.txt', 'base\n');
+  await r.commit('base');
+  await r.git('checkout', '-q', '-b', 'feat-1');
+  await r.write('src/a.py', 'def a():\n    return 1\n');
+  await r.write('gen/lib_pb2.py', 'def lib():\n    return 1\n');
+  await r.commit('one');
+  await r.git('checkout', '-q', '-b', 'feat-2');
+  await r.write('src/a.py', 'def a():\n    return 2\n');
+  await r.write('gen/lib_pb2.py', 'def lib():\n    return 2\n');
+  await r.commit('two');
+  const a = await analyzeStack(await openRepo(r.dir), store, {
+    top: 'feat-2', base: 'main', fetch: false, gh: offlineGh, cfg: DEFAULT_CONFIG, order: 'steps',
+  });
+  expect(a.rewrites.map(w => w.path)).toEqual(['src/a.py']);
+}, 60000);

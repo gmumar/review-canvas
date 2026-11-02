@@ -102,7 +102,7 @@ export async function analyzeStack(
     areas, areaEdges: edgesOfAreas,
     changed, neighbours: Object.fromEntries(near),
     groups, collapsed, steps,
-    rewrites: findRewrites(report.layers),
+    rewrites: findRewrites(report.layers.map(l => ({ index: l.index, changes: l.changes.filter(c => live(c.path)) }))),
     entries: entries.filter(e => reportedEntries.has(e.id)),
     tests: {
       units: ev.units.length,
