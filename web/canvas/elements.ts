@@ -1,0 +1,79 @@
+import type { Edge, Node } from '@xyflow/react';
+import type { GraphView, Trust, ViewEdge, ViewNode } from '../api.ts';
+
+/** Ten distinct layer colours (Okabe-Ito first, so the first eight stay colour-blind-safe). */
+export const LAYER_COLOURS: string[] = [
+  '#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00', '#F0E442', '#882255', '#44AA99', '#332288',
+];
+
+export type Level = 1 | 2 | 3;
+export interface Box { x: number; y: number; w: number; h: number }
+export interface FlowNodeData extends Record<string, unknown> { node: ViewNode; level: Level; colour: string | null }
+export interface FlowEdgeData extends Record<string, unknown> { edge: ViewEdge; badge?: 'AI'; dasharray?: string }
+export type FlowNode = Node<FlowNodeData>;
+export type FlowEdge = Edge<FlowEdgeData>;
+
+export const FADED_OPACITY = 0.35;
+export const DIMMED_OPACITY = 0.15;
+
+export function levelForZoom(zoom: number): Level {
+  return zoom < 0.35 ? 1 : zoom < 0.9 ? 2 : 3;
+}
+
+/** Trust style (§5.1): certain solid, likely dashed, ai dotted with an "AI" badge. */
+export function edgeStyle(trust: Trust): { strokeDasharray?: string; badge?: 'AI' } {
+  if (trust === 'likely') return { strokeDasharray: '6 4' };
+  if (trust === 'ai') return { strokeDasharray: '2 3', badge: 'AI' };
+  return {};
+}
+
+/** §8.3: level 1 shows area-to-area edges, level 2 edges touching a changed node or the focus, level 3 all. */
+export function visibleEdges(view: GraphView, level: Level, focus: Set<string>): ViewEdge[] {
+  if (level === 3) return view.edges;
+  const nodes = new Map(view.nodes.map((n) => [n.id, n]));
+  if (level === 1) return view.edges.filter((e) => nodes.get(e.src)?.kind === 'area' && nodes.get(e.dst)?.kind === 'area');
+  const hot = (id: string): boolean => focus.has(id) || nodes.get(id)?.tone === 'changed';
+  return view.edges.filter((e) => hot(e.src) || hot(e.dst));
+}
+
+export function toFlow(
+  view: GraphView,
+  positions: Map<string, Box>,
+  state: { level: Level; focus: Set<string>; dim: Set<string> | null },
+): { nodes: FlowNode[]; edges: FlowEdge[] } {
+  const opacityOf = new Map<string, number>();
+  const nodes: FlowNode[] = [];
+  const known = new Set(view.nodes.map((n) => n.id));
+  for (const n of view.nodes) {
+    const abs = positions.get(n.id);
+    if (!abs) continue;
+    const parentBox = n.parent !== null ? positions.get(n.parent) : undefined;
+    const opacity = state.dim?.has(n.id) ? DIMMED_OPACITY : n.tone === 'faded' && !state.focus.has(n.id) ? FADED_OPACITY : 1;
+    opacityOf.set(n.id, opacity);
+    const colour = n.tone === 'changed' && n.layers.length > 0 ? LAYER_COLOURS[n.layers[0]! % LAYER_COLOURS.length]! : null;
+    nodes.push({
+      id: n.id,
+      type: n.kind,
+      position: parentBox ? { x: abs.x - parentBox.x, y: abs.y - parentBox.y } : { x: abs.x, y: abs.y },
+      ...(n.parent !== null && known.has(n.parent) ? { parentId: n.parent } : {}),
+      width: abs.w,
+      height: abs.h,
+      style: { opacity, width: abs.w, height: abs.h },
+      data: { node: n, level: state.level, colour },
+    });
+  }
+  const edges: FlowEdge[] = visibleEdges(view, state.level, state.focus)
+    .filter((e) => opacityOf.has(e.src) && opacityOf.has(e.dst))
+    .map((e) => {
+      const { strokeDasharray, badge } = edgeStyle(e.trust);
+      return {
+        id: e.id,
+        source: e.src,
+        target: e.dst,
+        type: 'trust',
+        style: { opacity: Math.min(opacityOf.get(e.src)!, opacityOf.get(e.dst)!) },
+        data: { edge: e, ...(badge ? { badge } : {}), ...(strokeDasharray ? { dasharray: strokeDasharray } : {}) },
+      };
+    });
+  return { nodes, edges };
+}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ApiError, getStack, type ReadingOrder, type StackDto } from './api.ts';
+import { ApiError, getStack, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
+import { Canvas } from './canvas/Canvas.tsx';
 
 type LeftTab = 'spec' | 'steps' | 'reading';
 const TABS: { id: LeftTab; label: string }[] = [
@@ -16,6 +17,7 @@ export function App() {
   const [order, setOrder] = useState<ReadingOrder>('steps');
   const [stepThrough, setStepThrough] = useState(false);
   const [tab, setTab] = useState<LeftTab>('spec');
+  const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
     getStack().then(setStack, (e: unknown) => setError(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : String(e instanceof Error ? e.message : e)));
@@ -50,8 +52,8 @@ export function App() {
           </div>
           <div className="placeholder">{TABS.find(t => t.id === tab)!.label} (coming soon)</div>
         </nav>
-        <main className="canvas"><div className="placeholder">Canvas (coming soon)</div></main>
-        <aside className="panel right" aria-label="Node detail"><div className="placeholder">Select a node to see its detail and diff.</div></aside>
+        <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={setSelected} /></main>
+        <aside className="panel right" aria-label="Node detail"><div className="placeholder">{selected ?? 'Select a node to see its detail and diff.'}</div></aside>
       </div>
     </div>
   );

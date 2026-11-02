@@ -21,3 +21,23 @@ body { background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-s
 .placeholder { padding: 12px; color: var(--muted); }
 .canvas { position: relative; min-width: 0; min-height: 0; }
 .error { padding: 24px; font-weight: 600; }
+
+/* Canvas */
+.canvas .react-flow { background: var(--bg); color: var(--fg); }
+.rc-node { position: relative; width: 100%; height: 100%; padding: 4px 8px 4px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font-size: 12px; overflow: hidden; }
+.rc-node.rc-compound { background: transparent; border-style: dashed; }
+.rc-node.rc-changed { border-color: var(--fg); }
+.rc-node.rc-selected { outline: 2px solid var(--accent); }
+.rc-band { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; }
+.rc-head { display: flex; align-items: center; gap: 6px; }
+.rc-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.rc-kind { color: var(--muted); font-size: 11px; }
+.rc-risk { width: 8px; height: 8px; border-radius: 50%; background: #d55e00; flex: none; }
+.rc-collapse { font-size: 11px; padding: 0 4px; cursor: pointer; }
+.rc-desc { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-desc.rc-missing { font-style: italic; }
+.rc-edge-label { position: absolute; pointer-events: none; font-size: 10px; padding: 0 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
+.rc-edge-label.rc-ai { color: var(--fg); border-style: dotted; }
+.rc-truncated { position: absolute; z-index: 5; top: 8px; left: 8px; padding: 4px 8px; background: var(--panel); border: 1px solid var(--line); }
+.react-flow__node { padding: 0; }
+.react-flow__handle { opacity: 0; }
