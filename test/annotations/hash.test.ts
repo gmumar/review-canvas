@@ -57,3 +57,22 @@ test('isStale', async () => {
   expect(isStale(g2, a)).toBe(true);
   expect(isStale(g1, { target: 'sym:gone', contentHash: 'x' })).toBe(true);
 });
+
+test('a parent area hash ignores files of its sub-areas; dir: hashes everything under it', async () => {
+  const fx = await makeRepo();
+  const tmp = mkdtempSync(join(tmpdir(), 'rc-ann-'));
+  const store = openStore(join(tmp, 'g.sqlite'));
+  cleanups.push(() => fx.cleanup(), () => store.close(), () => rmSync(tmp, { recursive: true, force: true }));
+  const repo = await openRepo(fx.dir);
+  for (let i = 0; i < 150; i++) await fx.write(`p/f${i}.py`, `x${i} = 1\n`);
+  for (let i = 0; i < 6; i++) await fx.write(`p/sub/s${i}.py`, `y${i} = 1\n`);
+  const g1 = loadGraph(store, (await indexCommit(repo, store, await fx.commit('one'))).commit);
+  await fx.write('p/sub/s0.py', 'y0 = 2\n');
+  const g2 = loadGraph(store, (await indexCommit(repo, store, await fx.commit('two'))).commit);
+  expect(contentHash(g1, 'area:p/sub')).not.toBe(contentHash(g2, 'area:p/sub'));
+  expect(contentHash(g1, 'area:p')).not.toBeNull();
+  expect(contentHash(g1, 'area:p')).toBe(contentHash(g2, 'area:p'));
+  expect(contentHash(g1, 'dir:p')).not.toBe(contentHash(g2, 'dir:p'));
+  expect(contentHash(g1, 'dir:p/sub')).toMatch(/^[0-9a-f]{40}$/);
+  expect(contentHash(g1, 'dir:nope')).toBeNull();
+}, 60000);

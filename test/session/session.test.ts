@@ -107,3 +107,36 @@ test('ask stores a question and emits', async () => {
   const r = s.review((await s.write({ kind: 'description', target: TWO, text: 'Constant.', citations: [{ node: TWO }] })).annotation!.id, 'rejected');
   expect(r.status).toBe('rejected');
 }, 60000);
+
+test('specView drops links to unknown items or missing targets and flags stale ones', async () => {
+  const s = await setup();
+  const item = s.analysis.spec!.items.find(i => i.text.includes('two'))!;
+  const add = (it: string, target: string, contentHash: string) => s.annotations.add({
+    kind: 'spec-link', target, commit: 'old', contentHash, text: 't', data: { item: it, relation: 'implements' }, citations: [], author: 'agent',
+  });
+  add('GONE-ITEM', TWO, s.head.symbols.get(TWO)!.textHash);
+  add(item.id, 'sym:gone.py#x:function', 'h');
+  add(item.id, TWO, 'outdated');
+  const ai = s.specView()!.links.filter(l => l.trust === 'ai') as { target: string; stale: boolean; item: string }[];
+  expect(ai.map(l => [l.item, l.target, l.stale])).toEqual([[item.id, TWO, true]]);
+}, 60000);
+
+test('a write whose target cannot be hashed is refused', async () => {
+  const s = await setup();
+  s.analysis.areas.push({ id: 'area:ghost', dir: 'ghost', files: [] });
+  const v = await s.write({ kind: 'description', target: 'area:ghost', text: 'x', citations: [{ node: TWO }] });
+  expect(v).toEqual({ ok: false, reason: 'cannot hash area:ghost' });
+  const w = await s.write({ kind: 'description', target: 'layer:1', text: 'x', citations: [{ node: TWO }] });
+  expect(w.ok).toBe(false);
+}, 60000);
+
+test('the store is keyed on the git toplevel, not the given subfolder', async () => {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-session-'));
+  process.env.REVIEW_CANVAS_HOME = path.join(tmp, 'home');
+  await fs.mkdir(path.join(r.dir, 'sub'));
+  const a = await openSession({ repoDir: path.join(r.dir, 'sub'), top: 'feat-3', fetch: false, gh: offlineGh });
+  const b = await openSession({ repoDir: r.dir, top: 'feat-3', fetch: false, gh: offlineGh });
+  cleanups.push(async () => { a.close(); b.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
+  expect(await fs.readdir(path.join(tmp, 'home'))).toHaveLength(1);
+}, 60000);

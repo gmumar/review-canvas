@@ -20,7 +20,7 @@ import { gapKey, groupKey, stepKey } from './keys.ts';
 export { gapKey, groupKey, stepKey };
 
 export type SpecStatus = 'covered' | 'not-touched' | 'possibly-contradicted';
-export type AiSpecLink = Omit<SpecLink, 'trust'> & { trust: 'ai'; annotationId: number; relation: 'implements' | 'contradicts' };
+export type AiSpecLink = Omit<SpecLink, 'trust'> & { trust: 'ai'; annotationId: number; relation: 'implements' | 'contradicts'; stale: boolean };
 
 export interface ReviewSession {
   repo: Repo; store: Store; cfg: Config; analysis: StackAnalysis; head: CommitGraph; base: CommitGraph;
@@ -76,7 +76,7 @@ export async function openSession(opts: {
 }): Promise<ReviewSession> {
   const cfg = await loadConfig(opts.repoDir, opts.configFile);
   const repo = await openRepo(opts.repoDir);
-  const store = openStore(await storePathFor(opts.repoDir));
+  const store = openStore(await storePathFor(repo.dir));
   try {
     const analysis = await analyzeStack(repo, store, {
       top: opts.top, base: opts.base, fetch: opts.fetch, gh: opts.gh, specPath: opts.specPath, cfg, order: opts.order ?? 'steps',
@@ -144,11 +144,13 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
 
       const verdict = validateWrite({ g: head, specItems, validTargets: validTargets(), annotations, lineCounts }, checked);
       if (!verdict.ok) return verdict;
+      const hash = contentHash(head, w.target);
+      if (hash === null) return { ok: false, reason: `cannot hash ${w.target}` };
       const data: Record<string, unknown> = { ...w.data };
       if (w.link) { data.item ??= w.link.from; data.to ??= w.link.to; }
       if (w.kind === 'spec-link' && data.relation === undefined) data.relation = 'implements';
       const annotation = annotations.add({
-        kind: w.kind, target: w.target, commit: head.commit, contentHash: contentHash(head, w.target) ?? '',
+        kind: w.kind, target: w.target, commit: head.commit, contentHash: hash,
         text: w.text, data, citations: w.citations, author,
       });
       events.emit('annotation', annotation);
@@ -189,9 +191,9 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
       const reached = new Set<string>();
       for (const x of live) {
         const item = typeof x.data.item === 'string' ? x.data.item : null;
-        if (item === null) continue;
+        if (item === null || !specItems.has(item) || contentHash(head, x.target) === null) continue;
         const relation = relationOf(x);
-        links.push({ item, target: x.target, via: 'symbol', trust: 'ai', evidence: x.text, annotationId: x.id, relation });
+        links.push({ item, target: x.target, via: 'symbol', trust: 'ai', evidence: x.text, annotationId: x.id, relation, stale: isStale(head, x) });
         if (relation === 'contradicts') status[item] = 'possibly-contradicted';
         else reached.add(x.target);
       }

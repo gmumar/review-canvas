@@ -1,6 +1,23 @@
 import { createHash } from 'node:crypto';
+import { buildAreas, type Area } from '../analysis/areas.ts';
 import type { CommitGraph } from '../graph/load.ts';
 import type { Annotation } from './store.ts';
+
+const areaCache = new WeakMap<CommitGraph, Map<string, Area>>();
+function areasOf(g: CommitGraph): Map<string, Area> {
+  let m = areaCache.get(g);
+  if (!m) {
+    m = new Map(buildAreas(g.files.map((f) => f.path)).map((a) => [a.id, a]));
+    areaCache.set(g, m);
+  }
+  return m;
+}
+
+function hashFiles(files: { path: string; blobSha: string }[]): string | null {
+  if (files.length === 0) return null;
+  const pairs = files.map((f) => `${f.path}:${f.blobSha}`).sort();
+  return createHash('sha1').update(pairs.join('\n')).digest('hex');
+}
 
 /** Hash of the code a target stands for; null when the target is not in the graph. */
 export function contentHash(g: CommitGraph, target: string): string | null {
@@ -9,12 +26,16 @@ export function contentHash(g: CommitGraph, target: string): string | null {
     const path = target.slice(5);
     return g.files.find((f) => f.path === path)?.blobSha ?? null;
   }
+  if (target.startsWith('dir:')) {
+    const dir = target.slice(4).replace(/\/$/, '');
+    const prefix = dir === '' || dir === '.' ? '' : `${dir}/`;
+    return hashFiles(g.files.filter((f) => f.path.startsWith(prefix)));
+  }
   if (target.startsWith('area:')) {
-    const dir = target.slice(5);
-    const prefix = dir === '.' ? '' : `${dir}/`;
-    const pairs = g.files.filter((f) => f.path.startsWith(prefix)).map((f) => `${f.path}:${f.blobSha}`).sort();
-    if (pairs.length === 0) return null;
-    return createHash('sha1').update(pairs.join('\n')).digest('hex');
+    // Only the area's own files: sub-areas are separate areas with their own hashes.
+    const area = areasOf(g).get(target);
+    const own = new Set(area?.files);
+    return area ? hashFiles(g.files.filter((f) => own.has(f.path))) : null;
   }
   if (target.startsWith('edge:')) {
     const i = target.indexOf('->');

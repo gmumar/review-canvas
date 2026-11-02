@@ -112,3 +112,21 @@ test('name_change_group accepts its own item symbol backticked', async () => {
   const w = await call('name_change_group', { group: g.key, title: `Changes \`${sym.name}\`` });
   expect(w.isError).toBe(false);
 }, 60000);
+
+test('overlong or multi-line titles and descriptions are rejected', async () => {
+  const { call, client, session } = await setup();
+  const long = await client.callTool({ name: 'set_description', arguments: { target: TWO, text: 'x'.repeat(2001), citations: [{ node: TWO }] } });
+  expect(long.isError).toBe(true);
+  const multi = await call('set_description', { target: TWO, text: 'a\nb', citations: [{ node: TWO }] });
+  expect(multi).toMatchObject({ isError: true, text: 'must be one line' });
+  const key = session.groupsView()[0]!.key;
+  expect((await call('name_change_group', { group: key, title: 'a\nb' })).text).toBe('must be one line');
+  const step = session.stepsView()[0]!.key;
+  expect((await call('set_step_title', { step, title: 'ok', after: 'a\nb' })).isError).toBe(true);
+}, 60000);
+
+test('set_description does not advertise layer: targets', async () => {
+  const { client } = await setup();
+  const t = (await client.listTools()).tools.find(x => x.name === 'set_description')!;
+  expect(t.description).not.toContain('layer:');
+}, 60000);
