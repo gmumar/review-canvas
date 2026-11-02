@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import type { Config } from '../config/config.ts';
+import { isCollapsed, type Config } from '../config/config.ts';
 import type { Repo } from '../git/repo.ts';
 import type { Store } from '../store/store.ts';
 import type { GhRunner } from '../stack/github.ts';
@@ -48,20 +48,26 @@ export async function analyzeStack(
   const areas = buildAreas(head.files.map(f => f.path));
   const edgesOfAreas = areaEdges(head, areaOf(areas));
 
-  const allChanges = report.layers.flatMap(l => l.changes);
+  // Collapsed files (lock, vendored, generated) are reported in `collapsed` only; nothing else sees them.
+  const live = (p: string): boolean => !isCollapsed(p, cfg);
+  const allChanges = report.layers.flatMap(l => l.changes).filter(c => live(c.path));
   const changed = [...new Set(allChanges.map(c => c.id).filter(id => head.symbols.has(id)))];
-  const near = neighbours(head, changed, cfg.neighbourHops);
+  const near = new Map([...neighbours(head, changed, cfg.neighbourHops)].filter(([id]) => {
+    const sym = head.symbols.get(id);
+    return !sym || live(sym.path);
+  }));
 
   const groupLayers: GroupLayer[] = report.layers.map(l => ({
     index: l.index, diffBaseSha: l.diffBaseSha, headSha: l.headSha, changes: l.changes,
     changedPaths: store.getChangedPaths(l.diffBaseSha, l.headSha),
   }));
-  const signatures = await editSignatures(repo, store, groupLayers);
+  const liveLayers = groupLayers.map(l => ({ ...l, changes: l.changes.filter(c => live(c.path)), changedPaths: l.changedPaths.filter(live) }));
+  const signatures = await editSignatures(repo, store, liveLayers);
   const { groups, collapsed } = changeGroups({ layers: groupLayers, head, base, signatures, cfg });
 
   const entries = findEntries(store, head, cfg);
   const entryIds = new Set(entries.map(e => e.id));
-  const touchedPaths = [...new Set(groupLayers.flatMap(l => [...l.changedPaths, ...l.changes.map(c => c.path)]))];
+  const touchedPaths = [...new Set(liveLayers.flatMap(l => [...l.changedPaths, ...l.changes.map(c => c.path)]))];
   const changedLines = changedLinesByItem(head, groups, await repo.changedLines(report.base.sha, headSha, touchedPaths));
   const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
   const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines });
@@ -83,7 +89,7 @@ export async function analyzeStack(
     links = linkSpec(specItems, {
       paths: head.files.map(f => f.path), symbols: [...head.symbols.values()], changedIds: changedSet, texts,
     });
-    const changedPaths = new Set(groupLayers.flatMap(l => l.changedPaths));
+    const changedPaths = new Set(liveLayers.flatMap(l => l.changedPaths));
     spec = { items: specItems, links, ...specCoverage(specItems, links, changedSet, changedPaths) };
   }
 

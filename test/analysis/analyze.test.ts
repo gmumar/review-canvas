@@ -47,3 +47,34 @@ test('spec file links to changed symbols', async () => {
   expect(a.spec).toBeDefined();
   expect(Object.values(a.spec!.status)).toContain('covered');
 }, 60000);
+
+test('collapsed paths feed no changed, risk, notInSpec or step output', async () => {
+  const { makeRepo } = await import('../helpers/repo.ts');
+  const r = await makeRepo();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-analyze-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  cleanups.push(async () => { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
+  await r.write('src/a.py', 'def a():\n    return 1\n');
+  await r.write('gen/lib_pb2.py', 'def lib():\n    return 1\n');
+  await r.commit('base');
+  await r.git('checkout', '-q', '-b', 'feat');
+  await r.write('src/a.py', 'def a():\n    return 2\n');
+  await r.write('gen/lib_pb2.py', 'def lib():\n    return 2\n\ndef lib2():\n    return a()\n');
+  await r.write('gen/data.generated.json', '{}\n');
+  await r.commit('change');
+  const specPath = path.join(tmp, 'spec.md');
+  await fs.writeFile(specPath, '# Plan\n- change `a`\n');
+  const a = await analyzeStack(await openRepo(r.dir), store, {
+    top: 'feat', base: 'main', fetch: false, gh: offlineGh, cfg: DEFAULT_CONFIG, order: 'steps', specPath,
+  });
+  expect(a.collapsed).toEqual(['gen/data.generated.json', 'gen/lib_pb2.py']);
+  const mentions = (v: unknown): boolean => JSON.stringify(v).includes('gen/');
+  expect(a.changed.some(id => id.includes('gen/'))).toBe(false);
+  expect(a.changed).toHaveLength(1);
+  expect(mentions(a.risks)).toBe(false);
+  expect(mentions(a.spec!.notInSpec)).toBe(false);
+  expect(mentions(a.steps)).toBe(false);
+  expect(mentions(a.groups)).toBe(false);
+  expect(mentions(a.readingPath)).toBe(false);
+  expect(Object.keys(a.neighbours).some(id => id.includes('gen/'))).toBe(false);
+}, 60000);
