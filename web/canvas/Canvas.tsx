@@ -71,6 +71,16 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
   }, [laid, reveal, expand]);
 
   // Open fitted to the changed nodes (§8.2).
+  // Open fitted to the changed nodes (§8.2), once per load and on a layer change; refetches keep the viewport.
+  useEffect(() => {
+    if (!laid || !fitNext.current) return;
+    fitNext.current = false;
+    const changed = laid.view.nodes.filter((n) => n.tone === 'changed' && !(n.expanded && n.childCount > 0));
+    const target = (changed.length > 0 ? changed : laid.view.nodes).map((n) => ({ id: n.id }));
+    const t = setTimeout(() => { void flow.fitView({ nodes: target, padding: 0.2, maxZoom: 1 }); }, 0);
+    return () => clearTimeout(t);
+  }, [laid, flow]);
+
   // Fit once per fit target; later refetches keep the user's pan and zoom.
   const fitted = useRef<string | null>(null);
   useEffect(() => {
