@@ -108,7 +108,12 @@ export function changeGroups(a: {
       }
     }
   }
-  for (const users of typeUsers.values()) for (const u of users) union(users[0], u);
+  // Test and non-test users never mix (see `union`), so anchor each part separately.
+  for (const users of typeUsers.values()) {
+    for (const part of [users.filter((u) => testItem.get(u)), users.filter((u) => !testItem.get(u))]) {
+      for (const u of part) union(part[0], u);
+    }
+  }
 
   const comps = new Map<string, ChangeItem[]>();
   for (const it of items.values()) {

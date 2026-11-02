@@ -61,3 +61,84 @@ test('groups the fixture stack', async () => {
   expect(groups[0].class).toBe('behaviour');
   expect(groups.map((g) => g.id)).toEqual(groups.map((_, i) => `g${i + 1}`));
 });
+
+// ---- unit tests on hand-built graphs ----
+import type { CommitGraph } from '../../src/graph/load.ts';
+import type { Edge, GraphSymbol } from '../../src/graph/types.ts';
+import type { ChangeKind, SymbolChange } from '../../src/diff/symbols.ts';
+
+const symId = (path: string, name: string, kind = 'function'): string => `sym:${path}#${name}:${kind}`;
+const gsym = (path: string, name: string, kind = 'function'): GraphSymbol => ({
+  id: symId(path, name, kind), path, name, qualifiedName: name, kind: kind as GraphSymbol['kind'], ordinal: 1,
+  startLine: 1, endLine: 1, hasChildren: false, textHash: '', tokensHash: '', codeHash: '', codeTokens: 0,
+});
+const edge = (src: string, dst: string, kind: Edge['kind'] = 'calls'): Edge => ({ src, dst, kind, trust: 'likely', source: 'rule' });
+function mkGraph(syms: GraphSymbol[], edges: Edge[]): CommitGraph {
+  const g: CommitGraph = { commit: 'x', files: [], symbols: new Map(syms.map((s) => [s.id, s])), out: new Map(), in: new Map(), unresolved: [] };
+  for (const e of edges) {
+    g.out.set(e.src, [...(g.out.get(e.src) ?? []), e]);
+    g.in.set(e.dst, [...(g.in.get(e.dst) ?? []), e]);
+  }
+  return g;
+}
+const chg = (s: GraphSymbol, kind: ChangeKind, extra: Partial<SymbolChange> = {}): SymbolChange => ({
+  kind, id: s.id, path: s.path, name: s.name, qualifiedName: s.qualifiedName, startLine: 1, endLine: 1, ...extra,
+});
+const layer = (index: number, changes: SymbolChange[]) => ({ index, diffBaseSha: 'b', headSha: 'h', changes, changedPaths: [...new Set(changes.map((c) => c.path))] });
+const run = (layers: ReturnType<typeof layer>[], syms: GraphSymbol[], headEdges: Edge[], baseEdges: Edge[] = [], signatures = new Map<string, string>(), cfg = DEFAULT_CONFIG) =>
+  changeGroups({ layers, head: mkGraph(syms, headEdges), base: mkGraph(syms, baseEdges), signatures, cfg });
+const names = (g: { items: { name: string }[] }): string[] => g.items.map((i) => i.name).sort();
+
+test('shared type groups non-test users even when a test user comes first', () => {
+  const K = gsym('src/k.ts', 'K', 'class');
+  const T = gsym('test/t.test.ts', 'testFoo');
+  const A = gsym('src/a.ts', 'A');
+  const B = gsym('src/b.ts', 'B');
+  const { groups } = run([layer(0, [chg(T, 'modified'), chg(A, 'modified'), chg(B, 'modified')])], [K, T, A, B],
+    [edge(T.id, K.id, 'references'), edge(A.id, K.id, 'references'), edge(B.id, K.id, 'references')]);
+  expect(groups.map((g) => [g.class, names(g)])).toEqual([['behaviour', ['A', 'B']], ['tests', ['testFoo']]]);
+});
+
+test('a base-graph edge mapped through renames connects items', () => {
+  const oldA = gsym('src/a.ts', 'oldA');
+  const newA = gsym('src/a.ts', 'newA');
+  const B = gsym('src/b.ts', 'B');
+  const { groups } = run([layer(0, [chg(newA, 'renamed', { baseId: oldA.id }), chg(B, 'modified')])], [newA, B], [], [edge(oldA.id, B.id)]);
+  expect(groups).toHaveLength(1);
+  expect(names(groups[0])).toEqual(['B', 'newA']);
+  expect(groups[0].class).toBe('behaviour');
+});
+
+test('a test calling a changed non-test item stays in its own group', () => {
+  const T = gsym('test/t.test.ts', 'testP');
+  const P = gsym('src/p.ts', 'P');
+  const { groups } = run([layer(0, [chg(T, 'added'), chg(P, 'modified')])], [T, P], [edge(T.id, P.id)]);
+  expect(groups.map((g) => [g.class, names(g)])).toEqual([['behaviour', ['P']], ['tests', ['testP']]]);
+});
+
+test('cosmetic-only and moved-only groups are classified', () => {
+  const f1 = gsym('src/f1.ts', 'f1');
+  const f2 = gsym('src/f2.ts', 'f2');
+  const m = gsym('src/m.ts', 'm');
+  const { groups } = run([layer(0, [chg(f1, 'format-only'), chg(f2, 'comment-only'), chg(m, 'moved', { baseId: 'sym:old/m.ts#m:function' })])],
+    [f1, f2, m], [edge(f1.id, f2.id)]);
+  expect(groups.map((g) => [g.class, names(g)])).toEqual([['rename-move', ['m']], ['cosmetic', ['f1', 'f2']]]);
+});
+
+test('mechanicalMin is a threshold', () => {
+  const a = gsym('src/a.ts', 'a');
+  const b = gsym('src/b.ts', 'b');
+  const sigs = new Map([[a.id, '-foo +bar'], [b.id, '-foo +bar']]);
+  const layers = [layer(0, [chg(a, 'modified'), chg(b, 'modified')])];
+  const cfg3 = { ...DEFAULT_CONFIG, mechanicalMin: 3 };
+  expect(run(layers, [a, b], [], [], sigs, cfg3).groups.some((g) => g.mechanical)).toBe(false);
+  expect(run(layers, [a, b], [], [], sigs, { ...DEFAULT_CONFIG, mechanicalMin: 2 }).groups.filter((g) => g.mechanical)).toHaveLength(1);
+});
+
+test('a symbol changed in two layers is one item', () => {
+  const a = gsym('src/a.ts', 'a');
+  const { groups } = run([layer(0, [chg(a, 'modified')]), layer(1, [chg(a, 'modified')])], [a], []);
+  expect(groups).toHaveLength(1);
+  expect(groups[0].items).toHaveLength(1);
+  expect(groups[0].items[0].layers).toEqual([0, 1]);
+});

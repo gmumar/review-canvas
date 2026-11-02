@@ -30,26 +30,35 @@ export function extractFile(lang: LoadedLanguage, source: string): FileFacts {
   }
 }
 
-function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
+/** Definitions by name-node position; the widest definition wins (e.g. C: whole function over bare declarator). */
+function collectDefs(lang: LoadedLanguage, root: Parser.SyntaxNode): Map<string, Def> {
   const defsByKey = new Map<string, Def>();
+  for (const m of lang.tags.matches(root)) {
+    const nameCap = m.captures.find((c) => c.name === 'name');
+    if (!nameCap) continue;
+    for (const c of m.captures) {
+      if (!c.name.startsWith('definition.')) continue;
+      const k = c.name.slice('definition.'.length);
+      if (!SYMBOL_KINDS.has(k)) continue;
+      const key = posKey(nameCap.node);
+      const prev = defsByKey.get(key);
+      if (!prev || c.node.endIndex - c.node.startIndex > prev.node.endIndex - prev.node.startIndex) {
+        defsByKey.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: k as SymbolKind });
+      }
+    }
+  }
+  return defsByKey;
+}
+
+function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
+  const defsByKey = collectDefs(lang, root);
   const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number; member: boolean }>();
 
   for (const m of lang.tags.matches(root)) {
     const nameCap = m.captures.find((c) => c.name === 'name');
     if (!nameCap) continue;
     for (const c of m.captures) {
-      if (c.name === 'name' || c.name === 'doc' || c.name.startsWith('_')) continue;
-      if (c.name.startsWith('definition.')) {
-        const k = c.name.slice('definition.'.length);
-        if (!SYMBOL_KINDS.has(k)) continue;
-        // Dedupe by name node; the widest definition wins (e.g. C: whole function over bare declarator).
-        const key = posKey(nameCap.node);
-        const prev = defsByKey.get(key);
-        const width = c.node.endIndex - c.node.startIndex;
-        if (!prev || width > prev.node.endIndex - prev.node.startIndex) {
-          defsByKey.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: k as SymbolKind });
-        }
-      } else if (c.name.startsWith('reference.')) {
+      if (c.name.startsWith('reference.')) {
         const k = c.name.slice('reference.'.length);
         if (!REF_KINDS.has(k)) continue;
         const line = nameCap.node.startPosition.row + 1;
@@ -193,19 +202,7 @@ export function symbolTokens(
   const tree = lang.parser.parse(source);
   if (!tree) return [];
   try {
-    const defs = new Map<string, Def>();
-    for (const m of lang.tags.matches(tree.rootNode)) {
-      const nameCap = m.captures.find((c) => c.name === 'name');
-      if (!nameCap) continue;
-      for (const c of m.captures) {
-        if (!c.name.startsWith('definition.') || !SYMBOL_KINDS.has(c.name.slice('definition.'.length))) continue;
-        const key = posKey(nameCap.node);
-        const prev = defs.get(key);
-        if (!prev || c.node.endIndex - c.node.startIndex > prev.node.endIndex - prev.node.startIndex) {
-          defs.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: c.name.slice('definition.'.length) as SymbolKind });
-        }
-      }
-    }
+    const defs = collectDefs(lang, tree.rootNode);
     const defKeys = new Set([...defs.values()].map((d) => posKey(d.node)));
     const found = [...defs.values()]
       .filter((d) => d.name === sym.name && d.node.startPosition.row + 1 === sym.startLine && d.node.endPosition.row + 1 === sym.endLine)
