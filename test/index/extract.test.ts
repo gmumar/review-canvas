@@ -125,6 +125,18 @@ test('registered entries', async () => {
   expect(await entries('c', 'int main(){return 0;}')).toEqual([]);
 });
 
+test('python decorator entries match a whole name segment', async () => {
+  const entries = async (src: string) =>
+    extractFile(await loadLanguage('python'), src).entries.map((e) => e.name);
+  expect(await entries('@widget\ndef h(): pass\n')).toEqual([]);
+  expect(await entries('@budget(1)\ndef h(): pass\n')).toEqual([]);
+  expect(await entries('@my_getter\ndef h(): pass\n')).toEqual([]);
+  expect(await entries('@router.get("/x")\ndef h(): pass\n')).toEqual(['h']);
+  expect(await entries('@click.command()\ndef h(): pass\n')).toEqual(['h']);
+  expect(await entries('@task\ndef h(): pass\n')).toEqual(['h']);
+  expect(await entries('@bot.on_message\ndef h(): pass\n')).toEqual(['h']);
+});
+
 const MANY = 'function a() {\n  return 1;\n}\nfunction b() {\n  return 2;\n}\nfunction c() {\n  return 3;\n}\n';
 
 test('symbolTokensMany and symbolBlocksMany parse the source once for all symbols', async () => {

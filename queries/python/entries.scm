@@ -2,7 +2,8 @@
 (decorated_definition
   (decorator) @_d
   definition: (function_definition name: (identifier) @entry.registered)
-  (#match? @_d "route|get|post|put|delete|command|task|schedule|on_|listener"))
+  ; the last name segment of the decorator must be one of these (so `@widget` and `@budget` do not match)
+  (#match? @_d "^@([A-Za-z0-9_]+[.])*(route|get|post|put|delete|command|task|schedule|listener|on_[A-Za-z0-9_]*)([(]|[ ]*$)"))
 
 (if_statement
   condition: (comparison_operator
