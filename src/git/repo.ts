@@ -18,6 +18,8 @@ export interface Repo {
   listRefs(): Promise<RefInfo[]>;
   refExists(ref: string): Promise<boolean>;
   fetch(remote: string, branches: string[]): Promise<boolean>;
+  /** Fixed-string search of text files in a commit; at most `max` hits. */
+  grep(commit: string, literal: string, max: number): Promise<{ path: string; line: number }[]>;
   /** Branch names (from `names`) that exist on the remote; null if the remote is unreachable. */
   remoteHeads(remote: string, names: string[]): Promise<Set<string> | null>;
 }
@@ -136,6 +138,28 @@ export async function openRepo(startDir: string): Promise<Repo> {
       } catch {
         return null;
       }
+    },
+    async grep(commit, literal, max) {
+      let out: string;
+      try {
+        out = await git('grep', '-n', '-F', '-I', '--null', '-e', literal, commit, '--');
+      } catch (e) {
+        if ((e as { code?: number }).code === 1) return []; // no match
+        throw e;
+      }
+      const hits: { path: string; line: number }[] = [];
+      for (const rec of out.split('\n')) {
+        if (rec === '') continue;
+        // "<commit>:<path>\0<line>\0<text>"
+        const first = rec.indexOf('\0');
+        const second = rec.indexOf('\0', first + 1);
+        if (first === -1 || second === -1) continue;
+        const prefix = `${commit}:`;
+        const raw = rec.slice(0, first);
+        hits.push({ path: raw.startsWith(prefix) ? raw.slice(prefix.length) : raw, line: Number(rec.slice(first + 1, second)) });
+        if (hits.length >= max) break;
+      }
+      return hits;
     },
     async fetch(remote, branches) {
       try {

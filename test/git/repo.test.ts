@@ -54,3 +54,15 @@ test('remoteHeads lists existing heads, null on a bad remote', async () => {
     expect(await repo.remoteHeads('nope', ['a'])).toBeNull();
   } finally { await r.cleanup(); await fs.rm(clone, { recursive: true, force: true }); }
 });
+
+test('grep returns path and line, handles ":" in paths, empty on no match', async () => {
+  const r = await makeRepo();
+  try {
+    await r.write('x/a:b.txt', 'one\nneedle here\n'); await r.write('c.txt', 'needle\n');
+    const c = await r.commit('c'); const repo = await openRepo(r.dir);
+    expect((await repo.grep(c, 'needle', 10)).sort((p, q) => p.path.localeCompare(q.path)))
+      .toEqual([{ path: 'c.txt', line: 1 }, { path: 'x/a:b.txt', line: 2 }]);
+    expect(await repo.grep(c, 'needle', 1)).toHaveLength(1);
+    expect(await repo.grep(c, 'absent', 10)).toEqual([]);
+  } finally { await r.cleanup(); }
+});
