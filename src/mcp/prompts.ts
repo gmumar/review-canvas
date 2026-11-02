@@ -25,9 +25,9 @@ export function registerPrompts(server: McpServer): void {
   ].join('\n')));
 
   server.registerPrompt('answer_my_review_questions', { description: 'Answer the reviewer\'s open questions.' }, () => userText([
-    'Answer my review questions. Call list_pending and read its questions list. For each question:',
-    '1. get_node and get_source for the code it is about.',
-    '2. answer_question with the question number.',
+    'Answer my review questions. Call list_pending and read its questions list: each has an id, a target and the question text. For each question:',
+    '1. get_node and get_source for its target.',
+    '2. answer_question with the question id.',
     RULES,
   ].join('\n')));
 }

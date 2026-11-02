@@ -4,7 +4,7 @@ import { sessionGapKeys } from './session.ts';
 export interface Pending {
   descriptions: string[];
   gaps: string[];
-  questions: number[];
+  questions: { id: number; target: string; text: string }[];
   unlinked: string[];
   groups: string[];
   steps: string[];
@@ -37,7 +37,7 @@ export function listPending(s: ReviewSession, limit = 200): Pending {
   });
   const linked = new Set(s.annotations.list({ kind: 'gap-link' }).filter(a => a.status !== 'rejected').map(a => a.target));
   const gaps = [...new Set(sessionGapKeys(s))].filter(k => !linked.has(k));
-  const questions = s.annotations.questions().filter(q => q.answer === null).map(q => q.id);
+  const questions = s.annotations.questions().filter(q => q.answer === null).map(q => ({ id: q.id, target: q.target, text: q.text }));
   const unlinked = s.specView()?.notInSpec ?? [];
   const groups = s.groupsView().filter(g => g.class !== 'cosmetic' && g.title === null).map(g => g.key);
   const steps = s.stepsView().filter(st => st.title === null).map(st => st.key);

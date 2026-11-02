@@ -60,7 +60,7 @@ test('a description goes stale after the symbol changes in a new commit', async 
 test('an asked question is listed until answered', async () => {
   const { session: s } = await setup();
   const q = s.ask(TWO, 'Why two?');
-  expect(listPending(s).questions).toEqual([q.id]);
+  expect(listPending(s).questions).toEqual([{ id: q.id, target: q.target, text: q.text }]);
   const v = await s.write({ kind: 'answer', target: `question:${q.id}`, text: 'Because.', citations: [{ node: TWO }] });
   expect(v.ok).toBe(true);
   expect(listPending(s).questions).toEqual([]);

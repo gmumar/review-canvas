@@ -31,8 +31,8 @@ test('serve + ask + list_pending, then SIGINT cleans up server.json', async () =
 
     const ask = await promisify(execFile)(process.execPath, [bin, 'ask', sym!, 'why?', '--repo', r.dir], { env });
     expect(ask.stdout.trim()).toMatch(/^question:\d+$/);
-    const pending = JSON.parse(text(await client.callTool({ name: 'list_pending', arguments: {} }))) as { questions: number[] };
-    expect(pending.questions).toContain(Number(ask.stdout.trim().slice('question:'.length)));
+    const pending = JSON.parse(text(await client.callTool({ name: 'list_pending', arguments: {} }))) as { questions: { id: number; target: string; text: string }[] };
+    expect(pending.questions).toEqual([{ id: Number(ask.stdout.trim().slice('question:'.length)), target: sym, text: 'why?' }]);
     await client.close();
 
     const bad = await promisify(execFile)(process.execPath, [bin, 'ask', 'sym:nope', 'x', '--repo', r.dir], { env })

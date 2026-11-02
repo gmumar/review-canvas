@@ -67,7 +67,7 @@ test('set_step_title shows in get_change_groups', async () => {
 test('answer_question answers an asked question and clears it from pending', async () => {
   const { call, session } = await setup();
   const q = session.ask(TWO, 'What does this do?');
-  expect((await call('list_pending')).json.questions).toContain(q.id);
+  expect((await call('list_pending')).json.questions).toEqual([{ id: q.id, target: TWO, text: 'What does this do?' }]);
   const w = await call('answer_question', { question: q.id, text: 'It is `two`.', citations: [{ node: TWO }] });
   expect(w.isError).toBe(false);
   expect((await call('list_pending')).json.questions).toEqual([]);
@@ -77,6 +77,8 @@ test('lists the 3 prompts and prep prompt names set_step_title', async () => {
   const { client } = await setup();
   const names = (await client.listPrompts()).prompts.map(p => p.name);
   expect(names).toEqual(expect.arrayContaining(['prep_stack_for_review', 'fill_in_the_gaps', 'answer_my_review_questions']));
+  const qp = await client.getPrompt({ name: 'answer_my_review_questions' });
+  expect((qp.messages[0]!.content as { text: string }).text).toContain('id, a target and the question text');
   const p = await client.getPrompt({ name: 'prep_stack_for_review' });
   const text = (p.messages[0]!.content as { text: string }).text;
   expect(text).toContain('set_step_title');
