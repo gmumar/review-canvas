@@ -1,5 +1,5 @@
 import { addRoute } from './http.ts';
-import { readJson, sendJson } from './util.ts';
+import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
 let registered = false;
 
@@ -9,7 +9,7 @@ export function registerQuestionRoute(): void {
   registered = true;
   addRoute('POST', '/api/questions', async (req, res, ctx) => {
     let v: { target?: unknown; text?: unknown };
-    try { v = (await readJson(req)) as typeof v; } catch { return sendJson(res, 400, { error: 'invalid JSON body' }); }
+    try { v = (await readJson(req)) as typeof v; } catch (err) { return err instanceof BodyTooLargeError ? sendJson(res, 413, { error: 'body too large' }) : sendJson(res, 400, { error: 'invalid JSON body' }); }
     if (typeof v?.target !== 'string' || typeof v.text !== 'string' || !v.target || !v.text) {
       return sendJson(res, 400, { error: 'body must be {target, text} strings' });
     }

@@ -10,12 +10,14 @@ import { gapKey } from '../session/session.ts';
 import { buildView, type LayerMode } from '../view/graph-view.ts';
 import { symbolDiff } from '../view/diff.ts';
 import { addRoute, type RouteContext } from './http.ts';
-import { readJson, sendJson } from './util.ts';
+import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
 let registered = false;
 const PING_MS = 15_000;
 const TRACE_DEPTH = 5;
 const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
+const MAX_EXPAND = 50;
+const MAX_SELECT = 200;
 const EVENTS = ['annotation', 'question', 'selection'] as const;
 
 class HttpError extends Error {
@@ -105,7 +107,10 @@ async function trace(s: ReviewSession, id: string, dir: 'forward' | 'backward', 
   if (!before) return withKeys(after);
   const changes = s.analysis.report.layers.flatMap(l => l.changes);
   const baseId = changes.find(c => c.id === id)?.baseId ?? id;
-  const beforePath = await addClues(s.repo, s.base, traceFlow(s.base, baseId, dir, TRACE_DEPTH));
+  // A symbol added in head has no base counterpart: its "before" is empty.
+  const beforePath: FlowPath = s.base.symbols.has(baseId)
+    ? await addClues(s.repo, s.base, traceFlow(s.base, baseId, dir, TRACE_DEPTH))
+    : { start: id, direction: dir, nodes: [], edges: [], gaps: [] };
   return { before: withKeys(beforePath), after: withKeys(after), diff: compareFlows(beforePath, after, idMapFrom(changes)) };
 }
 
@@ -135,7 +140,7 @@ export function registerApi(): void {
 
   json('GET', '/api/stack', (_req, _res, ctx) => stackOf(ctx.session));
   json('GET', '/api/view', (_req, _res, ctx) => {
-    const expand = (ctx.url.searchParams.get('expand') ?? '').split(',').filter(Boolean);
+    const expand = (ctx.url.searchParams.get('expand') ?? '').split(',').filter(id => id && known(ctx.session, id)).slice(0, MAX_EXPAND);
     return buildView(ctx.session, { expand, layers: parseLayers(ctx.url.searchParams.get('layers')) });
   });
   json('GET', '/api/node/*', (_req, _res, ctx) => nodeOf(ctx.session, restId(ctx)));
@@ -175,7 +180,7 @@ export function registerApi(): void {
   json('POST', '/api/select', async (req, _res, ctx) => {
     const v = await body<{ nodes?: unknown }>(req);
     if (!Array.isArray(v?.nodes) || !v.nodes.every(n => typeof n === 'string')) throw new HttpError(400, 'body must be {nodes: string[]}');
-    ctx.session.select(v.nodes as string[]);
+    ctx.session.select((v.nodes as string[]).filter(id => known(ctx.session, id)).slice(0, MAX_SELECT));
     return { ok: true };
   });
   json('POST', '/api/review', async (req, _res, ctx) => {
@@ -190,5 +195,5 @@ export function registerApi(): void {
 }
 
 async function body<T>(req: IncomingMessage): Promise<T | undefined> {
-  try { return (await readJson(req)) as T | undefined; } catch { throw new HttpError(400, 'invalid JSON body'); }
+  try { return (await readJson(req)) as T | undefined; } catch (err) { throw err instanceof BodyTooLargeError ? new HttpError(413, 'body too large') : new HttpError(400, 'invalid JSON body'); }
 }

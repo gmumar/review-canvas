@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createMcpServer } from '../mcp/server.ts';
 import type { ReviewSession } from '../session/session.ts';
-import { authorized, readJson, sendJson } from './util.ts';
+import { authorized, BodyTooLargeError, readJson, sendJson } from './util.ts';
 
 export interface RunningServer { url: string; token: string; port: number; address: string; close(): Promise<void> }
 
@@ -61,7 +61,7 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
     if (!authorized(req, token)) return send(res, 401, { error: 'missing or invalid bearer token' });
     let body: unknown;
     if (req.method === 'POST') {
-      try { body = await readJson(req); } catch { return send(res, 400, { error: 'invalid JSON body' }); }
+      try { body = await readJson(req); } catch (err) { return err instanceof BodyTooLargeError ? send(res, 413, { error: 'body too large' }) : send(res, 400, { error: 'invalid JSON body' }); }
     }
     const sid = req.headers['mcp-session-id'];
     if (typeof sid === 'string') {

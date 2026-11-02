@@ -10,6 +10,10 @@ export function authorized(req: IncomingMessage, token: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export class BodyTooLargeError extends Error {
+  constructor() { super('body too large'); }
+}
+
 /** Reads and parses a JSON body; undefined when empty. Throws 'body too large' past maxBytes (default 1 MiB). */
 export async function readJson(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -17,7 +21,7 @@ export async function readJson(req: IncomingMessage, maxBytes = 1024 * 1024): Pr
   for await (const c of req) {
     const buf = c as Buffer;
     size += buf.length;
-    if (size > maxBytes) throw new Error('body too large');
+    if (size > maxBytes) throw new BodyTooLargeError();
     chunks.push(buf);
   }
   if (chunks.length === 0) return undefined;

@@ -17,13 +17,14 @@ afterEach(async () => {
 
 const KEEP = 'sym:m.py#keep:function';
 const GONE = 'sym:m.py#gone:function';
+const AUTH = (token: string) => ({ Authorization: `Bearer ${token}` });
 
 async function setup() {
   const r = await makeRepo();
   await r.write('m.py', 'def keep():\n    return 1\n\n\ndef gone():\n    return 9\n\n\ndef caller():\n    return keep()\n');
   await r.commit('base');
   await r.git('checkout', '-q', '-b', 'feat-1');
-  await r.write('m.py', 'def keep():\n    x = 2\n    return x\n\n\ndef caller():\n    return keep()\n');
+  await r.write('m.py', 'def keep():\n    x = 2\n    return x\n\n\ndef caller():\n    return keep()\n\n\ndef fresh():\n    return keep()\n');
   await r.commit('change');
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-api-'));
   process.env.REVIEW_CANVAS_HOME = path.join(tmp, 'home');
@@ -136,4 +137,28 @@ test('select emits one selection event on the stream', async () => {
   ctl.abort();
   expect(text).toContain(`event: selection\ndata: ${JSON.stringify({ nodes: [KEEP] })}\n\n`);
   expect(text.match(/event: selection/g)).toHaveLength(1);
+}, 60000);
+
+test('oversized body gets 413', async () => {
+  const { server } = await setup();
+  const res = await fetch(`${server.url}/api/select`, { method: 'POST', headers: AUTH(server.token), body: JSON.stringify({ nodes: ['x'.repeat(1024 * 1024 + 10)] }) });
+  expect(res.status).toBe(413);
+}, 60000);
+
+test('select drops unknown ids and caps the count', async () => {
+  const { server, session } = await setup();
+  const post = (nodes: string[]) => fetch(`${server.url}/api/select`, { method: 'POST', headers: AUTH(server.token), body: JSON.stringify({ nodes }) });
+  await post([KEEP, 'sym:nope.py#x:function']);
+  expect(session.selection).toEqual({ nodes: [KEEP] });
+  await post(Array.from({ length: 500 }, () => KEEP));
+  expect(session.selection!.nodes).toHaveLength(200);
+}, 60000);
+
+test('trace before=1 on a symbol added in head returns an empty before', async () => {
+  const { get } = await setup();
+  const res = await get(`/api/trace?id=${encodeURIComponent('sym:m.py#fresh:function')}&dir=forward&before=1`);
+  expect(res.status).toBe(200);
+  const t = (await res.json()) as { before: { nodes: string[] }; after: { nodes: string[] } };
+  expect(t.before.nodes).toEqual([]);
+  expect(t.after.nodes).toContain(KEEP);
 }, 60000);
