@@ -1,5 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 import type { GraphView, Trust, ViewEdge, ViewNode } from '../api.ts';
+import { overlayClass } from '../flow/flow-state.ts';
 
 /** Ten distinct layer colours (Okabe-Ito first, so the first eight stay colour-blind-safe). */
 export const LAYER_COLOURS: string[] = [
@@ -42,7 +43,7 @@ export function visibleEdges(view: GraphView, level: Level, focus: Set<string>):
 export function toFlow(
   view: GraphView,
   positions: Map<string, Box>,
-  state: { level: Level; focus: Set<string>; dim: Set<string> | null; litEdges?: Set<string> | null; overlay?: Overlay | null },
+  state: { level: Level; focus: Set<string>; dim: Set<string> | null; litEdges?: Set<string> | null; litTrust?: Map<string, Trust> | null; overlay?: Overlay | null },
 ): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const opacityOf = new Map<string, number>();
   const nodes: FlowNode[] = [];
@@ -66,14 +67,18 @@ export function toFlow(
       width: abs.w,
       height: abs.h,
       style: { opacity, width: abs.w, height: abs.h },
-      ...(state.overlay?.nodes.has(n.id) ? { className: `rc-ov-${state.overlay.nodes.get(n.id)}` } : {}),
+      ...(state.overlay?.nodes.has(n.id) ? { className: overlayClass(state.overlay.nodes.get(n.id)!) } : {}),
       data: { node: n, level: state.level, colour },
     });
   }
-  const edges: FlowEdge[] = visibleEdges(view, state.level, state.focus)
+  // Lit edges survive the zoom-level filter, so a traced path stays drawn at any zoom.
+  const shown = visibleEdges(view, state.level, state.focus);
+  const shownIds = new Set(shown.map((e) => e.id));
+  const withLit = state.litEdges ? [...shown, ...view.edges.filter((e) => state.litEdges!.has(e.id) && !shownIds.has(e.id))] : shown;
+  const edges: FlowEdge[] = withLit
     .filter((e) => opacityOf.has(e.src) && opacityOf.has(e.dst))
     .map((e) => {
-      const { strokeDasharray, badge } = edgeStyle(e.trust);
+      const { strokeDasharray, badge } = edgeStyle(state.litTrust?.get(e.id) ?? e.trust);
       const ov = state.overlay?.edges.get(e.id);
       const opacity = state.litEdges ? (state.litEdges.has(e.id) ? 1 : DIMMED_OPACITY) : Math.min(opacityOf.get(e.src)!, opacityOf.get(e.dst)!);
       return {
@@ -83,7 +88,7 @@ export function toFlow(
         type: 'trust',
         style: { opacity, ...(ov && ov !== 'same' ? { stroke: OVERLAY_STROKE[ov] } : {}) },
         data: {
-          edge: e,
+          edge: state.litTrust?.has(e.id) ? { ...e, trust: state.litTrust.get(e.id)! } : e,
           ...(badge ? { badge } : {}),
           ...(ov === 'removed' ? { dasharray: '6 4' } : ov === 'added' ? {} : strokeDasharray ? { dasharray: strokeDasharray } : {}),
         },

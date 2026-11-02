@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { getTrace, type FlowPathDto } from '../api.ts';
+import { getTrace, type FlowPathDto, type Trust } from '../api.ts';
 import type { Overlay } from '../canvas/elements.ts';
-import { flowHighlight } from './flow-state.ts';
+import { edgeId, flowHighlight } from './flow-state.ts';
 
 /** What the canvas should show for a trace: lit nodes and edges, the before/after overlay, and nodes to reveal. */
-export interface FlowView { lit: Set<string>; litEdges: Set<string>; overlay: Overlay | null; reveal: string[] }
+export interface FlowView { lit: Set<string>; litEdges: Set<string>; litTrust: Map<string, Trust>; overlay: Overlay | null; reveal: string[] }
 
 type Dir = 'forward' | 'backward';
 
@@ -20,8 +20,8 @@ export function FlowControls({ id, onChange }: { id: string; onChange(view: Flow
   useEffect(() => () => onChange(null), [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    const seq = ++latest.current; // also invalidates any fetch started for the previous selection
     if (dir === null) { setPath(null); onChange(null); return; }
-    const seq = ++latest.current;
     const fresh = () => seq === latest.current;
     (async () => {
       if (!before) {
@@ -29,14 +29,15 @@ export function FlowControls({ id, onChange }: { id: string; onChange(view: Flow
         if (!fresh()) return;
         const h = flowHighlight(p);
         setPath(p);
-        onChange({ lit: h.nodes, litEdges: h.edges, overlay: null, reveal: p.nodes });
+        onChange({ lit: h.nodes, litEdges: h.edges, litTrust: h.trust, overlay: null, reveal: p.nodes });
       } else {
         const c = await getTrace(id, dir, true);
         if (!fresh()) return;
         const nodes = new Map(c.diff.nodes.map((n) => [n.id, n.state] as const));
-        const edges = new Map(c.diff.edges.map((e) => [`${e.src}->${e.dst}:calls`, e.state] as const));
+        const edges = new Map(c.diff.edges.map((e) => [edgeId(e.src, e.dst), e.state] as const));
+        const trust = new Map(c.diff.edges.map((e) => [edgeId(e.src, e.dst), e.trust] as const));
         setPath(c.after);
-        onChange({ lit: new Set(nodes.keys()), litEdges: new Set(edges.keys()), overlay: { nodes, edges }, reveal: [...nodes.keys()] });
+        onChange({ lit: new Set(nodes.keys()), litEdges: new Set(edges.keys()), litTrust: trust, overlay: { nodes, edges }, reveal: [...nodes.keys()] });
       }
       setError(null);
     })().catch((e: unknown) => { if (fresh()) { setError(e instanceof Error ? e.message : String(e)); onChange(null); } });

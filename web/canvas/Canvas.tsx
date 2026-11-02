@@ -18,6 +18,8 @@ export interface CanvasProps {
   lit?: Set<string> | null;
   /** With `lit`: only these edge ids stay bright (ViewEdge id format). */
   litEdges?: Set<string> | null;
+  /** Trust of each lit edge, so agent-filled links draw dotted with an AI badge. */
+  litTrust?: Map<string, import('../api.ts').Trust> | null;
   /** Before/after colouring for nodes and edges. */
   overlay?: Overlay | null;
   /** Node ids that must be visible; hidden ones get their area and file expanded and the view re-fetched. */
@@ -27,7 +29,7 @@ export interface CanvasProps {
 }
 const NO_FOCUS = new Set<string>();
 
-function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null, litEdges = null, overlay = null, reveal, onView }: CanvasProps) {
+function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null, litEdges = null, litTrust = null, overlay = null, reveal, onView }: CanvasProps) {
   const [expand, setExpand] = useState<Set<string>>(new Set());
   const [laid, setLaid] = useState<{ view: GraphView; positions: Map<string, Box> } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,8 +55,8 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
   const dim = useMemo(() => (lit === null || !laid ? dimProp : litToDim(laid.view, lit)), [lit, laid, dimProp]);
 
   const { nodes, edges } = useMemo(
-    () => (laid ? toFlow(laid.view, laid.positions, { level, focus, dim, litEdges, overlay }) : { nodes: [] as FlowNode[], edges: [] }),
-    [laid, level, focus, dim, litEdges, overlay],
+    () => (laid ? toFlow(laid.view, laid.positions, { level, focus, dim, litEdges, litTrust, overlay }) : { nodes: [] as FlowNode[], edges: [] }),
+    [laid, level, focus, dim, litEdges, litTrust, overlay],
   );
 
   // Path nodes that are not in the view: expand their area and file, which re-fetches the view.

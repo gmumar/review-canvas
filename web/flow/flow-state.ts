@@ -1,4 +1,4 @@
-import type { FlowPathDto, GraphView } from '../api.ts';
+import type { FlowPathDto, GraphView, Trust } from '../api.ts';
 
 export type OverlayState = 'added' | 'removed' | 'same';
 
@@ -37,11 +37,15 @@ export function expansionFor(view: GraphView, ids: string[], s: { fileOf(id: str
   return [...out];
 }
 
-/** Node ids, edge ids (the `ViewEdge` id format; traces follow calls only) and gaps of a traced path. */
-export function flowHighlight(path: FlowPathDto): { nodes: Set<string>; edges: Set<string>; gaps: { at: string; key: string }[] } {
+/** The `ViewEdge` id (`src->dst:kind`) of a traced edge; traces follow calls only. */
+export const edgeId = (src: string, dst: string): string => `${src}->${dst}:calls`;
+
+/** Node ids, edge ids, each edge's trust (so agent-filled gaps draw as dotted "AI" edges) and gaps of a traced path. */
+export function flowHighlight(path: FlowPathDto): { nodes: Set<string>; edges: Set<string>; trust: Map<string, Trust>; gaps: { at: string; key: string }[] } {
   return {
     nodes: new Set(path.nodes),
-    edges: new Set(path.edges.map((e) => `${e.src}->${e.dst}:calls`)),
+    edges: new Set(path.edges.map((e) => edgeId(e.src, e.dst))),
+    trust: new Map(path.edges.map((e) => [edgeId(e.src, e.dst), e.trust] as const)),
     gaps: path.gaps.map((g) => ({ at: g.at, key: g.key })),
   };
 }

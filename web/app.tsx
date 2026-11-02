@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ApiError, getSpec, getStack, type GraphView, type SpecViewDto, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
 import { Canvas } from './canvas/Canvas.tsx';
@@ -35,6 +35,8 @@ export function App() {
   useEffect(() => { getSpec().then(setSpec, () => { /* the spec panel reports its own errors */ }); }, []);
   useEffect(() => subscribe(() => { /* Tasks 5-8 react to annotation, question and selection events */ }), []);
 
+  const pickReveal = useMemo(() => (pathPick ? [...pathPick.nodes] : undefined), [pathPick]);
+
   if (error !== null) return <div className="error" role="alert">{error}</div>;
   if (stack === null) return <div className="placeholder">Loading…</div>;
 
@@ -66,8 +68,8 @@ export function App() {
             : <div className="placeholder">{TABS.find(t => t.id === tab)!.label} (coming soon)</div>}
         </nav>
         <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={(id) => { setSelected(id); setPathPick(null); }} onView={setView}
-          lit={flow?.lit ?? pathPick?.nodes ?? lit} litEdges={flow?.litEdges ?? pathPick?.edges ?? null} overlay={flow?.overlay ?? null}
-          reveal={flow?.reveal ?? (pathPick ? [...pathPick.nodes] : undefined)} /></main>
+          lit={flow?.lit ?? pathPick?.nodes ?? lit} litEdges={flow?.litEdges ?? pathPick?.edges ?? null} litTrust={flow?.litTrust ?? null} overlay={flow?.overlay ?? null}
+          reveal={flow?.reveal ?? pickReveal} /></main>
         <aside className="panel right" aria-label="Node detail">{selected ? <>
           <NodePanel id={selected} />
           {selected.startsWith('sym:') && <>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getPaths, getTests, type PathsDto, type TestsDto } from '../api.ts';
-import { areaOfPath, collapsePath, pathOfSymbol } from '../flow/flow-state.ts';
+import { areaOfPath, edgeId, collapsePath, pathOfSymbol } from '../flow/flow-state.ts';
 import type { GraphView } from '../api.ts';
 
 const labelOf = (id: string): string => id.replace(/^sym:/, '').replace(/^[^#]*#/, '').replace(/:[a-z]+(~\d+)?$/, '');
@@ -25,9 +25,9 @@ export function PathsPanel({ id, view, onPick }: { id: string; view: GraphView |
   if (paths === null || tests === null) return <div className="placeholder">Loading…</div>;
 
   const visible = new Set(view ? view.nodes.map((n) => n.id) : paths.paths.flatMap((p) => p.nodes));
-  const areaOf = (n: string): string => (view ? areaOfPath(view, pathOfSymbol(n)) : n);
+  const areaOf = (n: string): string => (view ? areaOfPath(view, pathOfSymbol(n)) || pathOfSymbol(n) : n);
   const pick = (nodes: string[]): void => {
-    onPick(new Set(nodes), new Set(nodes.slice(1).map((n, i) => `${nodes[i]}->${n}:calls`)));
+    onPick(new Set(nodes), new Set(nodes.slice(1).map((n, i) => edgeId(nodes[i]!, n))));
   };
 
   return (
@@ -39,7 +39,7 @@ export function PathsPanel({ id, view, onPick }: { id: string; view: GraphView |
           <li key={i}>
             <button className="rc-path" onClick={() => pick(p.nodes)}>
               {collapsePath(p.nodes, visible, areaOf).map((n, j) => (
-                <span key={j}>{j > 0 && ' → '}{n.startsWith('area:') ? n.slice(5) : labelOf(n)}</span>
+                <span key={j}>{j > 0 && ' → '}{n.startsWith('area:') ? n.slice(5) : n === '' ? '(hidden)' : labelOf(n)}</span>
               ))}
             </button>
             {p.trust !== 'certain' && <span className="rc-meta"> ({p.trust})</span>}
