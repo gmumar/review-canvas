@@ -191,7 +191,7 @@ export function buildView(s: ReviewSession, opts: { expand: string[]; layers: La
     const edges: ViewEdge[] = [];
     for (const a of acc.values()) {
       const kind = KINDS.reduce((best, k) => (a.counts[k] > a.counts[best] ? k : best), a.first);
-      const label = kind === 'calls' && a.src.startsWith('sym:') && a.dst.startsWith('sym:') ? labels.get(`edge:${a.src}->${a.dst}`) : undefined;
+      const label = a.src.startsWith('sym:') && a.dst.startsWith('sym:') ? labels.get(`edge:${a.src}->${a.dst}`) : undefined;
       edges.push({ id: `${a.src}->${a.dst}:${kind}`, src: a.src, dst: a.dst, kind, trust: a.trust, count: a.counts.calls + a.counts.references + a.counts.imports, ...(label !== undefined ? { label } : {}) });
     }
     edges.sort((x, y) => byText(x.id, y.id));
