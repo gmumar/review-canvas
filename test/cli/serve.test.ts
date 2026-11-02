@@ -121,7 +121,7 @@ test('serve runs the opener unless --no-open is given', async () => {
   }
   const run = async (extra: string[]): Promise<void> => {
     const { repo: r } = await makeThreeLayerStack();
-    const env = { ...process.env, PATH: `${stubs}:${process.env.PATH}`, REVIEW_CANVAS_HOME: path.join(tmp, 'home'), REVIEW_CANVAS_GH: '/usr/bin/false' };
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${stubs}:${process.env.PATH}`, REVIEW_CANVAS_HOME: path.join(tmp, 'home'), REVIEW_CANVAS_GH: '/usr/bin/false' };
     delete env.REVIEW_CANVAS_NO_OPEN;
     const child = spawn(process.execPath, [bin, 'serve', 'feat-3', '--no-fetch', '--port', '0', '--repo', r.dir, ...extra], { env });
     try {
