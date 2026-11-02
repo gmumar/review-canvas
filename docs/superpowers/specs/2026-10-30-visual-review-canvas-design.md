@@ -31,6 +31,7 @@ Every feature is judged by one question: does it help the reviewer understand fa
 8. Post review comments back to the PRs. Let the reviewer leave questions for the agent.
 9. Work fully offline, except for fetching PRs and posting comments.
 10. Work in any language (language-agnostic).
+11. Break large changes into smaller, digestible steps the reviewer can take one at a time (§8.9).
 
 **Non-goals**
 - Automatically finding bugs, or approving or blocking PRs. Risk signals exist only to direct attention.
@@ -134,6 +135,8 @@ The tool builds the graph from the code. Every node and edge records **where it 
 | Risk signals (size, number of callers, sensitive paths) | Tool | Simple rules the reviewer can configure |
 | Split the spec into items, exact-match links | Tool | Markdown parser + string matching |
 | Suggested reading order | Tool | §8.6 |
+| Splitting large changes into bite-sized steps | Tool | §8.9 |
+| Step titles and "after this step" lines | **Agent** | §8.9, grounded |
 | Before/after flows, change groups, entry paths, tests-as-evidence, data model, history | Tool | §8.8 |
 | Change group titles, extra entry points | **Agent** | §8.8, grounded |
 | Claimed vs actual, checking "explain it back" | **Agent** | §8.8, grounded |
@@ -306,6 +309,31 @@ These come from code-review guides and research on what reviewers need in order 
 8. **"Why is it like this?" (next).**
    - For any area or symbol, the tool shows recent history from `git log` and `git blame`: commits, messages, authors, dates, and PR numbers (taken from commit messages or the cached `gh` data).
 
+### 8.9 Bite-sized steps (first version)
+
+A large change is hard to hold in your head all at once. The tool breaks it into small steps that can be reviewed one at a time. This is a reviewer requirement.
+
+- **What a step is:**
+  - A small, connected slice of one change group (§8.8, aid 2) that fits a size budget.
+  - The default budget is about 150 changed lines or 8 symbols (my call; set in config).
+  - A step never mixes groups.
+  - A group within budget is a single step.
+- **How the tool splits a large group (no AI):**
+  - It walks the group's symbols in flow order: entry points first, then along call edges, which is the same order the reading path uses (§8.6).
+  - It starts a new step when the budget is reached.
+  - It also starts a new step when the next symbol has no call or reference to anything already in the current step and the step is at least half full. This keeps connected code together.
+- **One symbol over budget,** such as a 300-line function rewrite:
+  - The symbol is split into sub-steps along its own top-level statement blocks, merged up to the budget.
+  - Each sub-step shows a line range of that symbol.
+- **Each step records:**
+  - the earlier steps it depends on (a symbol it calls or references was in an earlier step)
+  - its size
+- **Not split:**
+  - mechanical-edit groups, which are already one item with a count
+  - cosmetic groups
+- **The agent** gives each step a short title and one line saying "after this step you should understand …". Until it does, the step shows its symbol names.
+- **On the canvas,** a step-through mode shows one step at a time, with everything else dimmed, and a "step 3 of 7" progress marker. The suggested reading path (§8.6) walks the steps in order. Seen markers (§8.7) count per step.
+
 ## 9. First version scope (decided)
 
 **In the first version:**
@@ -323,6 +351,7 @@ These come from code-review guides and research on what reviewers need in order 
   2. change groups
   3. "how do you get here" paths
   5. tests as evidence
+- bite-sized steps (§8.9)
 
 **Next, after the first version:**
 - understanding aids (§8.8):
@@ -361,6 +390,7 @@ The standard `tags.scm`/`locals.scm` files show definitions and uses, not how va
 - PR comments posted back to the PRs, plus a way to leave questions for the agent.
 - First version scope as in §9: data flow inside functions, with the agent filling the gaps between functions. Precise cross-function flow comes next.
 - No review rounds for now.
+- Large changes are broken into smaller, digestible steps (§8.9).
 - Plain-branch stacks, whether each PR targets the PR below it or targets `main`, with the comment fallback in §8.7.
 
 **My calls (the reviewer can override):**
@@ -374,6 +404,7 @@ The standard `tags.scm`/`locals.scm` files show definitions and uses, not how va
 - Seen markers.
 - The performance targets.
 - The working name `review-canvas`.
+- The step budget (about 150 changed lines or 8 symbols) and the rules for splitting steps (§8.9).
 
 **Left to the builder:**
 - Exact SQLite schema and node-ID format, within §5.1.

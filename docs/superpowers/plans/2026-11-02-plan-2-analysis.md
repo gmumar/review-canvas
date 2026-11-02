@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn Plan 1's graph and stack into the analysis the canvas needs: areas, neighbours, flows with gaps, spec links, change groups, entry paths, tests as evidence, before/after flows, rewrites, risk signals and a reading path. Everything is exposed as library functions and CLI JSON.
+**Goal:** Turn Plan 1's graph and stack into the analysis the canvas needs: areas, neighbours, flows with gaps, spec links, change groups, bite-sized review steps, entry paths, tests as evidence, before/after flows, rewrites, risk signals and a reading path. Everything is exposed as library functions and CLI JSON.
 
 **Architecture:** Pure functions over an in-memory `CommitGraph` loaded from the SQLite store. Facts that are needed for every file (registered entry points) are extracted at index time. Facts needed only for a few symbols (value flow inside a function, edit signatures) come from parsing blobs on demand. There is no AI and no network in analysis. The only network use is the existing `git fetch` and `gh` calls made while loading the stack.
 
 **Tech Stack:** Node 24 (type stripping, `node:sqlite`), TypeScript 5.9 (typecheck only), web-tree-sitter 0.22.6 + tree-sitter-wasms 0.1.13, commander, vitest. No new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-10-30-visual-review-canvas-design.md` (§5.2–5.4, §7.2, §8.2, §8.6, §8.8 aids 1, 2, 3 and 5, §9, §10). Plan 1 deferred items: `docs/superpowers/plans/2026-10-30-plan-1-followups.md`.
+**Spec:** `docs/superpowers/specs/2026-10-30-visual-review-canvas-design.md` (§5.2–5.4, §7.2, §8.2, §8.6, §8.8 aids 1, 2, 3 and 5, §8.9, §9, §10). Plan 1 deferred items: `docs/superpowers/plans/2026-10-30-plan-1-followups.md`.
 
 **Not in this plan (ruling):** optional language-server resolution (§7.2). The spec makes it optional and the tool works without it. It is large, so it gets its own plan after Plan 5, and the roadmap is updated to match. Graph-based refinement of areas also waits for Plan 4's layout spike (§12).
 
@@ -31,7 +31,7 @@
 1. **No spec, or no tests in the repo.** `analyze` still returns a full result: `spec` is absent, and changed functions are marked "no test reaches this". Pinned in Task 14.
 2. **Spec files with fenced code blocks** that contain `#` lines or list markers. These must not become items. Pinned in Task 9.
 3. **Common names** (`main`, `handler`, `get`) spread across many files. These must not link a spec item, or an entry point, to everything with that name. Pinned in Tasks 9 and 11.
-4. **Call cycles and recursion.** Trace, entry paths, test reachability and reading order must all finish. Pinned in Tasks 7, 10, 11 and 13.
+4. **Call cycles and recursion.** Trace, entry paths, test reachability and reading order must all finish. Pinned in Tasks 7, 10, 11 and 13 (`flowOrder`).
 5. **Changed files that hold no symbols** (YAML config, lock files, unsupported languages). These appear as file items, or are collapsed, and never crash anything. Pinned in Task 12.
 
 ---
@@ -702,28 +702,93 @@ export function changeGroups(a: { layers: GroupLayer[]; head: CommitGraph; base:
 
 ---
 
-### Task 13: Suggested reading path
+### Task 13: Bite-sized steps (§8.9)
+
+**Files:**
+- Create: `src/analysis/steps.ts`
+- Modify: `src/config/config.ts` (add `steps: { maxLines: 150, maxItems: 8 }` to `Config` and to `DEFAULT_CONFIG`), `src/index/extract.ts` (export `symbolBlocks`)
+- Test: `test/analysis/steps.test.ts`, `test/config/config.test.ts`
+
+**Interfaces:**
+- Consumes: `ChangeGroup`, `ChangeItem` (Task 12), `CommitGraph` (Task 5), `Config` (Task 4), `EntryPoint` ids.
+- Produces:
+
+```ts
+export function flowOrder(ids: string[], g: CommitGraph, entries: Set<string>): string[];
+export function symbolBlocks(lang: LoadedLanguage, source: string, sym: Pick<SymbolFact, 'startLine' | 'endLine' | 'name'>): { startLine: number; endLine: number }[]; // top-level statements of the body
+export function largeSymbolRanges(repo: Repo, g: CommitGraph, ids: string[], maxLines: number): Promise<Map<string, { startLine: number; endLine: number }[]>>;
+export interface ReviewStep {
+  id: string;            // `<group id>.s<n>`, e.g. `g1.s2`
+  group: string; items: string[];
+  range?: { startLine: number; endLine: number }; // set only for a sub-step of one large symbol
+  lines: number; dependsOn: string[];             // earlier step ids
+}
+export function splitGroups(a: { groups: ChangeGroup[]; head: CommitGraph; base: CommitGraph; entries: Set<string>; ranges: Map<string, { startLine: number; endLine: number }[]>; cfg: Config }): ReviewStep[];
+```
+
+**Rules (spec §8.9; the budget is my call):**
+- **flowOrder:**
+  - A DFS preorder over `calls` edges, kept inside `ids`.
+  - It starts from the ids with no caller inside the set. Roots are sorted with entries first, then by path and start line.
+  - Ids not reached (cycles) are appended, sorted by path and line.
+- **Item size:** the item's line span in the head graph. Otherwise use the base graph (for removed items). Otherwise 1 (for `file` items).
+- **One step per group:** a group within budget (`lines <= steps.maxLines` and `items <= steps.maxItems`), a `cosmetic` group, and a group with `mechanical` set each become exactly one step.
+- **Splitting a larger group:**
+  - Walk its items in `flowOrder`, and start a new step before an item when either:
+    - adding it would break the budget; or
+    - it has no `calls`/`references` edge, in either direction, to any item in the current step, and the current step already holds at least half of `maxLines` or half of `maxItems`.
+- **One item over `maxLines`:**
+  - If `ranges` holds blocks for it, the item becomes consecutive sub-steps. Each sub-step merges its blocks up to `maxLines`, and its `range` is set.
+  - Otherwise it is a single step on its own.
+- **`symbolBlocks`:**
+  - Find the definition node by its rows, and take its body: the field `body`, or the last named child that is a block.
+  - Return one range per named child statement of the body, skipping comments.
+- **`largeSymbolRanges`:** reads each blob once, and returns blocks only for symbols longer than `maxLines`.
+- **dependsOn:** an earlier step that holds an item which an item in this step `calls` or `references`.
+- **Order:** steps follow group order. Within a group they follow walk order, and each group's step numbers start at `s1`.
+
+- [ ] **Step 1: Write the failing tests**
+  - `flowOrder` with `main` (an entry) → a → b, plus b → a (a cycle), and an unrelated `z`: gives `[main,a,b,z]`.
+  - Small group: a group of 2 items, 40 lines in total, gives one step `g1.s1` holding both items.
+  - Budget split: a behaviour group holds a chain a → b → c → d, each 60 lines, with `maxLines: 150`.
+    - The steps are `g1.s1 = [a,b]` and `g1.s2 = [c,d]`.
+    - `g1.s2.dependsOn` is `['g1.s1']`, because b calls c.
+  - Connectivity cut: a group holds `{a→b}` plus an unconnected `x`, sizes 50, 30 and 20, with `maxLines: 150`.
+    - Walk order is a, b, x. When x is reached, the step holds 80 lines, which is at least half of 150, and x has no edge to a or b.
+    - The steps are therefore `[a,b]` and `[x]`.
+  - Large symbol: an item of 320 lines, with ranges `[1-100],[101-200],[201-320]` and `maxLines: 150`, gives 3 sub-steps with the same `items`, `range`s in order, and ids `.s1`–`.s3`.
+  - A `mechanical` group of 14 items and a `cosmetic` group each give exactly one step.
+  - `symbolBlocks` on JS `function f(){\n  a();\n  // c\n  b();\n}`: gives `[{startLine:2,endLine:2},{startLine:4,endLine:4}]`.
+  - `config.test.ts`: `DEFAULT_CONFIG.steps` equals `{ maxLines: 150, maxItems: 8 }`.
+
+- [ ] **Step 2: Run them and confirm they fail**
+
+- [ ] **Step 3: Implement**
+
+- [ ] **Step 4: Run all tests and the typecheck, and confirm they pass**
+
+- [ ] **Step 5: Commit** with message `feat: split large change groups into bite-sized review steps`.
+
+---
+
+### Task 14: Suggested reading path
 
 **Files:**
 - Create: `src/analysis/reading.ts`
 - Test: `test/analysis/reading.test.ts`
 
 **Interfaces:**
-- Consumes: `SpecItem`, `SpecLink` (Task 9), `ChangeGroup` (Task 12), `CommitGraph`, `EntryPoint` (Task 11).
+- Consumes: `SpecItem`, `SpecLink` (Task 9), `ChangeGroup` (Task 12), `flowOrder` and `ReviewStep` (Task 13), `CommitGraph`, `EntryPoint` (Task 11).
 - Produces:
 
 ```ts
-export type ReadingOrder = 'spec' | 'tests-first' | 'by-pr';
-export interface ReadingStep { id: string; layer: number; group: string; spec: string | null }
-export function flowOrder(ids: string[], g: CommitGraph, entries: Set<string>): string[];
-export function readingPath(a: { items: SpecItem[]; links: SpecLink[]; groups: ChangeGroup[]; head: CommitGraph; entries: Set<string> }, order: ReadingOrder): ReadingStep[];
+export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
+export interface ReadingStep { id: string; layer: number; group: string; step: string; spec: string | null }
+export function readingPath(a: { items: SpecItem[]; links: SpecLink[]; groups: ChangeGroup[]; steps: ReviewStep[]; head: CommitGraph; entries: Set<string> }, order: ReadingOrder): ReadingStep[];
 ```
 
 **Rules (my call, §11):**
-- **flowOrder:**
-  - A DFS preorder over `calls` edges, kept inside `ids`.
-  - It starts from the ids with no caller inside the set. Roots are sorted with entries first, then by path and start line.
-  - Ids not reached (cycles) are appended, sorted by path and line.
+- **`steps` order (the default):** steps in their given order, with each step's items in `flowOrder`. `spec` is the first linked spec item in document order, or null.
 - **`spec` order:**
   - Go through the spec items in document order. For each, take its directly linked items, skipping any already emitted.
   - Arrange them in group order, then `flowOrder` within each group, with `spec` set to the item id.
@@ -734,12 +799,13 @@ export function readingPath(a: { items: SpecItem[]; links: SpecLink[]; groups: C
   - `cosmetic` groups are left out.
   - A `file` item takes its place by path.
   - `layer` is the item's lowest layer.
+  - `step` is the id of the step holding the item. An item split into sub-steps appears once, under its first sub-step.
 
 - [ ] **Step 1: Write the failing tests**
-  - `flowOrder` with `main`(entry) → a → b, plus b → a (a cycle), and an unrelated `z`: gives `[main,a,b,z]`.
   - `readingPath('spec')`:
     - The spec item `S1` links to `b`, and `S2` links to `a`. A group holds `{a,b}`, and another group holds `{c}`, which is unlinked.
-    - Steps are `b(S1)`, `a(S2)`, `c(null)`.
+    - The reading path is `b(S1)`, `a(S2)`, `c(null)`.
+  - `readingPath('steps')` with steps `g1.s1=[c]` and `g1.s2=[a]`: gives `c` then `a`, each carrying its `step`.
   - `tests-first` puts the test group's items first.
   - `by-pr` puts layer 0 items before layer 1 items.
   - A cosmetic group's items never appear.
@@ -750,11 +816,11 @@ export function readingPath(a: { items: SpecItem[]; links: SpecLink[]; groups: C
 
 - [ ] **Step 4: Run all tests and the typecheck, and confirm they pass**
 
-- [ ] **Step 5: Commit** with message `feat: suggested reading path with spec, tests-first and by-PR orders`.
+- [ ] **Step 5: Commit** with message `feat: suggested reading path with steps, spec, tests-first and by-PR orders`.
 
 ---
 
-### Task 14: `analyze`, `trace`, `paths` and `local` commands
+### Task 15: `analyze`, `trace`, `paths` and `local` commands
 
 **Files:**
 - Create: `src/analysis/analyze.ts`
@@ -771,6 +837,7 @@ export interface StackAnalysis {
   areas: Area[]; areaEdges: AreaEdge[];
   changed: string[]; neighbours: Record<string, number>;
   groups: ChangeGroup[]; collapsed: string[];
+  steps: ReviewStep[];
   rewrites: Rewrite[];
   entries: EntryPoint[];
   tests: { units: string[]; testedBy: Record<string, string[]> };
@@ -785,9 +852,10 @@ export function analyzeStack(repo: Repo, store: Store, opts: { top: string; base
 - The head graph is the top layer's head, and the base graph is the stack base.
 - `changed` holds the ids from every layer's changes that exist in the head.
 - Layer texts are the commit messages (`git log --format=%B` per commit; add `Repo.commitMessages(shas): Promise<string[]>`) plus the PR body.
+- Steps come from `splitGroups`, with `ranges` from `largeSymbolRanges(repo, head, <changed ids>, cfg.steps.maxLines)`.
 
 **CLI commands:**
-- `analyze <top> [--base b] [--no-fetch] [--spec file] [--config file] [--order spec|tests-first|by-pr] [--repo dir]` prints the `StackAnalysis` JSON.
+- `analyze <top> [--base b] [--no-fetch] [--spec file] [--config file] [--order steps|spec|tests-first|by-pr] [--repo dir]` prints the `StackAnalysis` JSON. The default order is `steps`.
 - `trace <symbolId> [--rev r] [--backward] [--depth n] [--before rev] [--repo dir]` prints a `FlowPath`, with clues added.
   - With `--before`, it also traces at that rev and prints `{ before, after, diff }`.
   - The diff uses `idMapFrom(diffSymbols(...))`.
@@ -799,7 +867,8 @@ export function analyzeStack(repo: Repo, store: Store, opts: { top: string; base
   - `analyze.test.ts` on `makeThreeLayerStack`, with no spec and no test files:
     - The result has no `spec`.
     - Every changed function has an `untested` risk.
-    - `readingPath` is non-empty, and every step has `spec: null`.
+    - `readingPath` is non-empty, and every entry has `spec: null` and a `step`.
+    - `steps` cover every non-cosmetic group.
     - `groups` cover every changed id that is not cosmetic.
   - With a spec file that names a changed symbol in a code span: `spec.status` has at least one `covered` item.
   - `main.test.ts` runs the CLI (`node bin/review-canvas.mjs`) with `REVIEW_CANVAS_GH=/usr/bin/false` and `REVIEW_CANVAS_HOME=<tmp>`:
@@ -809,7 +878,7 @@ export function analyzeStack(repo: Repo, store: Store, opts: { top: string; base
 
 - [ ] **Step 2: Run them and confirm they fail**
 
-- [ ] **Step 3: Implement, and update the roadmap row for Plan 2**
+- [ ] **Step 3: Implement, and update the roadmap: the Plan 2 row (language servers move to a plan after Plan 5; add bite-sized steps), the Plan 3 row (agent step titles and "after this step" lines), and the Plan 4 row (step-through mode)**
 
 - [ ] **Step 4: Run all tests and the typecheck, and confirm they pass**
 
