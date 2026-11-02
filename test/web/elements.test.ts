@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { edgeStyle, LAYER_COLOURS, levelForZoom, toFlow, visibleEdges } from '../../web/canvas/elements.ts';
+import { edgeStyle, LAYER_COLOURS, levelForZoom, litToDim, toFlow, visibleEdges } from '../../web/canvas/elements.ts';
 import type { GraphView, ViewEdge, ViewNode } from '../../web/api.ts';
 
 const node = (id: string, tone: ViewNode['tone'], over: Partial<ViewNode> = {}): ViewNode =>
@@ -80,4 +80,27 @@ test('toFlow puts parents before children whatever the input order', () => {
   };
   const ids = toFlow(view, pos(['s1', 'file:x', 'area']), { level: 3, focus: new Set(), dim: null }).nodes.map((n) => n.id);
   expect(ids).toEqual(['area', 'file:x', 's1']);
+});
+
+test('litToDim dims all but lit nodes and their ancestors', () => {
+  const view: GraphView = { truncated: false, edges: [], nodes: [
+    node('area:a', 'changed', { kind: 'area', label: 'a' }), node('file:a/x.ts', 'changed', { kind: 'file', parent: 'area:a' }),
+    node('sym:a/x.ts#f', 'changed', { parent: 'file:a/x.ts' }), node('sym:a/x.ts#g', 'changed', { parent: 'file:a/x.ts' }),
+    node('area:b', 'changed', { kind: 'area', label: 'b' }),
+  ] };
+  expect([...litToDim(view, new Set(['sym:a/x.ts#f']))].sort()).toEqual(['area:b', 'sym:a/x.ts#g']);
+});
+
+test('litToDim lights the nearest visible ancestor of a hidden id', () => {
+  const view: GraphView = { truncated: false, edges: [], nodes: [
+    node('area:a', 'changed', { kind: 'area', label: 'a' }), node('file:a/x.ts', 'changed', { kind: 'file', parent: 'area:a' }),
+    node('area:b', 'changed', { kind: 'area', label: 'b' }),
+  ] };
+  expect([...litToDim(view, new Set(['sym:a/x.ts#hidden']))]).toEqual(['area:b']);
+  expect([...litToDim(view, new Set(['file:b/y.ts']))]).toEqual(['area:a', 'file:a/x.ts']);
+});
+
+test('litToDim with an empty set dims nothing', () => {
+  const view: GraphView = { truncated: false, edges: [], nodes: [node('area:a', 'changed', { kind: 'area' })] };
+  expect(litToDim(view, new Set()).size).toBe(0);
 });

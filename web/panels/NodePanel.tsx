@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getNode, postQuestion, type NodeDto } from '../api.ts';
 import { subscribe } from '../events.ts';
 import { DiffView } from './DiffView.tsx';
@@ -12,19 +12,26 @@ export function NodePanel({ id }: { id: string }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
 
-  const load = useCallback(() => getNode(id).then(
-    (n) => { setNode(n); setError(null); },
-    (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
-  ), [id]);
+  const [askError, setAskError] = useState<string | null>(null);
+  const latest = useRef(0);
 
-  useEffect(() => { setNode(null); setDiffOpen(false); setText(''); void load(); }, [load]);
+  // Only the most recent request may update state, so a slow reply for a previous node is dropped.
+  const load = useCallback(() => {
+    const seq = ++latest.current;
+    return getNode(id).then(
+      (n) => { if (seq === latest.current) { setNode(n); setError(null); } },
+      (e: unknown) => { if (seq === latest.current) setError(e instanceof Error ? e.message : String(e)); },
+    );
+  }, [id]);
+
+  useEffect(() => { setNode(null); setDiffOpen(false); setText(''); setAskError(null); void load(); }, [load]);
   useEffect(() => subscribe((e) => { if (e.event === 'annotation' || e.event === 'question') void load(); }), [load]);
 
   const ask = async () => {
     const t = text.trim();
     if (!t || sending) return;
-    setSending(true);
-    try { await postQuestion(id, t); setText(''); await load(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setSending(false); }
+    setSending(true); setAskError(null);
+    try { await postQuestion(id, t); setText(''); await load(); } catch (e) { setAskError(e instanceof Error ? e.message : String(e)); } finally { setSending(false); }
   };
 
   if (error !== null) return <div className="error" role="alert">{error}</div>;
@@ -76,6 +83,7 @@ export function NodePanel({ id }: { id: string }) {
           </div>
         ))}
         <textarea aria-label="Ask the agent" placeholder="Ask the agent…" value={text} onChange={(e) => setText(e.target.value)} />
+        {askError !== null && <div className="error" role="alert">Could not send question: {askError}</div>}
         <button disabled={sending || !text.trim()} onClick={() => void ask()}>Ask the agent</button>
       </section>
 

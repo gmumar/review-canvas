@@ -81,3 +81,31 @@ export function toFlow(
     });
   return { nodes, edges };
 }
+
+/**
+ * Ids to dim so that only `lit` stays bright (plus ancestors of lit nodes). A lit id that is not in the view
+ * lights its nearest visible ancestor: the longest file whose path prefixes it, else the longest area dir.
+ * An empty `lit` dims nothing.
+ */
+export function litToDim(view: GraphView, lit: Set<string>): Set<string> {
+  if (lit.size === 0) return new Set();
+  const byId = new Map(view.nodes.map((n) => [n.id, n]));
+  const keep = new Set<string>();
+  const light = (id: string): void => {
+    for (let c: string | null = id; c !== null && byId.has(c) && !keep.has(c); c = byId.get(c)!.parent) keep.add(c);
+  };
+  for (const id of lit) {
+    if (byId.has(id)) { light(id); continue; }
+    const rest = id.replace(/^[a-z]+:/, '');
+    let best: ViewNode | undefined;
+    let bestLen = -1;
+    for (const n of view.nodes) {
+      if (n.kind === 'symbol') continue;
+      const key = n.kind === 'file' ? n.id.replace(/^file:/, '') : n.label;
+      const ok = n.kind === 'file' ? rest.startsWith(key) : key !== '' && rest.startsWith(key.endsWith('/') ? key : `${key}/`);
+      if (ok && key.length > bestLen && (n.kind === 'file' || best?.kind !== 'file')) { best = n; bestLen = key.length; }
+    }
+    if (best) light(best.id);
+  }
+  return new Set(view.nodes.filter((n) => !keep.has(n.id)).map((n) => n.id));
+}

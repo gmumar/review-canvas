@@ -2,7 +2,7 @@ import { Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow, useStore
 import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getView, postSelect, type GraphView, type LayersParam } from '../api.ts';
-import { toFlow, levelForZoom, type Box, type FlowNode } from './elements.ts';
+import { toFlow, levelForZoom, litToDim, type Box, type FlowNode } from './elements.ts';
 import { layout } from './layout.ts';
 import { edgeTypes } from './edges.tsx';
 import { CanvasActions, nodeTypes } from './nodes.tsx';
@@ -41,13 +41,7 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = 
     return () => { live = false; };
   }, [expand, layers]);
 
-  const dim = useMemo(() => {
-    if (lit === null || !laid) return dimProp;
-    const byId = new Map(laid.view.nodes.map((n) => [n.id, n]));
-    const keep = new Set<string>();
-    for (const id of lit) for (let c: string | null = id; c !== null && byId.has(c) && !keep.has(c); c = byId.get(c)!.parent) keep.add(c);
-    return new Set(laid.view.nodes.filter((n) => !keep.has(n.id)).map((n) => n.id));
-  }, [lit, laid, dimProp]);
+  const dim = useMemo(() => (lit === null || !laid ? dimProp : litToDim(laid.view, lit)), [lit, laid, dimProp]);
 
   const { nodes, edges } = useMemo(
     () => (laid ? toFlow(laid.view, laid.positions, { level, focus, dim }) : { nodes: [] as FlowNode[], edges: [] }),
