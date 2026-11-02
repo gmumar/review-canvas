@@ -13,10 +13,12 @@ export interface CanvasProps {
   onSelect(id: string): void;
   focus?: Set<string>;
   dim?: Set<string> | null;
+  /** Light only these nodes (and their ancestors); every other node is dimmed. Overrides `dim`. */
+  lit?: Set<string> | null;
 }
 const NO_FOCUS = new Set<string>();
 
-function Inner({ layers, onSelect, focus = NO_FOCUS, dim = null }: CanvasProps) {
+function Inner({ layers, onSelect, focus = NO_FOCUS, dim: dimProp = null, lit = null }: CanvasProps) {
   const [expand, setExpand] = useState<Set<string>>(new Set());
   const [laid, setLaid] = useState<{ view: GraphView; positions: Map<string, Box> } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +40,14 @@ function Inner({ layers, onSelect, focus = NO_FOCUS, dim = null }: CanvasProps) 
     })().catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
   }, [expand, layers]);
+
+  const dim = useMemo(() => {
+    if (lit === null || !laid) return dimProp;
+    const byId = new Map(laid.view.nodes.map((n) => [n.id, n]));
+    const keep = new Set<string>();
+    for (const id of lit) for (let c: string | null = id; c !== null && byId.has(c) && !keep.has(c); c = byId.get(c)!.parent) keep.add(c);
+    return new Set(laid.view.nodes.filter((n) => !keep.has(n.id)).map((n) => n.id));
+  }, [lit, laid, dimProp]);
 
   const { nodes, edges } = useMemo(
     () => (laid ? toFlow(laid.view, laid.positions, { level, focus, dim }) : { nodes: [] as FlowNode[], edges: [] }),

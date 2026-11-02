@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ApiError, getStack, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
+import { ApiError, getSpec, getStack, type SpecViewDto, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
 import { Canvas } from './canvas/Canvas.tsx';
+import { NodePanel } from './panels/NodePanel.tsx';
+import { SpecPanel } from './panels/SpecPanel.tsx';
+import { itemsForNode } from './panels/spec-state.ts';
 
 type LeftTab = 'spec' | 'steps' | 'reading';
 const TABS: { id: LeftTab; label: string }[] = [
@@ -18,10 +21,13 @@ export function App() {
   const [stepThrough, setStepThrough] = useState(false);
   const [tab, setTab] = useState<LeftTab>('spec');
   const [selected, setSelected] = useState<string | null>(null);
+  const [lit, setLit] = useState<Set<string> | null>(null);
+  const [spec, setSpec] = useState<SpecViewDto>({ spec: null });
 
   useEffect(() => {
     getStack().then(setStack, (e: unknown) => setError(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : String(e instanceof Error ? e.message : e)));
   }, []);
+  useEffect(() => { getSpec().then(setSpec, () => { /* the spec panel reports its own errors */ }); }, []);
   useEffect(() => subscribe(() => { /* Tasks 5-8 react to annotation, question and selection events */ }), []);
 
   if (error !== null) return <div className="error" role="alert">{error}</div>;
@@ -50,10 +56,12 @@ export function App() {
           <div className="tabs" role="tablist">
             {TABS.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
           </div>
-          <div className="placeholder">{TABS.find(t => t.id === tab)!.label} (coming soon)</div>
+          {tab === 'spec'
+            ? <SpecPanel onPick={setLit} highlight={selected ? itemsForNode(spec, selected) : []} />
+            : <div className="placeholder">{TABS.find(t => t.id === tab)!.label} (coming soon)</div>}
         </nav>
-        <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={setSelected} /></main>
-        <aside className="panel right" aria-label="Node detail"><div className="placeholder">{selected ?? 'Select a node to see its detail and diff.'}</div></aside>
+        <main className="canvas"><Canvas layers={layer as LayersParam} onSelect={setSelected} lit={lit} /></main>
+        <aside className="panel right" aria-label="Node detail">{selected ? <NodePanel id={selected} /> : <div className="placeholder">Select a node to see its detail and diff.</div>}</aside>
       </div>
     </div>
   );

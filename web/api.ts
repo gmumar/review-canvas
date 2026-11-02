@@ -37,7 +37,7 @@ export interface NodeDto {
   spec: (SpecLink | AiSpecLink)[];
   groups: { key: string; id: string; title: string | null }[];
   steps: { key: string; id: string; title: string | null }[];
-  questions: Question[];
+  questions: (Question & { answer: Annotation | null })[];
 }
 export type SpecViewDto =
   | { items: SpecItem[]; links: (SpecLink | AiSpecLink)[]; status: Record<string, SpecStatus>; notInSpec: string[] }
@@ -100,3 +100,4 @@ export const getPaths = (id: string): Promise<PathsDto> => api(`/api/paths/${enc
 export const getTests = (id: string): Promise<TestsDto> => api(`/api/tests/${enc(id)}`);
 export const postSelect = (nodes: string[]): Promise<{ ok: true }> => post('/api/select', { nodes });
 export const postReview = (id: number, status: 'accepted' | 'rejected'): Promise<Annotation> => post('/api/review', { id, status });
+export const postQuestion = (target: string, text: string): Promise<Question> => post('/api/questions', { target, text });

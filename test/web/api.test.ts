@@ -55,8 +55,8 @@ test('built bundle is offline: no external URLs', async () => {
   for (const f of ['app.js', 'index.html', 'app.css']) {
     const text = await readFile(path.join(dist, f), 'utf8');
     const urls = text.match(/https?:\/\/[^\s"'`)\\]+/g) ?? [];
-    // XML/EMF namespace identifiers (ELK's metamodel) and React/React Flow error-message text are strings the page never fetches.
-    const inert = /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)|^http:\/\/www\.w3\.org\/|^https:\/\/react\.dev\/errors\/|^https:\/\/(reactflow\.dev|\$\{o\}flow\.dev)([/?]|$)|^http:\/\/www\.eclipse\.org\/(elk|emf)\/|^http:\/\/\/org\/eclipse\/|^https?:\/\/$/;
+    // XML/EMF namespace identifiers (ELK's metamodel) and React/React Flow/highlight.js warning text are strings the page never fetches.
+    const inert = /^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)|^http:\/\/www\.w3\.org\/|^https:\/\/react\.dev\/errors\/|^https:\/\/(reactflow\.dev|\$\{\w+\}flow\.dev)([/?]|$)|^http:\/\/www\.eclipse\.org\/(elk|emf)\/|^http:\/\/\/org\/eclipse\/|^https:\/\/github\.com\/highlightjs\/highlight\.js\/(issues|wiki)\/|^https?:\/\/$/;
     const external = urls.filter(u => !inert.test(u));
     expect(external, f).toEqual([]);
   }
