@@ -1,6 +1,6 @@
 import type { SymbolChange } from '../diff/symbols.ts';
 import { getSymbols } from '../index/indexer.ts';
-import { symbolTokens } from '../index/extract.ts';
+import { symbolTokensMany } from '../index/extract.ts';
 import { loadLanguage } from '../lang/registry.ts';
 import type { Repo } from '../git/repo.ts';
 import type { Store } from '../store/store.ts';
@@ -56,7 +56,9 @@ export async function editSignatures(repo: Repo, store: Store, layers: GroupLaye
   };
 
   const wanted = new Set<string>();
-  const jobs: { id: string; base: { sha: string; blobSha: string; lang: string; sym: NonNullable<ReturnType<typeof find>> }; head: { sha: string; blobSha: string; lang: string; sym: NonNullable<ReturnType<typeof find>> } }[] = [];
+  type Side = { sha: string; blobSha: string; lang: string; sym: NonNullable<ReturnType<typeof find>> };
+  type Job = { id: string; base: Side; head: Side };
+  const jobs: Job[] = [];
   for (const [id, s] of span) {
     const b = filesOf(s.first.diffBaseSha).get(s.change.basePath ?? s.change.path);
     const h = filesOf(s.last.headSha).get(s.change.path);
@@ -71,15 +73,31 @@ export async function editSignatures(repo: Repo, store: Store, layers: GroupLaye
   const sources = new Map<string, string>();
   for await (const blob of repo.readBlobs([...wanted])) sources.set(blob.sha, blob.content.toString('utf8'));
 
-  const out = new Map<string, string>();
-  for (const j of jobs) {
-    const lang = await loadLanguage(j.base.lang as Parameters<typeof loadLanguage>[0]);
-    const headLang = j.head.lang === j.base.lang ? lang : await loadLanguage(j.head.lang as Parameters<typeof loadLanguage>[0]);
-    const bSrc = sources.get(j.base.blobSha);
-    const hSrc = sources.get(j.head.blobSha);
-    if (bSrc === undefined || hSrc === undefined) continue;
-    const sig = editSignature(symbolTokens(lang, bSrc, j.base.sym), symbolTokens(headLang, hSrc, j.head.sym));
-    if (sig !== '') out.set(j.id, sig);
+  // Parse each blob once and read every wanted symbol's tokens from that one parse.
+  type Which = 'base' | 'head';
+  const byBlob = new Map<string, { lang: string; syms: { sym: Side['sym']; job: number; side: Which }[] }>();
+  jobs.forEach((j, job) => {
+    for (const side of ['base', 'head'] as const) {
+      const e = byBlob.get(j[side].blobSha) ?? { lang: j[side].lang, syms: [] };
+      e.syms.push({ sym: j[side].sym, job, side });
+      byBlob.set(j[side].blobSha, e);
+    }
+  });
+  const tokens: { base?: string[]; head?: string[] }[] = jobs.map(() => ({}));
+  for (const [blobSha, e] of byBlob) {
+    const src = sources.get(blobSha);
+    if (src === undefined) continue;
+    const lang = await loadLanguage(e.lang as Parameters<typeof loadLanguage>[0]);
+    const got = symbolTokensMany(lang, src, e.syms.map((x) => x.sym));
+    e.syms.forEach((x, i) => { tokens[x.job]![x.side] = got[i]; });
   }
+
+  const out = new Map<string, string>();
+  jobs.forEach((j, i) => {
+    const { base, head } = tokens[i]!;
+    if (!base || !head) return;
+    const sig = editSignature(base, head);
+    if (sig !== '') out.set(j.id, sig);
+  });
   return out;
 }

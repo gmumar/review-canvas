@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { extractFile } from '../../src/index/extract.ts';
+import { expect, test, vi } from 'vitest';
+import { extractFile, symbolBlocks, symbolBlocksMany, symbolTokensMany } from '../../src/index/extract.ts';
 import { symbolId } from '../../src/index/ids.ts';
 import { loadLanguage } from '../../src/lang/registry.ts';
 import type { LanguageId } from '../../src/graph/types.ts';
@@ -123,4 +123,39 @@ test('registered entries', async () => {
   expect(await entries('rust', '#[test]\nfn h(){}')).toEqual([]);
   expect(await entries('python', 'if __name__ == "__main__":\n    run()\n')).toEqual([{ name: null, kind: 'main' }]);
   expect(await entries('c', 'int main(){return 0;}')).toEqual([]);
+});
+
+const MANY = 'function a() {\n  return 1;\n}\nfunction b() {\n  return 2;\n}\nfunction c() {\n  return 3;\n}\n';
+
+test('symbolTokensMany and symbolBlocksMany parse the source once for all symbols', async () => {
+  const lang = await loadLanguage('typescript');
+  const syms = extractFile(lang, MANY).symbols;
+  const parse = vi.spyOn(lang.parser, 'parse');
+  try {
+    const tokens = symbolTokensMany(lang, MANY, syms);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(tokens.map((t) => t.join(' '))).toEqual(['function ( ) { return 1 ; }', 'function ( ) { return 2 ; }', 'function ( ) { return 3 ; }']);
+    parse.mockClear();
+    const blocks = symbolBlocksMany(lang, MANY, syms);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(blocks[1]).toEqual([{ startLine: 5, endLine: 5 }]);
+  } finally { parse.mockRestore(); }
+});
+
+test('extractFile runs the tags query once', async () => {
+  const lang = await loadLanguage('typescript');
+  const matches = vi.spyOn(lang.tags, 'matches');
+  try {
+    extractFile(lang, MANY);
+    expect(matches).toHaveBeenCalledTimes(1);
+  } finally { matches.mockRestore(); }
+});
+
+test('symbolBlocks splits arrow-function symbols and never classes', async () => {
+  const lang = await loadLanguage('typescript');
+  const src = 'const g = (a: number) => {\n  const x = a;\n  return x;\n};\nconst h = (a: number) => a + 1;\nclass K {\n  m() {\n    return 1;\n  }\n}\n';
+  const sym = (name: string) => extractFile(lang, src).symbols.find((s) => s.name === name)!;
+  expect(symbolBlocks(lang, src, sym('g'))).toEqual([{ startLine: 2, endLine: 2 }, { startLine: 3, endLine: 3 }]);
+  expect(symbolBlocks(lang, src, sym('h'))).toEqual([]);
+  expect(symbolBlocks(lang, src, sym('K'))).toEqual([]);
 });

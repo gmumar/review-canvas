@@ -13,6 +13,9 @@ interface Def {
   kind: SymbolKind;
 }
 
+// Containers are never split into blocks: their members are their own review items.
+const NO_BLOCKS = new Set<string>(['class', 'interface', 'module']);
+
 const MEMBER_PREV = new Set(['.', '?.', 'optional_chain', '->', '::']);
 
 const sha1 = (s: string): string => createHash('sha1').update(s).digest('hex');
@@ -31,9 +34,9 @@ export function extractFile(lang: LoadedLanguage, source: string): FileFacts {
 }
 
 /** Definitions by name-node position; the widest definition wins (e.g. C: whole function over bare declarator). */
-function collectDefs(lang: LoadedLanguage, root: Parser.SyntaxNode): Map<string, Def> {
+function collectDefs(matches: Parser.QueryMatch[]): Map<string, Def> {
   const defsByKey = new Map<string, Def>();
-  for (const m of lang.tags.matches(root)) {
+  for (const m of matches) {
     const nameCap = m.captures.find((c) => c.name === 'name');
     if (!nameCap) continue;
     for (const c of m.captures) {
@@ -51,10 +54,11 @@ function collectDefs(lang: LoadedLanguage, root: Parser.SyntaxNode): Map<string,
 }
 
 function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
-  const defsByKey = collectDefs(lang, root);
+  const tagMatches = lang.tags.matches(root);
+  const defsByKey = collectDefs(tagMatches);
   const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number; member: boolean }>();
 
-  for (const m of lang.tags.matches(root)) {
+  for (const m of tagMatches) {
     const nameCap = m.captures.find((c) => c.name === 'name');
     if (!nameCap) continue;
     for (const c of m.captures) {
@@ -193,49 +197,73 @@ function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>, nameKey: string
   return { all, code };
 }
 
-/** Own code leaves of one symbol (as hashed into `codeHash`), found by its rows and name. */
-export function symbolTokens(
-  lang: LoadedLanguage,
-  source: string,
-  sym: Pick<SymbolFact, 'startLine' | 'endLine' | 'name'>,
-): string[] {
+type SymKey = Pick<SymbolFact, 'startLine' | 'endLine' | 'name'>;
+type Block = { startLine: number; endLine: number };
+
+function findDef(defs: Def[], sym: SymKey): Def | undefined {
+  return defs
+    .filter((d) => d.name === sym.name && d.node.startPosition.row + 1 === sym.startLine && d.node.endPosition.row + 1 === sym.endLine)
+    .sort((a, b) => b.node.endIndex - b.node.startIndex - (a.node.endIndex - a.node.startIndex))[0];
+}
+
+/** Own code leaves of several symbols of one file (as hashed into `codeHash`): one parse for all of them. */
+export function symbolTokensMany(lang: LoadedLanguage, source: string, syms: SymKey[]): string[][] {
   const tree = lang.parser.parse(source);
-  if (!tree) return [];
+  if (!tree) return syms.map(() => []);
   try {
-    const defs = collectDefs(lang, tree.rootNode);
-    const defKeys = new Set([...defs.values()].map((d) => posKey(d.node)));
-    const found = [...defs.values()]
-      .filter((d) => d.name === sym.name && d.node.startPosition.row + 1 === sym.startLine && d.node.endPosition.row + 1 === sym.endLine)
-      .sort((a, b) => b.node.endIndex - b.node.startIndex - (a.node.endIndex - a.node.startIndex))[0];
-    return found ? ownLeaves(found.node, defKeys, posKey(found.nameNode)).code : [];
+    const defs = [...collectDefs(lang.tags.matches(tree.rootNode)).values()];
+    const defKeys = new Set(defs.map((d) => posKey(d.node)));
+    return syms.map((sym) => {
+      const found = findDef(defs, sym);
+      return found ? ownLeaves(found.node, defKeys, posKey(found.nameNode)).code : [];
+    });
+  } finally {
+    tree.delete();
+  }
+}
+
+/** Own code leaves of one symbol, found by its rows and name. */
+export function symbolTokens(lang: LoadedLanguage, source: string, sym: SymKey): string[] {
+  return symbolTokensMany(lang, source, [sym])[0]!;
+}
+
+/** The function body of a definition node; for `const g = (a) => {...}` this goes down through the declarator's value. */
+function bodyOf(node: Parser.SyntaxNode): Parser.SyntaxNode | null {
+  const direct = node.childForFieldName('body');
+  if (direct) return direct;
+  const FN = /function|lambda|closure|arrow/;
+  let value: Parser.SyntaxNode | null = null;
+  if (node.type === 'variable_declarator') value = node.childForFieldName('value');
+  else value = node.namedChildren.find((c) => c.type === 'variable_declarator')?.childForFieldName('value') ?? null;
+  if (value && FN.test(value.type)) {
+    const body = value.childForFieldName('body');
+    // an expression body (`(a) => a + 1`) has no statements to split
+    return body && body.type.includes('block') ? body : null;
+  }
+  return [...node.namedChildren].reverse().find((c) => c.type.includes('block') || c.type.includes('body')) ?? null;
+}
+
+/** Line ranges of the top-level statements in the bodies of several symbols of one file: one parse for all. */
+export function symbolBlocksMany(lang: LoadedLanguage, source: string, syms: SymKey[]): Block[][] {
+  const tree = lang.parser.parse(source);
+  if (!tree) return syms.map(() => []);
+  try {
+    const defs = [...collectDefs(lang.tags.matches(tree.rootNode)).values()];
+    return syms.map((sym) => {
+      const found = findDef(defs, sym);
+      if (!found || NO_BLOCKS.has(found.kind)) return [];
+      const body = bodyOf(found.node);
+      if (!body) return [];
+      return body.namedChildren
+        .filter((c) => !c.type.includes('comment'))
+        .map((c) => ({ startLine: c.startPosition.row + 1, endLine: c.endPosition.row + 1 }));
+    });
   } finally {
     tree.delete();
   }
 }
 
 /** Line ranges of the top-level statements in one symbol's body (comments skipped), found by its rows and name. */
-export function symbolBlocks(
-  lang: LoadedLanguage,
-  source: string,
-  sym: Pick<SymbolFact, 'startLine' | 'endLine' | 'name'>,
-): { startLine: number; endLine: number }[] {
-  const tree = lang.parser.parse(source);
-  if (!tree) return [];
-  try {
-    const found = [...collectDefs(lang, tree.rootNode).values()]
-      .filter((d) => d.name === sym.name && d.node.startPosition.row + 1 === sym.startLine && d.node.endPosition.row + 1 === sym.endLine)
-      .sort((a, b) => b.node.endIndex - b.node.startIndex - (a.node.endIndex - a.node.startIndex))[0];
-    if (!found) return [];
-    const node = found.node;
-    const body =
-      node.childForFieldName('body') ??
-      [...node.namedChildren].reverse().find((c) => c.type.includes('block') || c.type.includes('body')) ??
-      null;
-    if (!body) return [];
-    return body.namedChildren
-      .filter((c) => !c.type.includes('comment'))
-      .map((c) => ({ startLine: c.startPosition.row + 1, endLine: c.endPosition.row + 1 }));
-  } finally {
-    tree.delete();
-  }
+export function symbolBlocks(lang: LoadedLanguage, source: string, sym: SymKey): Block[] {
+  return symbolBlocksMany(lang, source, [sym])[0]!;
 }
