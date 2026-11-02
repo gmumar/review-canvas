@@ -7,6 +7,8 @@ import type {
 } from '../graph/types.ts';
 
 export interface Store {
+  /** Underlying database, so other modules can add their own tables. */
+  readonly db: DatabaseSync;
   hasBlob(sha: string, lang: LanguageId | null): boolean;
   putBlob(sha: string, lang: LanguageId | null, facts: FileFacts | null, status: CommitFile['status']): void;
   getBlobFacts(sha: string, lang: LanguageId | null): FileFacts | null;
@@ -99,6 +101,7 @@ export function openStore(dbPath: string, opts?: { indexVersion?: number }): Sto
   const tx = (fn: () => void): void => transaction(fn);
 
   return {
+    db,
     hasBlob: (sha, lang) => db.prepare('SELECT 1 FROM blobs WHERE sha = ? AND lang = ?').get(sha, lang ?? '') !== undefined,
     putBlob(sha, lang, facts, status) {
       tx(() => {
