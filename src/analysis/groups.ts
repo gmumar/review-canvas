@@ -1,5 +1,4 @@
-import type { Config } from '../config/config.ts';
-import { matchGlob } from '../config/glob.ts';
+import { isCollapsed as pathCollapsed, type Config } from '../config/config.ts';
 import type { ChangeKind } from '../diff/symbols.ts';
 import { idMapFrom } from '../flow/compare.ts';
 import type { CommitGraph } from '../graph/load.ts';
@@ -17,7 +16,7 @@ export function changeGroups(a: {
   layers: GroupLayer[]; head: CommitGraph; base: CommitGraph; signatures: Map<string, string>; cfg: Config;
 }): { groups: ChangeGroup[]; collapsed: string[] } {
   const { cfg } = a;
-  const isCollapsed = (p: string): boolean => cfg.collapsed.some((g) => matchGlob(p, g));
+  const isCollapsed = (p: string): boolean => pathCollapsed(p, cfg);
   const collapsed = new Set<string>();
   const items = new Map<string, ChangeItem>();
   const addLayer = (item: ChangeItem, layer: number): void => {
@@ -67,6 +66,13 @@ export function changeGroups(a: {
     });
     for (const it of list) items.delete(it.id);
   }
+
+  // Format-only and comment-only edits never join behaviour groups: they share one cosmetic group.
+  const cosmetic: ChangeItem[] = [];
+  for (const it of [...items.values()]) {
+    if (it.kind === 'format-only' || it.kind === 'comment-only') { cosmetic.push(it); items.delete(it.id); }
+  }
+  if (cosmetic.length > 0) groups.push({ class: 'cosmetic', items: cosmetic });
 
   // Connect the rest.
   const ids = [...items.keys()];
@@ -141,6 +147,5 @@ function classify(list: ChangeItem[], testItem: Map<string, boolean>): GroupClas
   if (list.every((i) => i.kind === 'moved' || i.kind === 'renamed')) return 'rename-move';
   if (list.every((i) => testItem.get(i.id))) return 'tests';
   if (list.every((i) => i.kind === 'file')) return 'wiring';
-  if (list.every((i) => i.kind === 'format-only' || i.kind === 'comment-only')) return 'cosmetic';
   return 'behaviour';
 }

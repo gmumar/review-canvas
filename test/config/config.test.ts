@@ -56,3 +56,29 @@ describe('loadConfig', () => {
     await expect(loadConfig(dir)).rejects.toThrow('unknown config key: nope');
   });
 });
+
+describe('loadConfig validation', () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'rc-config-')); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  const load = async (json: string) => { const f = join(dir, 'c.json'); await writeFile(f, json); return loadConfig(dir, f); };
+
+  it('rejects inherited keys such as toString', async () => {
+    await expect(load('{"toString": 1}')).rejects.toThrow('unknown config key: toString');
+  });
+  it.each([
+    ['{"collapsed": "x"}', 'collapsed'],
+    ['{"collapsed": [1]}', 'collapsed'],
+    ['{"maxEntryPaths": "3"}', 'maxEntryPaths'],
+    ['{"neighbourHops": null}', 'neighbourHops'],
+    ['{"steps": 5}', 'steps'],
+    ['{"risk": []}', 'risk'],
+  ])('rejects %s', async (json, key) => {
+    await expect(load(json)).rejects.toThrow(`invalid config value: ${key}`);
+  });
+  it('accepts values of the right shape', async () => {
+    const c = await load('{"maxEntryPaths": 1, "collapsed": ["a/**"], "steps": {"maxLines": 5}}');
+    expect(c.maxEntryPaths).toBe(1);
+    expect(c.steps).toEqual({ maxLines: 5, maxItems: 8 });
+  });
+});

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { matchGlob } from './glob.ts';
 
 export interface Config {
   collapsed: string[]; // generated, lock and vendored files
@@ -37,6 +38,19 @@ export const DEFAULT_CONFIG: Config = {
   steps: { maxLines: 150, maxItems: 8 },
 };
 
+/** Whether a path falls under the `collapsed` globs (generated, lock and vendored files). */
+export function isCollapsed(path: string, cfg: Pick<Config, 'collapsed'>): boolean {
+  return cfg.collapsed.some((g) => matchGlob(path, g));
+}
+
+/** A user value must have the same shape as the default it replaces. */
+function sameShape(def: unknown, value: unknown): boolean {
+  if (Array.isArray(def)) return Array.isArray(value) && value.every((v) => typeof v === 'string');
+  if (typeof def === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (isPlainObject(def)) return isPlainObject(value);
+  return typeof value === typeof def;
+}
+
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -53,7 +67,8 @@ export async function loadConfig(repoDir: string, file?: string): Promise<Config
   if (!isPlainObject(user)) throw new Error('config must be a JSON object');
   const merged = structuredClone(DEFAULT_CONFIG) as unknown as Record<string, unknown>;
   for (const [key, value] of Object.entries(user)) {
-    if (!(key in DEFAULT_CONFIG)) throw new Error(`unknown config key: ${key}`);
+    if (!Object.hasOwn(DEFAULT_CONFIG, key)) throw new Error(`unknown config key: ${key}`);
+    if (!sameShape((DEFAULT_CONFIG as unknown as Record<string, unknown>)[key], value)) throw new Error(`invalid config value: ${key}`);
     const base = merged[key];
     merged[key] = isPlainObject(base) && isPlainObject(value) ? { ...base, ...value } : value;
   }

@@ -142,3 +142,12 @@ test('a symbol changed in two layers is one item', () => {
   expect(groups[0].items).toHaveLength(1);
   expect(groups[0].items[0].layers).toEqual([0, 1]);
 });
+
+test('a reformatted function that a modified function calls stays in the cosmetic group', () => {
+  const caller = gsym('src/a.ts', 'caller');
+  const fmt = gsym('src/b.ts', 'fmt');
+  const cmt = gsym('src/c.ts', 'cmt');
+  const { groups } = run([layer(0, [chg(caller, 'modified'), chg(fmt, 'format-only'), chg(cmt, 'comment-only')])], [caller, fmt, cmt],
+    [edge(caller.id, fmt.id)]);
+  expect(groups.map((g) => [g.class, names(g)])).toEqual([['behaviour', ['caller']], ['cosmetic', ['cmt', 'fmt']]]);
+});
