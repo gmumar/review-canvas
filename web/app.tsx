@@ -1,0 +1,58 @@
+import { useEffect, useState } from 'react';
+import { ApiError, getStack, type ReadingOrder, type StackDto } from './api.ts';
+import { subscribe } from './events.ts';
+
+type LeftTab = 'spec' | 'steps' | 'reading';
+const TABS: { id: LeftTab; label: string }[] = [
+  { id: 'spec', label: 'Spec' }, { id: 'steps', label: 'Groups/steps' }, { id: 'reading', label: 'Reading path' },
+];
+const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
+export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
+
+export function App() {
+  const [stack, setStack] = useState<StackDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [layer, setLayer] = useState('stack');
+  const [order, setOrder] = useState<ReadingOrder>('steps');
+  const [stepThrough, setStepThrough] = useState(false);
+  const [tab, setTab] = useState<LeftTab>('spec');
+
+  useEffect(() => {
+    getStack().then(setStack, (e: unknown) => setError(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : String(e instanceof Error ? e.message : e)));
+  }, []);
+  useEffect(() => subscribe(() => { /* Tasks 5-8 react to annotation, question and selection events */ }), []);
+
+  if (error !== null) return <div className="error" role="alert">{error}</div>;
+  if (stack === null) return <div className="placeholder">Loading…</div>;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <span className="title">{stack.layers.at(-1)?.branch ?? 'stack'} (base {stack.base.branch})</span>
+        <label>Layer
+          <select value={layer} onChange={e => setLayer(e.target.value)}>
+            <option value="stack">Whole stack</option>
+            {stack.layers.map(l => <option key={l.index} value={`one:${l.index}`}>{`Layer ${l.index}: ${l.branch}`}</option>)}
+            {stack.layers.map(l => <option key={`u${l.index}`} value={`upto:${l.index}`}>{`Up to layer ${l.index}`}</option>)}
+          </select>
+        </label>
+        <label>Reading order
+          <select value={order} onChange={e => setOrder(e.target.value as ReadingOrder)}>
+            {ORDERS.map(o => <option key={o} value={o}>{o}</option>)}
+          </select>
+        </label>
+        <label><input type="checkbox" checked={stepThrough} onChange={e => setStepThrough(e.target.checked)} /> Step through</label>
+      </header>
+      <div className="body">
+        <nav className="panel" aria-label="Left panel">
+          <div className="tabs" role="tablist">
+            {TABS.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
+          </div>
+          <div className="placeholder">{TABS.find(t => t.id === tab)!.label} (coming soon)</div>
+        </nav>
+        <main className="canvas"><div className="placeholder">Canvas (coming soon)</div></main>
+        <aside className="panel right" aria-label="Node detail"><div className="placeholder">Select a node to see its detail and diff.</div></aside>
+      </div>
+    </div>
+  );
+}

@@ -20,9 +20,14 @@ import { openSession } from '../session/session.ts';
 import { startServer } from '../server/http.ts';
 import { readServerInfo, serverInfoPath, writeServerInfo } from '../server/info.ts';
 import { registerApi } from '../server/api.ts';
+import { DEFAULT_DIST, registerStatic } from '../server/static.ts';
 import { registerQuestionRoute } from '../server/questions-route.ts';
 import { bridgeStdio } from '../mcp/stdio-bridge.ts';
-import { rm } from 'node:fs/promises';
+import { access, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 /** The git toplevel of a directory: server.json lives next to the store, which is keyed on it. */
 const toplevel = async (dir: string): Promise<string> => (await openRepo(resolve(dir))).dir;
@@ -35,6 +40,16 @@ const alive = (pid: number): boolean => {
     return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 };
+
+/** Builds the web bundle on first use (a fresh checkout has no dist/). */
+async function ensureWebBuilt(): Promise<void> {
+  try {
+    await access(join(DEFAULT_DIST, 'index.html'));
+  } catch {
+    console.log('building web bundle...');
+    await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../../scripts/build-web.mjs', import.meta.url))]);
+  }
+}
 
 const ORDERS = ['steps', 'spec', 'tests-first', 'by-pr'];
 
@@ -229,6 +244,8 @@ program
     try {
       registerQuestionRoute();
       registerApi();
+      await ensureWebBuilt();
+      registerStatic();
       server = await startServer(session, { port });
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
       console.log(`review-canvas serving ${server.url}`);
