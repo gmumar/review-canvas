@@ -69,7 +69,7 @@ test('rejects missing or wrong token, bad Origin, bad Host; health is open', asy
 
 test('listens on 127.0.0.1 only', async () => {
   const { server } = await setup();
-  expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  expect(server.address).toBe('127.0.0.1');
   expect((await fetch(`${server.url}/health`)).status).toBe(200);
 }, 60000);
 
@@ -79,4 +79,16 @@ test('writeServerInfo / readServerInfo round-trip with mode 0600', async () => {
   const file = await writeServerInfo(r.dir, info);
   expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
   expect(await readServerInfo(r.dir)).toEqual(info);
+}, 60000);
+
+test('two servers in one process answer only their own token', async () => {
+  const { r, server: a } = await setup();
+  const session = await openSession({ repoDir: r.dir, top: 'feat-3', fetch: false, gh: offlineGh });
+  const b = await startServer(session);
+  cleanups.push(async () => { await b.close(); session.close(); });
+  const h = (to: { port: number }, as: { token: string }) => ({ Host: `127.0.0.1:${to.port}`, 'content-type': 'application/json', Authorization: `Bearer ${as.token}` });
+  expect(await raw(a.port, '/mcp', h(a, b))).toBe(401);
+  expect(await raw(b.port, '/mcp', h(b, a))).toBe(401);
+  expect(await raw(a.port, '/mcp', h(a, a))).not.toBe(401);
+  expect(await raw(b.port, '/mcp', h(b, b))).not.toBe(401);
 }, 60000);

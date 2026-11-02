@@ -6,17 +6,18 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createMcpServer } from '../mcp/server.ts';
 import type { ReviewSession } from '../session/session.ts';
 
-export interface RunningServer { url: string; token: string; port: number; close(): Promise<void> }
+export interface RunningServer { url: string; token: string; port: number; address: string; close(): Promise<void> }
 
 export interface RouteContext { session: ReviewSession; token: string; port: number }
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: RouteContext) => Promise<void> | void;
 
-const routes = new Map<string, RouteHandler>();
+/** Extra routes registered by other modules. Every server copies them when it starts; built-ins are per server. */
+const extraRoutes = new Map<string, RouteHandler>();
 const routeKey = (method: string, path: string): string => `${method.toUpperCase()} ${path}`;
 
-/** Registers a handler for an exact method and path. Plan 4 extends the server through this. */
+/** Registers a handler for an exact method and path on servers started afterwards. Plan 4 extends the server through this. */
 export function addRoute(method: string, path: string, handler: RouteHandler): void {
-  routes.set(routeKey(method, path), handler);
+  extraRoutes.set(routeKey(method, path), handler);
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -66,7 +67,8 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
     await transport.handleRequest(req, res, body);
   };
 
-  addRoute('GET', '/health', (_req, res) => send(res, 200, { ok: true }));
+  const routes = new Map<string, RouteHandler>(extraRoutes);
+  routes.set(routeKey('GET', '/health'), (_req, res) => send(res, 200, { ok: true }));
   for (const m of ['POST', 'GET', 'DELETE']) routes.set(routeKey(m, '/mcp'), mcp);
 
   const http = createServer((req, res) => {
@@ -91,10 +93,11 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
     http.once('error', reject);
     http.listen(opts.port ?? 0, '127.0.0.1', () => resolve());
   });
-  port = (http.address() as AddressInfo).port;
+  const bound = http.address() as AddressInfo;
+  port = bound.port;
 
   return {
-    url: `http://127.0.0.1:${port}`, token, port,
+    url: `http://127.0.0.1:${port}`, token, port, address: bound.address,
     close: async () => {
       for (const t of [...transports.values()]) await t.close().catch(() => {});
       transports.clear();
