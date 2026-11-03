@@ -38,8 +38,8 @@ test('untested and sensitive-path signals', async () => {
   const g = await graph();
   const ev = testEvidence(g, DEFAULT_CONFIG);
   const r = riskSignals(g, [chg('sym:src/c.ts#c:function', 'src/c.ts'), chg('sym:src/auth/x.ts#x:function', 'src/auth/x.ts')], ev, DEFAULT_CONFIG);
-  expect(r.get('sym:src/c.ts#c:function')).toContainEqual({ kind: 'untested', detail: 'no test reaches this' });
-  expect(r.get('sym:src/auth/x.ts#x:function')).toContainEqual({ kind: 'sensitive-path', detail: '**/auth/**' });
+  expect(r.get('sym:src/c.ts#c:function')).toContainEqual({ kind: 'untested', detail: 'Untested · no test reaches this' });
+  expect(r.get('sym:src/auth/x.ts#x:function')).toContainEqual({ kind: 'sensitive-path', detail: 'Sensitive path · **/auth/**' });
   expect(r.get('sym:src/a.ts#a:function')).toBeUndefined();
 });
 
@@ -48,7 +48,7 @@ test('callers signal honours minCallers', async () => {
   const ev = testEvidence(g, DEFAULT_CONFIG);
   const cfg = { ...DEFAULT_CONFIG, risk: { ...DEFAULT_CONFIG.risk, minCallers: 2 } };
   const r = riskSignals(g, [chg('sym:src/a.ts#a:function', 'src/a.ts')], ev, cfg);
-  expect(r.get('sym:src/a.ts#a:function')).toContainEqual({ kind: 'callers', detail: '2 callers' });
+  expect(r.get('sym:src/a.ts#a:function')).toContainEqual({ kind: 'callers', detail: 'Widely used · 2 callers' });
   expect(r.get('sym:src/a.ts#a:function')!.some((s) => s.kind === 'untested')).toBe(false);
 });
 
@@ -56,7 +56,7 @@ test('size signal and skipped change kinds', async () => {
   const g = await graph();
   const ev = testEvidence(g, DEFAULT_CONFIG);
   const id = 'sym:src/c.ts#c:function';
-  expect(riskSignals(g, [chg(id, 'src/c.ts', 'modified', 81)], ev, DEFAULT_CONFIG).get(id)).toContainEqual({ kind: 'size', detail: '81 lines' });
+  expect(riskSignals(g, [chg(id, 'src/c.ts', 'modified', 81)], ev, DEFAULT_CONFIG).get(id)).toContainEqual({ kind: 'size', detail: 'Large change · 81 lines' });
   expect(riskSignals(g, [chg(id, 'src/c.ts', 'modified', 80)], ev, DEFAULT_CONFIG).get(id)!.some((s) => s.kind === 'size')).toBe(false);
   for (const k of ['removed', 'format-only', 'comment-only'] as const) {
     expect(riskSignals(g, [chg(id, 'src/c.ts', k, 500)], ev, DEFAULT_CONFIG).size).toBe(0);

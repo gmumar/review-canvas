@@ -406,3 +406,73 @@ test('a crumb with no matching card gets the last path segment as its label', as
   const d = cards(await buildScreen(s, 'dir:svc', { layers: stack }));
   expect(d.crumbs).toEqual([{ id: 'root', label: 'All changes' }, { id: 'dir:svc', label: 'svc/' }]);
 });
+
+test('root headline counts every step, the same number as the Start button, even steps no card holds', async () => {
+  const sp = flat(3);
+  const base = fake(sp);
+  const stray = { id: 'g9.s1', group: 'g9', items: ['sym:gone/x.py#transient:function'], lines: 1, dependsOn: [] };
+  const withStray = { ...base, analysis: { ...base.analysis, steps: [...base.analysis.steps, stray] } } as unknown as ReviewSession;
+  const r = cards(await buildScreen(withStray, 'root', { layers: stack }));
+  expect(r.headline.text).toContain('in 4 steps');
+  expect(withStray.analysis.steps).toHaveLength(4);
+  // A card still counts only the steps touching it.
+  expect(r.cards.map((c) => c.steps)).toEqual([1, 1, 1]);
+});
+
+/** One area `svc` with `folders` sub-folders (one changed file each) and `loose` changed files directly in it. */
+function looseSpec(folders: number, loose: number): Spec {
+  const syms: GraphSymbol[] = [];
+  const files: string[] = [];
+  for (let i = 0; i < folders; i++) { const p = `svc/d${i}/m.py`; files.push(p); syms.push(mkSym(p, `d${i}`)); }
+  for (let i = 0; i < loose; i++) { const p = `svc/f${String(i).padStart(2, '0')}.py`; files.push(p); syms.push(mkSym(p, `f${i}`)); }
+  return { areas: { svc: files }, syms, changed: syms.map((x) => x.id) };
+}
+
+test('3 folders and 12 loose files give 4 cards; the files card opens a paged screen of the files', async () => {
+  const s = fake(looseSpec(3, 12));
+  const a = cards(await buildScreen(s, 'area:svc', { layers: stack }));
+  expect(a.cards.map((c) => [c.id, c.kind])).toEqual([
+    ['dir:svc/d0', 'dir'], ['dir:svc/d1', 'dir'], ['dir:svc/d2', 'dir'], ['files:svc', 'files'],
+  ]);
+  const files = a.cards.find((c) => c.kind === 'files')!;
+  expect(files).toMatchObject({ id: 'files:svc', label: '12 files', desc: { text: 'in svc/', stale: false }, changes: 12, steps: 12, layers: [0], drill: true });
+
+  const f = cards(await buildScreen(s, 'files:svc', { layers: stack }));
+  expect(f.cards).toHaveLength(MAX_CARDS);
+  expect(f.cards.slice(0, 7).every((c) => c.kind === 'file')).toBe(true);
+  expect(f.cards[7]).toMatchObject({ kind: 'more', label: '5 more' });
+  expect(f.page).toEqual({ index: 0, total: 2 });
+  expect(f.crumbs.map((c) => c.label)).toEqual(['All changes', 'svc/', 'files']);
+  expect(f.crumbs.map((c) => c.id)).toEqual(['root', 'area:svc', 'files:svc']);
+  const p2 = cards(await buildScreen(s, 'files:svc', { layers: stack, page: 1 }));
+  expect(p2.cards.map((c) => c.kind)).toEqual(['file', 'file', 'file', 'file', 'file']);
+  await expect(buildScreen(s, 'files:nope', { layers: stack })).rejects.toThrow('unknown screen');
+});
+
+test('a step lights the files card; two loose files open the files screen', async () => {
+  const sp = looseSpec(3, 12);
+  const id = (path: string, name: string): string => mkSym(path, name).id;
+  const s = fake({ ...sp, steps: [{ items: [id('svc/f00.py', 'f0'), id('svc/d0/m.py', 'd0')] }, { items: [id('svc/f00.py', 'f0'), id('svc/f01.py', 'f1')] }] });
+  const mixed = screenForStep(s, 'g1.s1');
+  expect(mixed.at).toBe('area:svc');
+  expect(mixed.lit.sort()).toEqual(['dir:svc/d0', 'files:svc']);
+  const both = screenForStep(s, 'g1.s2');
+  expect(both.at).toBe('files:svc');
+  expect(both.lit.sort()).toEqual(['file:svc/f00.py', 'file:svc/f01.py']);
+});
+
+test('few loose files stay as file cards', async () => {
+  const a = cards(await buildScreen(fake(looseSpec(3, 3)), 'area:svc', { layers: stack }));
+  expect(a.cards.map((c) => c.kind)).toEqual(Array(6).fill('file'));
+});
+
+test('stub labels use the card label: the top-level area is "root files"', async () => {
+  const main = mkSym('main.py', 'main');
+  const a = mkSym('svc/a.py', 'a');
+  const s = fake({ areas: { '.': ['main.py'], svc: ['svc/a.py'] }, syms: [main, a], changed: [main.id, a.id], edges: [call(a, main)] });
+  const r = cards(await buildScreen(s, 'area:svc', { layers: stack }));
+  expect(r.stubs.map((x) => x.label)).toEqual(['root files']);
+  const root = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(root.cards.map((c) => c.label)).toContain('root files');
+  expect(JSON.stringify([r, root])).not.toContain('top level');
+});

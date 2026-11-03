@@ -4,7 +4,7 @@ import type { CommitGraph } from '../graph/load.ts';
 import type { Edge, GraphSymbol } from '../graph/types.ts';
 import { symbolBlocksMany } from '../index/extract.ts';
 import { loadLanguage } from '../lang/registry.ts';
-import type { ChangeGroup } from './groups.ts';
+import type { ChangeGroup, ChangeItem } from './groups.ts';
 
 const CONTAINER_KINDS = new Set<string>(['class', 'interface', 'module']);
 
@@ -154,6 +154,8 @@ export function splitGroups(a: {
   ranges: Map<string, Range[]>; cfg: Config;
   /** Changed head lines per modified/moved/renamed item (see `changedLinesByItem`); absent ids count their own lines. */
   changedLines?: Map<string, number[]>;
+  /** Area id per path, for packing small steps. Paths it lacks count as their own folder. */
+  areaOf?: Map<string, string>;
 }): ReviewStep[] {
   const { head, base, cfg } = a;
   const { maxLines, maxItems } = cfg.steps;
@@ -252,5 +254,60 @@ export function splitGroups(a: {
       for (const id of step.items) stepOfItem.set(id, [...(stepOfItem.get(id) ?? []), step.id]);
     }
   }
-  return steps;
+  return packSteps(steps, a.groups, cfg.steps, a.areaOf ?? new Map());
+}
+
+/**
+ * Merge runs of consecutive small steps into one, so a repo of many tiny groups reads in digestible steps.
+ * Steps merge when they come from the same kind of group, share a PR (the first layer of their items) and
+ * an area, neither is a sub-step of a large symbol, and the result stays in budget. The merged step keeps
+ * the first step's id; `dependsOn` is rebuilt from the union, mapped to the surviving ids.
+ */
+function packSteps(
+  steps: ReviewStep[], groups: ChangeGroup[], budget: { maxLines: number; maxItems: number }, areaOf: Map<string, string>,
+): ReviewStep[] {
+  const itemById = new Map<string, ChangeItem>();
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  for (const g of groups) for (const it of g.items) if (!itemById.has(it.id)) itemById.set(it.id, it);
+  const dirOf = (p: string): string => `dir:${p.slice(0, Math.max(0, p.lastIndexOf('/')))}`;
+  /** The PR and area a step belongs to, or null when it has none or several areas. */
+  const keyOf = (st: ReviewStep): { pr: number; area: string } | null => {
+    const items = st.items.map((id) => itemById.get(id));
+    if (items.some((i) => !i)) return null;
+    const areas = new Set(items.map((i) => areaOf.get(i!.path) ?? dirOf(i!.path)));
+    const pr = Math.min(...items.map((i) => i!.layers[0] ?? Infinity));
+    return areas.size === 1 && Number.isFinite(pr) ? { pr, area: [...areas][0]! } : null;
+  };
+  const packable = (st: ReviewStep): boolean => {
+    const g = groupById.get(st.group);
+    return !st.range && !!g && !g.mechanical && g.class !== 'cosmetic';
+  };
+
+  const out: ReviewStep[] = [];
+  const mergedInto = new Map<string, string>(); // dropped step id -> surviving id
+  let curKey: { pr: number; area: string } | null = null;
+  let curClass: string | null = null;
+  for (const st of steps) {
+    const prev = out[out.length - 1];
+    const key = packable(st) ? keyOf(st) : null;
+    if (
+      prev && key && curKey && key.pr === curKey.pr && key.area === curKey.area && curClass === groupById.get(st.group)!.class &&
+      prev.lines + st.lines <= budget.maxLines && prev.items.length + st.items.length <= budget.maxItems
+    ) {
+      prev.items = [...prev.items, ...st.items.filter((id) => !prev.items.includes(id))];
+      prev.lines += st.lines;
+      prev.dependsOn = [...new Set([...prev.dependsOn, ...st.dependsOn])];
+      mergedInto.set(st.id, prev.id);
+      continue;
+    }
+    out.push({ ...st });
+    curKey = key;
+    curClass = key ? groupById.get(st.group)!.class : null;
+  }
+  for (const st of out) {
+    const deps = new Set(st.dependsOn.map((d) => mergedInto.get(d) ?? d));
+    deps.delete(st.id);
+    st.dependsOn = [...deps].sort();
+  }
+  return out;
 }

@@ -12,7 +12,7 @@ const MAX_STUBS = 6;
 const MAX_NEIGHBOURS = 6; // callers and callees on a focus screen, each
 const MAX_SIBLINGS = 12;
 
-export type CardKind = 'dir' | 'area' | 'file' | 'symbol' | 'more';
+export type CardKind = 'dir' | 'area' | 'files' | 'file' | 'symbol' | 'more';
 export interface Card {
   id: string; kind: CardKind; label: string;
   desc?: { text: string; stale: boolean };
@@ -48,7 +48,7 @@ export interface StepTarget { at: string; page: number; lit: string[] }
 
 type Node =
   | { kind: 'root' } | { kind: 'dir'; path: string } | { kind: 'area'; id: string }
-  | { kind: 'file'; path: string } | { kind: 'sym'; id: string };
+  | { kind: 'files'; dir: string } | { kind: 'file'; path: string } | { kind: 'sym'; id: string };
 
 /** One thing a screen can show as a card: an area, file, symbol, or a group of those (a folder). */
 interface Ent {
@@ -142,6 +142,11 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       if (l.sym !== undefined) addTo(symSteps, l.sym, i);
     }
   });
+  // Steps in the layer view: all of them for the whole stack, else those with an item changed in a selected layer.
+  const itemLayers = new Map<string, number[]>();
+  for (const g of analysis.groups) for (const it of g.items) itemLayers.set(it.id, it.layers);
+  const viewSteps = layers.kind === 'stack' ? steps.length
+    : steps.filter((st) => st.items.some((id) => changedIds.has(id) || (itemLayers.get(id) ?? []).some(selected))).length;
   const stepViews = s.stepsView();
   const stepTitles = new Map(stepViews.map((v) => [v.id, v.title]));
   const stepByKey = new Map(stepViews.map((v) => [v.key, v.id]));
@@ -217,6 +222,10 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
   const liveAreas = analysis.areas.filter((a) => filesOf(a.id).length > 0);
   const allLive = new Set([...liveSet, ...gone]);
 
+  /** The live files sitting directly in `dir` ('' = top level). */
+  const looseFiles = (dir: string): string[] =>
+    [...allLive].filter((p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') === (dir === '.' ? '' : dir)).sort(byText);
+
   const parse = (at: string): Node => {
     if (at === 'root' || at === 'dir:.') return { kind: 'root' };
     const body = at.slice(at.indexOf(':') + 1);
@@ -225,6 +234,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       return path !== '' && [...allLive].some((f) => f.startsWith(`${path}/`)) ? { kind: 'dir', path } : (() => { throw unknown(); })();
     }
     if (at.startsWith('area:')) return liveAreas.some((a) => a.id === at) ? { kind: 'area', id: at } : (() => { throw unknown(); })();
+    if (at.startsWith('files:')) return looseFiles(body).length > 0 ? { kind: 'files', dir: body } : (() => { throw unknown(); })();
     if (at.startsWith('file:')) return allLive.has(body) ? { kind: 'file', path: body } : (() => { throw unknown(); })();
     if (at.startsWith('sym:')) {
       const x = head.symbols.get(at) ?? (removed.has(at) ? base.symbols.get(at) : undefined);
@@ -233,15 +243,17 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     throw unknown();
   };
   const idOf = (n: Node): string =>
-    n.kind === 'root' ? 'root' : n.kind === 'dir' ? `dir:${n.path}` : n.kind === 'area' ? n.id : n.kind === 'file' ? `file:${n.path}` : n.id;
+    n.kind === 'root' ? 'root' : n.kind === 'dir' ? `dir:${n.path}` : n.kind === 'area' ? n.id : n.kind === 'files' ? `files:${n.dir}`
+      : n.kind === 'file' ? `file:${n.path}` : n.id;
   const nodeOfEnt = (e: Ent): Node =>
     e.kind === 'dir' ? { kind: 'dir', path: e.id.slice(4) } : e.kind === 'area' ? { kind: 'area', id: e.id }
+      : e.kind === 'files' ? { kind: 'files', dir: e.id.slice(6) }
       : e.kind === 'file' ? { kind: 'file', path: e.id.slice(5) } : { kind: 'sym', id: e.id };
 
   const areaEnt = (a: (typeof liveAreas)[number], baseDir: string): Ent => {
     const dir = areaDirOf(a);
     const r = rel(dir, baseDir);
-    const label = a.dir === '.' ? '(top level)' : `${r === null || r === '' ? basename(dir) : r}/`;
+    const label = a.dir === '.' ? 'root files' : `${r === null || r === '' ? basename(dir) : r}/`;
     return ent(a.id, 'area', label, dir, filesOf(a.id));
   };
   const fileEnt = (p: string): Ent => ent(`file:${p}`, 'file', basename(p), p, [p]);
@@ -272,6 +284,10 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       baseDir = areaDirOf(a);
       ents = filesOf(a.id).map(fileEnt);
       noun = ['file', 'files'];
+    } else if (node.kind === 'files') {
+      baseDir = node.dir === '.' ? '' : node.dir;
+      ents = looseFiles(node.dir).map(fileEnt);
+      noun = ['file', 'files'];
     } else if (node.kind === 'file') {
       const ids = [...(R.symbolsOf.get(node.path) ?? []), ...(removedByPath.get(node.path) ?? [])];
       ents = ids.map(symEnt);
@@ -282,7 +298,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     let cards = changed;
     const changedSet = new Set(changed);
     let unchanged = ents.filter((e) => !changedSet.has(e));
-    if (node.kind !== 'file' && changed.length > MAX_CARDS) {
+    if (node.kind !== 'file' && node.kind !== 'files' && changed.length > MAX_CARDS) {
       const direct: Ent[] = [];
       const groups = new Map<string, Ent[]>();
       for (const e of changed) {
@@ -294,8 +310,15 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
           (groups.get(gp) ?? groups.set(gp, []).get(gp)!).push(e);
         }
       }
-      cards = [...direct, ...[...groups].map(([gp]) =>
-        ent(`dir:${gp}`, 'dir', `${basename(gp)}/`, gp, ents.flatMap((m) => m.paths).filter((q) => within(q, gp))))];
+      // Loose files (not areas) collapse into one card once folders are cards too.
+      const loose = groups.size > 0 ? direct.filter((e) => e.kind === 'file') : [];
+      const looseDir = baseDir === '' ? '.' : baseDir;
+      const folders = [...groups].map(([gp]) =>
+        ent(`dir:${gp}`, 'dir', `${basename(gp)}/`, gp, ents.flatMap((m) => m.paths).filter((q) => within(q, gp))));
+      cards = [
+        ...(loose.length > 1 ? direct.filter((e) => !loose.includes(e)) : direct), ...folders,
+        ...(loose.length > 1 ? [ent(`files:${looseDir}`, 'files', `${loose.length} files`, baseDir, loose.flatMap((e) => e.paths))] : []),
+      ];
       const grouped = (e: Ent): boolean => { const r = rel(e.path, baseDir) ?? e.path; return r.includes('/') && groups.has(baseDir === '' ? r.split('/')[0]! : `${baseDir}/${r.split('/')[0]}`); };
       unchanged = unchanged.filter((e) => !grouped(e));
     }
@@ -323,11 +346,11 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       const next = [...l.cards, ...l.unchanged].find((e) => e.id === at)
         ?? [...l.cards, ...l.unchanged].find((e) => (e.sym !== undefined ? e.sym === want.sym : [...want.paths].every((p) => e.pathSet.has(p))));
       if (!next) break;
-      out.push({ id: next.id, label: next.label });
+      out.push({ id: next.id, label: next.kind === 'files' ? 'files' : next.label });
       if (next.id === at || next.kind === 'symbol') return out;
       node = nodeOfEnt(next);
     }
-    out.push({ id: at, label: at.startsWith('sym:') ? symLabel(at) : at.startsWith('file:') ? last(at) : `${last(at)}/` });
+    out.push({ id: at, label: at.startsWith('sym:') ? symLabel(at) : at.startsWith('files:') ? 'files' : at.startsWith('file:') ? last(at) : `${last(at)}/` });
     return out;
   };
 
@@ -336,7 +359,8 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     const d = s.describe(e.id);
     const risk = e.sym !== undefined ? symRisk.get(e.sym) : e.paths.map((p) => firstRisk.get(p)).find((x) => x !== undefined);
     return {
-      id: e.id, kind: e.kind, label: e.label, ...(d ? { desc: { text: d.text, stale: d.stale } } : {}),
+      id: e.id, kind: e.kind, label: e.label,
+      ...(e.kind === 'files' ? { desc: { text: `in ${e.path === '' ? '.' : e.path}/`, stale: false } } : d ? { desc: { text: d.text, stale: d.stale } } : {}),
       tone: st.tone, changes: st.changes, steps: st.steps.size, layers: st.layers,
       ...(risk !== undefined ? { risk } : {}), drill: true,
       ...(e.sym !== undefined ? { path: e.paths[0]! } : {}), ...extra,
@@ -483,8 +507,9 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     }
 
     const changes = L.changed.reduce((sum, e) => sum + stats(e).changes, 0);
-    const stepSet = new Set(L.changed.flatMap((e) => [...stats(e).steps]));
-    let text = `${plural(changes, 'change', 'changes')} across ${plural(L.changed.length, L.noun[0], L.noun[1])}, in ${plural(stepSet.size, 'step', 'steps')}.`;
+    // The root counts every step in the layer view, the number the Start button shows; a deeper screen counts the steps touching it.
+    const stepCount = node.kind === 'root' ? viewSteps : new Set(L.changed.flatMap((e) => [...stats(e).steps])).size;
+    let text = `${plural(changes, 'change', 'changes')} across ${plural(L.changed.length, L.noun[0], L.noun[1])}, in ${plural(stepCount, 'step', 'steps')}.`;
     if (startEnt) {
       const onPage = shown.includes(startEnt);
       text += ` Start with step ${startStep} in ${startEnt.label}${onPage ? '' : ` on page ${pageOfIndex(L.cards.indexOf(startEnt), n) + 1}`}.`;
