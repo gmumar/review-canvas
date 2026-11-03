@@ -9,6 +9,8 @@ export interface FocusCtx {
   kept: Set<string>;
   /** A clicked function: only its own links light up, not the links among its neighbours. */
   only?: string | null;
+  /** Closed boxes, in the same coordinates as the labels: a label never covers one (it would hide its name and take its clicks). */
+  blocks?: { x: number; y: number; w: number; h: number }[];
 }
 /** `bright`: drawn strongly. `label`: its label is drawn. `force`: it is there because of the pointer, at any zoom. */
 export interface EdgeLook { bright: boolean; label: boolean; force: boolean }
@@ -29,7 +31,7 @@ function rectOf(e: EdgeInfo): { x0: number; y0: number; x1: number; y1: number }
  * Which edges are bright and which are labelled. Edges are faint and unlabelled until they matter:
  * flow edges, edges of the hovered box, the hovered edge, edges of the last clicked box and of kept boxes.
  * Labels never overlap: they are handed out in order of importance (flow and pointer first), and one that would
- * cover an earlier label stays off (its edge is still bright, and the full text is in the edge's title).
+ * cover an earlier label or a closed box stays off (its edge is still bright, and the full text is in the edge's title).
  */
 export function edgeFocus(edges: EdgeInfo[], ctx: FocusCtx): Map<string, EdgeLook> {
   const rank = (e: EdgeInfo): number => {
@@ -46,7 +48,8 @@ export function edgeFocus(edges: EdgeInfo[], ctx: FocusCtx): Map<string, EdgeLoo
   for (const { e, r } of [...ranked].sort((a, b) => a.r - b.r || a.i - b.i)) {
     if (r === 4) { out.set(e.id, { bright: false, label: false, force: false }); continue; }
     const box = rectOf(e);
-    const clash = taken.some((t) => box.x0 < t.x1 && t.x0 < box.x1 && box.y0 < t.y1 && t.y0 < box.y1);
+    const clash = taken.some((t) => box.x0 < t.x1 && t.x0 < box.x1 && box.y0 < t.y1 && t.y0 < box.y1)
+      || (ctx.blocks ?? []).some((b) => box.x0 < b.x + b.w && b.x < box.x1 && box.y0 < b.y + b.h && b.y < box.y1);
     if (!clash) taken.push(box);
     out.set(e.id, { bright: true, label: !clash, force: r <= 1 });
   }

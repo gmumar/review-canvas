@@ -196,7 +196,8 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
     });
     const kept = new Set(tree.nodes.filter((n) => n.kept).map((n) => n.id));
     const only = focus !== null && kept.has(focus) && live.get(focus)?.kind === 'symbol' ? focus : null;
-    const looks = edgeFocus(infos, { hoverBox, hoverEdge, at: focus, kept, only });
+    const blocks = nodes.filter((nd) => !(nd.data as BoxData).n.open).map((nd) => ({ x: nd.position.x, y: nd.position.y, w: nd.width ?? 0, h: nd.height ?? 0 }));
+    const looks = edgeFocus(infos, { hoverBox, hoverEdge, at: focus, kept, only, blocks });
     const edges: Edge[] = drawnLinks.map(({ l, route }) => {
       const id = linkKey(l);
       const look = looks.get(id) ?? { bright: false, label: false, force: false };

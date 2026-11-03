@@ -44,3 +44,11 @@ describe('edgeFocus with a clicked function', () => {
     expect(m.get('among')?.bright).toBe(false);
   });
 });
+
+describe('edgeFocus and boxes', () => {
+  it('keeps a label off when it would cover a closed box, leaving the edge bright', () => {
+    const m = edgeFocus([e('over', 'f', 'g', { cx: 100, cy: 100 }), e('clear', 'f', 'h', { cx: 600, cy: 100 })], ctx({ at: 'f', blocks: [{ x: 80, y: 80, w: 150, h: 44 }] }));
+    expect(m.get('over')).toEqual({ bright: true, label: false, force: false });
+    expect(m.get('clear')?.label).toBe(true);
+  });
+});
