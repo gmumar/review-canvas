@@ -27,9 +27,3 @@ export function linkedNodes(spec: SpecViewDto, itemId: string): Set<string> {
   }
   return new Set(spec.links.filter((l) => ids.has(l.item)).map((l) => l.target));
 }
-
-/** Spec items directly linked to a node. */
-export function itemsForNode(spec: SpecViewDto, nodeId: string): string[] {
-  if (!('items' in spec)) return [];
-  return [...new Set(spec.links.filter((l) => l.target === nodeId).map((l) => l.item))];
-}

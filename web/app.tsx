@@ -48,33 +48,31 @@ export function App() {
   const [cur, setCur] = useState<{ key: string; value: CachedScreen } | null>(null);
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
   const lastCrumbs = useRef<Crumb[]>(ROOT_CRUMBS);
-  const gen = useRef(0); // bumped when the cache is cleared; older responses must not repopulate it
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     getStack().then(setStack, (e: unknown) => setError(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : String(e instanceof Error ? e.message : e)));
   }, []);
 
-  // Annotations change card text: drop what was cached before the refresh. Declared before the fetch so the new
-  // generation is in place when the fetch starts.
-  useEffect(() => { cache.current.clear(); gen.current++; }, [refresh]);
-  // A cache hit renders at once (below); this effect only fills the cache and the current screen.
+  // Annotations change card text: what was cached stays on screen but is stale, and is refetched when next visited
+  // (the current screen at once). Declared before the fetch so the flag is set when the fetch effect checks it.
+  useEffect(() => { cache.current.markStale(); }, [refresh]);
+  // A cache hit renders at once (below); this effect fetches what is missing or stale.
   const key = screenKey(route.at, layers, route.page);
   const flow = flowId(route.at); // a flow route has no screen of its own
   useEffect(() => {
-    if (flow !== null) return;
+    if (flow !== null || !cache.current.isStale(key)) return;
     let alive = true;
-    const g = gen.current;
     getScreen(route.at, layers, route.page).then(async (screen: Screen) => {
       const layout: CardsLayout | null = screen.kind === 'cards' ? await layoutCards(screen) : null;
-      if (!alive || g !== gen.current) return;
+      if (!alive) return;
       const old = cache.current.get(key);
       // Same data as before: keep the object, so nothing downstream re-renders or refits.
       const value = old && JSON.stringify(old.screen) === JSON.stringify(screen) ? old : { screen, layout };
       cache.current.set(key, value);
       setCur({ key, value }); setFail(null);
     }, (e: unknown) => {
-      if (!alive || g !== gen.current) return;
+      if (!alive) return;
       setFail({ key, message: e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e) });
     });
     return () => { alive = false; };

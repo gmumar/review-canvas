@@ -11,11 +11,8 @@ import type { SpecItem } from '../src/spec/parse.ts';
 import type { SpecLink } from '../src/spec/link.ts';
 import type { AiSpecLink, SpecStatus } from '../src/session/session.ts';
 import type { SymbolDiff } from '../src/view/diff.ts';
-import type { Screen } from '../src/view/screen.ts';
-import type { GraphView, ViewEdge, ViewNode } from '../src/view/graph-view.ts';
-
-export type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink } from '../src/view/screen.ts';
-export type { Annotation, AnnotationKind, Question, GraphView, ViewNode, ViewEdge, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
+import type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink } from '../src/view/screen.ts';
+export type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink, Annotation, AnnotationKind, Question, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
 
 export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
 /** `layers` query value: the whole stack, one layer, or layers up to and including one. */
@@ -89,13 +86,6 @@ const enc = encodeURIComponent;
 const post = <T>(path: string, body: unknown): Promise<T> => api<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const getStack = (): Promise<StackDto> => api('/api/stack');
-export const getView = (opts: { expand?: string[]; layers?: LayersParam } = {}): Promise<GraphView> => {
-  const q = new URLSearchParams();
-  if (opts.expand?.length) q.set('expand', opts.expand.join(','));
-  if (opts.layers && opts.layers !== 'stack') q.set('layers', opts.layers);
-  const s = q.toString();
-  return api(`/api/view${s ? `?${s}` : ''}`);
-};
 export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0): Promise<Screen> => {
   const q = new URLSearchParams({ at });
   if (layers !== 'stack') q.set('layers', layers);

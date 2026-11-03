@@ -24,6 +24,15 @@ review-canvas serve <top-branch> [--spec spec.md] [--config file] [--base main] 
 It prints `review-canvas: open http://127.0.0.1:<port>/` and opens that page in your
 default browser. Use `--no-open` or `REVIEW_CANVAS_NO_OPEN=1` to skip that. Stop it with Ctrl-C.
 
+## Using the canvas
+
+- **Start.** The first screen, "All changes", shows the biggest areas of the stack as cards. Press **Start review** to walk the steps in reading order, or click a card.
+- **Drill down.** Each card opens the next level: area, folder, file, then a function. A function screen shows its callers on the left, its callees on the right, and the diff split into parts. The breadcrumb at the top goes back up. Browser back works too.
+- **Step through.** With the step bar on, **Next step** and **Prev** move along the steps and show the right screen for each one. Use the left and right arrow keys as well. **Exit** turns the bar off.
+- **Drawers.** The rail on the left opens the steps list, the spec and flows. **Details** or a part of a function opens a drawer with the full diff, the tests and a box to ask the agent a question.
+- **Keys.** Esc closes a drawer, then goes up one level. Left and right arrows move between steps while the step bar is on. Keys are ignored while you type in a field.
+- **Live.** New agent notes and answers show up on their own, without a reload.
+
 ## Connect an agent
 
 With `serve` running in the repo, add the MCP bridge to your client. For Claude Code:

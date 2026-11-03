@@ -64,22 +64,12 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .main { flex: 1; min-width: 0; padding: 4px 24px 24px 0; display: flex; }
 .main-panel { flex: 1; min-width: 0; min-height: 0; position: relative; border-radius: var(--r-panel); background: var(--panel); border: 1px solid var(--border); overflow: hidden; display: flex; flex-direction: column; }
 
-.body { flex: 1; display: grid; grid-template-columns: 300px 1fr 360px; min-height: 0; }
-.panel { background: var(--panel); overflow: auto; border-right: 1px solid var(--border); }
-.panel.right { border-right: 0; border-left: 1px solid var(--border); }
-.tabs { display: flex; border-bottom: 1px solid var(--border); }
-.tabs button { flex: 1; padding: 6px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer; }
-.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 .placeholder { padding: 12px; color: var(--muted); }
-.canvas { position: relative; min-width: 0; min-height: 0; }
 .error { padding: 24px; font-weight: 600; }
 
-/* Canvas */
-.react-flow__node { padding: 0; }
-.react-flow__handle { opacity: 0; }
-.rc-node-panel, .rc-spec { padding: 8px 12px; }
-.rc-node-panel h2 { margin: 0 0 4px; font-size: 16px; overflow-wrap: anywhere; }
-.rc-node-panel h3, .rc-spec h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+/* Panels */
+.rc-spec { padding: 8px 12px; }
+.rc-spec h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
 .rc-meta { color: var(--muted); font-size: 12px; }
 .rc-missing { font-style: italic; color: var(--muted); }
 .rc-chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -88,7 +78,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .rc-status-not-touched { color: var(--muted); }
 .rc-status-possibly-contradicted { border-color: #d55e00; }
 .rc-question { margin-bottom: 6px; }
-.rc-node-panel textarea { width: 100%; min-height: 48px; margin-top: 6px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
 .rc-spec-list { list-style: none; margin: 0; padding: 0; }
 .rc-item { display: flex; gap: 6px; justify-content: space-between; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); cursor: pointer; padding: 2px 0; }
 .rc-item[aria-pressed="true"] { font-weight: 600; }
@@ -107,15 +96,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .hljs-number, .hljs-literal { color: var(--risk-fg); }
 .hljs-title, .hljs-function { color: var(--accent); }
 
-.rc-flow, .rc-paths { padding: 8px 12px; }
-.rc-flow h3, .rc-paths h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
-.rc-flow-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.rc-flow-buttons button[aria-pressed="true"] { outline: 2px solid var(--accent); }
-.rc-gaps { padding-left: 16px; }
-.rc-gap-link { color: var(--del); }
-.rc-path { text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.rc-ov-removed-key { color: var(--del); }
-.rc-ov-added-key { color: var(--add); }
 .rc-live { font-size: 12px; color: var(--muted); }
 .rc-live.on { color: var(--add); }
 
@@ -228,7 +208,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .screen-error { padding: 36px 44px; }
 .screen-error p { color: var(--muted); }
 .retry { min-height: 44px; padding: 0 18px; border-radius: var(--r-btn); border: 1px solid var(--border-2); background: var(--card); color: var(--text); cursor: pointer; }
-.plain-h { font-size: 22px; margin: 0 0 8px; }
 .err-actions { display: flex; gap: 12px; }
 
 /* Focus screen */

@@ -38,3 +38,23 @@ test('clear empties the cache; default max is 30', () => {
   c.clear();
   expect(c.get('k1')).toBeUndefined();
 });
+
+test('markStale keeps entries readable but flags them until they are set again', () => {
+  const c = createScreenCache();
+  c.set('a', val('a')); c.set('b', val('b'));
+  expect(c.isStale('a')).toBe(false);
+  c.markStale();
+  expect(c.get('a')?.screen.at).toBe('a');
+  expect(c.isStale('a')).toBe(true);
+  expect(c.isStale('b')).toBe(true);
+  c.set('a', val('a2'));
+  expect(c.isStale('a')).toBe(false);
+  expect(c.isStale('b')).toBe(true);
+  expect(c.isStale('missing')).toBe(true);
+});
+
+test('clear also forgets stale flags', () => {
+  const c = createScreenCache();
+  c.set('a', val('a')); c.markStale(); c.clear(); c.set('a', val('a'));
+  expect(c.isStale('a')).toBe(false);
+});
