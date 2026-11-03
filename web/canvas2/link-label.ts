@@ -1,7 +1,7 @@
 import type { TreeLink } from '../api.ts';
 
-/** Names shown add up to about three lines of a 180 px label; the rest count towards "+N". */
-const BUDGET = 80;
+/** Names shown add up to about three lines of a 130 px label; the rest count towards "+N". */
+const BUDGET = 50;
 const MAX_NAME = 80;
 
 /** The verb for a link: only calls, only imports, or "uses" for anything else. */

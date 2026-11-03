@@ -23,3 +23,25 @@ export function pickView(target: Box, primary: Box | null, w: number, h: number,
   const at = primary ?? target;
   return { x: w / 2 - (at.x + at.w / 2) * zoom, y: h / 2 - (at.y + at.h / 2) * zoom, zoom };
 }
+
+/**
+ * The largest set of boxes, `primary` first and then `others` nearest first, whose union still fits a `w`×`h`
+ * area at a readable zoom. Returns that union, so a fit shows those boxes whole instead of cutting all of them.
+ */
+export function readableUnion(primary: Box, others: Box[], w: number, h: number, padding: number): Box {
+  const mid = (b: Box): [number, number] => [b.x + b.w / 2, b.y + b.h / 2];
+  const [px, py] = mid(primary);
+  const dist = (b: Box): number => { const [x, y] = mid(b); return Math.hypot(x - px, y - py); };
+  let u = primary;
+  for (const b of [...others].sort((a, c) => dist(a) - dist(c))) {
+    const x = Math.min(u.x, b.x); const y = Math.min(u.y, b.y);
+    const next = { x, y, w: Math.max(u.x + u.w, b.x + b.w) - x, h: Math.max(u.y + u.h, b.y + b.h) - y };
+    if (getViewportForBounds({ x: next.x, y: next.y, width: next.w, height: next.h }, w, h, 0.05, 2, padding).zoom < MIN_READABLE_ZOOM) continue;
+    u = next;
+  }
+  return u;
+}
+
+/** True when `outer` holds `inner` entirely. */
+export const contains = (outer: Box, inner: Box): boolean =>
+  outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h;

@@ -7,15 +7,17 @@ export interface FocusCtx {
   /** The last box clicked. */
   at: string | null;
   kept: Set<string>;
+  /** A clicked function: only its own links light up, not the links among its neighbours. */
+  only?: string | null;
 }
 /** `bright`: drawn strongly. `label`: its label is drawn. `force`: it is there because of the pointer, at any zoom. */
 export interface EdgeLook { bright: boolean; label: boolean; force: boolean }
 
-const LABEL_W = 180;
+const LABEL_W = 130;
 const CHAR_W = 6.2;
 const LINE_H = 15;
 
-/** The box a label would cover, estimated from its text (wrapped at 180 px). */
+/** The box a label would cover, estimated from its text (wrapped at 130 px). */
 function rectOf(e: EdgeInfo): { x0: number; y0: number; x1: number; y1: number } {
   const w = Math.min(LABEL_W, e.text.length * CHAR_W + 16);
   const lines = Math.min(4, Math.max(1, Math.ceil((e.text.length * CHAR_W) / (LABEL_W - 16))));
@@ -34,7 +36,8 @@ export function edgeFocus(edges: EdgeInfo[], ctx: FocusCtx): Map<string, EdgeLoo
     if (e.id === ctx.hoverEdge) return 0;
     if (ctx.hoverBox !== null && (e.src === ctx.hoverBox || e.dst === ctx.hoverBox)) return 1;
     if (e.flow) return 2;
-    if (e.src === ctx.at || e.dst === ctx.at || ctx.kept.has(e.src) || ctx.kept.has(e.dst)) return 3;
+    if (e.src === ctx.at || e.dst === ctx.at) return 3;
+    if ((ctx.only ?? null) === null && (ctx.kept.has(e.src) || ctx.kept.has(e.dst))) return 3;
     return 4;
   };
   const ranked = edges.map((e, i) => ({ e, i, r: rank(e) }));

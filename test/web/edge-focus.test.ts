@@ -36,3 +36,11 @@ describe('edgeFocus', () => {
     expect(m.get('flow')!.label).toBe(false);
   });
 });
+
+describe('edgeFocus with a clicked function', () => {
+  it('lights only the function\'s own links, not the links among its kept neighbours', () => {
+    const m = edgeFocus([e('own', 'f', 'g'), e('among', 'g', 'h', { cx: 800 })], ctx({ at: 'f', kept: new Set(['f', 'g', 'h']), only: 'f' }));
+    expect(m.get('own')?.bright).toBe(true);
+    expect(m.get('among')?.bright).toBe(false);
+  });
+});

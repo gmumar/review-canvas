@@ -2,11 +2,11 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, getViewportForBounds, useReactFlow, useStore, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { TreeDto, TreeLink, TreeNode } from '../api.ts';
-import { centre, exitPoint, intersects, mergeFar, placePills, type FarLink, type Rect } from './edge-exit.ts';
+import { centre, exitPoint, mergeFar, mostlyIn, placePills, type FarLink, type Rect } from './edge-exit.ts';
 import { edgeFocus, type EdgeInfo } from './edge-focus.ts';
 import { linkLabel, linkTitle } from './link-label.ts';
 import { compactPrs } from './pills.ts';
-import { pickView } from './view-pick.ts';
+import { contains, pickView, readableUnion } from './view-pick.ts';
 import { labelPoint, routePath } from './route.ts';
 import { layoutTree, linkKey, union, type Box, type Layout } from './tree-layout.ts';
 import { useTween } from './tween.ts';
@@ -150,7 +150,10 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
       const primary = clicked ?? keep.find((id) => keptIds.includes(id)) ?? null;
       const boxes = near.map(boxOf).filter((b): b is Box => b !== undefined);
       const tops = laidFor.nodes.filter((n) => n.parent === 'root').map((n) => boxOf(n.id)).filter((b): b is Box => b !== undefined);
-      const u = union(boxes.length > 0 ? boxes : tops);
+      // A clicked function's view keeps as many of its neighbours whole as fit at a readable zoom, nearest first.
+      // Its own file or class (a link from module code, say) is not a neighbour to fit: it holds the function already.
+      const cb = clicked === null ? undefined : boxOf(clicked);
+      const u = cb !== undefined ? readableUnion(cb, boxes.filter((b) => b !== cb && !contains(b, cb)), el.clientWidth - inset(), el.clientHeight, 0.15) : union(boxes.length > 0 ? boxes : tops);
       if (u === null) return;
       show(pickView(u, primary !== null ? boxOf(primary) ?? null : null, el.clientWidth - inset(), el.clientHeight, { padding: 0.15, maxZoom: FIT_MAX_ZOOM }), first.current);
       first.current = false;
@@ -191,7 +194,9 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
       const at = labelPoint(route);
       return { id: linkKey(l), src: l.src, dst: l.dst, flow: l.flow, text: linkLabel(l), cx: at.x, cy: at.y };
     });
-    const looks = edgeFocus(infos, { hoverBox, hoverEdge, at: focus, kept: new Set(tree.nodes.filter((n) => n.kept).map((n) => n.id)) });
+    const kept = new Set(tree.nodes.filter((n) => n.kept).map((n) => n.id));
+    const only = focus !== null && kept.has(focus) && live.get(focus)?.kind === 'symbol' ? focus : null;
+    const looks = edgeFocus(infos, { hoverBox, hoverEdge, at: focus, kept, only });
     const edges: Edge[] = drawnLinks.map(({ l, route }) => {
       const id = linkKey(l);
       const look = looks.get(id) ?? { bright: false, label: false, force: false };
@@ -220,7 +225,7 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
       if (!looks.get(e.id)?.bright) continue;
       const a = boxes.get(e.src); const b = boxes.get(e.dst);
       if (a === undefined || b === undefined) continue;
-      const aIn = intersects(a, rect); const bIn = intersects(b, rect);
+      const aIn = mostlyIn(a, rect); const bIn = mostlyIn(b, rect);
       if (aIn === bIn) continue;
       // Links run from what is used (dst) into its user (src): an off-screen dst is where the arrow comes from.
       const [near, other, farId, dir] = aIn ? [a, b, e.dst, 'from'] as const : [b, a, e.src, 'to'] as const;

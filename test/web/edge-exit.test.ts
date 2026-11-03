@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centre, exitPoint, intersects, mergeFar, placePills, PILL_H } from '../../web/canvas2/edge-exit.ts';
+import { centre, exitPoint, intersects, mergeFar, mostlyIn, placePills, PILL_H } from '../../web/canvas2/edge-exit.ts';
 
 const view = { x: 0, y: 0, w: 100, h: 100 };
 describe('exitPoint', () => {
@@ -51,5 +51,14 @@ describe('pills', () => {
     const out = placePills(Array.from({ length: 30 }, (_, i) => ({ key: `k${i}`, text: 'x', want: { x: 0, y: 50 } })), 400, 120);
     expect(out.length).toBeLessThan(30);
     expect(out.length).toBeGreaterThan(0);
+  });
+});
+
+describe('mostlyIn', () => {
+  const view = { x: 0, y: 0, w: 100, h: 100 };
+  it('counts a box as in sight only when half of it or more is inside the view', () => {
+    expect(mostlyIn({ x: 60, y: 0, w: 60, h: 20 }, view)).toBe(true);
+    expect(mostlyIn({ x: 80, y: 0, w: 60, h: 20 }, view)).toBe(false);
+    expect(mostlyIn({ x: 200, y: 0, w: 60, h: 20 }, view)).toBe(false);
   });
 });

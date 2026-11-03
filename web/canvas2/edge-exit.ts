@@ -3,6 +3,12 @@ export interface Pt { x: number; y: number }
 
 export const centre = (b: Rect): Pt => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 export const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** True when at least half of `a`'s area is inside `view`: a box mostly cut off counts as out of sight. */
+export const mostlyIn = (a: Rect, view: Rect): boolean => {
+  const w = Math.min(a.x + a.w, view.x + view.w) - Math.max(a.x, view.x);
+  const h = Math.min(a.y + a.h, view.y + view.h) - Math.max(a.y, view.y);
+  return w > 0 && h > 0 && w * h >= (a.w * a.h) / 2;
+};
 
 /**
  * Where the straight line from `inside` (a point in `view`) to `outside` leaves `view`, pulled `inset` back in
