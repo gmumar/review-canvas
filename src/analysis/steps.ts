@@ -270,13 +270,14 @@ function packSteps(
   const groupById = new Map(groups.map((g) => [g.id, g]));
   for (const g of groups) for (const it of g.items) if (!itemById.has(it.id)) itemById.set(it.id, it);
   const dirOf = (p: string): string => `dir:${p.slice(0, Math.max(0, p.lastIndexOf('/')))}`;
-  /** The PR and area a step belongs to, or null when it has none or several areas. */
+  /** The PR and area a step belongs to, or null unless all its items share one first layer and one area. */
   const keyOf = (st: ReviewStep): { pr: number; area: string } | null => {
     const items = st.items.map((id) => itemById.get(id));
     if (items.some((i) => !i)) return null;
     const areas = new Set(items.map((i) => areaOf.get(i!.path) ?? dirOf(i!.path)));
-    const pr = Math.min(...items.map((i) => i!.layers[0] ?? Infinity));
-    return areas.size === 1 && Number.isFinite(pr) ? { pr, area: [...areas][0]! } : null;
+    const prs = new Set(items.map((i) => i!.layers[0]));
+    const pr = [...prs][0];
+    return areas.size === 1 && prs.size === 1 && pr !== undefined ? { pr, area: [...areas][0]! } : null;
   };
   const packable = (st: ReviewStep): boolean => {
     const g = groupById.get(st.group);

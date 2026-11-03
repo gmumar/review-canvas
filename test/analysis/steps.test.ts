@@ -279,4 +279,26 @@ describe('step packing', () => {
     const steps = splitGroups({ groups, head: g, base: empty, entries: new Set(), ranges: new Map(), cfg: DEFAULT_CONFIG, areaOf: new Map([['a.ts', 'area:.']]) });
     expect(steps.map((s) => [s.id, s.items, s.dependsOn])).toEqual([['g1.s1', ['a', 'b'], []], ['g3.s1', ['c'], ['g1.s1']]]);
   });
+
+  it('never merges across group classes, nor mechanical or cosmetic groups', () => {
+    const g = graph([{ id: 'a', start: 1, size: 1 }, { id: 'b', start: 10, size: 1 }, { id: 'c', start: 20, size: 1 }, { id: 'd', start: 30, size: 1 }, { id: 'e', start: 40, size: 1 }], []);
+    const areaOf = new Map([['a.ts', 'area:.']]);
+    const mk = (id: string, cls: ChangeGroup['class'], mech = false): ChangeGroup =>
+      ({ id: `g_${id}`, class: cls, items: [item(id)], ...(mech ? { mechanical: { count: 1, removed: [], added: [] } } : {}) });
+    const run2 = (groups: ChangeGroup[]) => splitGroups({ groups, head: g, base: empty, entries: new Set(), ranges: new Map(), cfg: DEFAULT_CONFIG, areaOf });
+    expect(run2([mk('a', 'behaviour'), mk('b', 'tests'), mk('c', 'tests')]).map((s) => s.items)).toEqual([['a'], ['b', 'c']]);
+    expect(run2([mk('a', 'behaviour'), mk('b', 'cosmetic'), mk('c', 'cosmetic'), mk('d', 'behaviour')]).map((s) => s.items)).toEqual([['a'], ['b'], ['c'], ['d']]);
+    expect(run2([mk('a', 'rename-move', true), mk('b', 'rename-move', true), mk('c', 'rename-move')]).map((s) => s.items)).toEqual([['a'], ['b'], ['c']]);
+  });
+
+  it('a step whose items span two PRs merges with nothing', () => {
+    const g = graph([{ id: 'a', start: 1, size: 1 }, { id: 'm1', start: 10, size: 1 }, { id: 'm2', start: 20, size: 1 }, { id: 'z', start: 30, size: 1 }], []);
+    const groups: ChangeGroup[] = [
+      { id: 'g1', class: 'behaviour', items: [{ ...item('a'), layers: [1] }] },
+      { id: 'g2', class: 'behaviour', items: [{ ...item('m1'), layers: [1] }, { ...item('m2'), layers: [2] }] },
+      { id: 'g3', class: 'behaviour', items: [{ ...item('z'), layers: [2] }] },
+    ];
+    const steps = splitGroups({ groups, head: g, base: empty, entries: new Set(), ranges: new Map(), cfg: DEFAULT_CONFIG, areaOf: new Map([['a.ts', 'area:.']]) });
+    expect(steps.map((s) => s.items)).toEqual([['a'], ['m1', 'm2'], ['z']]);
+  });
 });

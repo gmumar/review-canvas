@@ -476,3 +476,11 @@ test('stub labels use the card label: the top-level area is "root files"', async
   expect(root.cards.map((c) => c.label)).toContain('root files');
   expect(JSON.stringify([r, root])).not.toContain('top level');
 });
+
+test('an area at the folder itself: no files card, so no label can disagree with its screen', async () => {
+  const sp = looseSpec(3, 12);
+  const s = fake({ ...sp, areas: { svc: sp.areas.svc!.filter((p) => p.startsWith('svc/f')), 'svc/d0': ['svc/d0/m.py'], 'svc/d1': ['svc/d1/m.py'], 'svc/d2': ['svc/d2/m.py'] }, syms: sp.syms, changed: sp.changed });
+  const d = cards(await buildScreen(s, 'dir:svc', { layers: stack }));
+  expect(d.cards.some((c) => c.kind === 'files')).toBe(false);
+  expect(d.cards.length).toBeLessThanOrEqual(MAX_CARDS);
+});

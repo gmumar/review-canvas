@@ -311,7 +311,9 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
         }
       }
       // Loose files (not areas) collapse into one card once folders are cards too.
-      const loose = groups.size > 0 ? direct.filter((e) => e.kind === 'file') : [];
+      // Not when an area sits at this very folder: `files:<dir>` would then list that area's files too.
+      const areaHere = ents.some((e) => e.kind === 'area' && e.path === baseDir);
+      const loose = groups.size > 0 && !areaHere ? direct.filter((e) => e.kind === 'file') : [];
       const looseDir = baseDir === '' ? '.' : baseDir;
       const folders = [...groups].map(([gp]) =>
         ent(`dir:${gp}`, 'dir', `${basename(gp)}/`, gp, ents.flatMap((m) => m.paths).filter((q) => within(q, gp))));
