@@ -14,9 +14,9 @@ const CHAR_W = 8.2;
 
 /** A closed box is about 160×44, wider for a long name; a name too long for 300 px wraps and the box grows taller (no ellipsis). */
 export function closedSize(label: string): { w: number; h: number } {
-  const perLine = Math.floor((MAX_W - 100) / CHAR_W);
+  const perLine = Math.floor((MAX_W - 122) / CHAR_W);
   const lines = Math.max(1, Math.ceil(label.length / perLine));
-  return { w: Math.round(Math.min(MAX_W, Math.max(MIN_W, label.length * CHAR_W + 100))), h: CLOSED_H + (lines - 1) * 18 };
+  return { w: Math.round(Math.min(MAX_W, Math.max(MIN_W, label.length * CHAR_W + 122))), h: CLOSED_H + (lines - 1) * 18 };
 }
 /** An open box is at least as wide as its header. */
 const headerWidth = (label: string): number => Math.round(Math.max(220, label.length * 8.2 + 400));

@@ -6,6 +6,8 @@ import { centre, exitPoint, mergeFar, mostlyIn, placePills, type FarLink, type R
 import { edgeFocus, type EdgeInfo } from './edge-focus.ts';
 import { linkLabel, linkTitle } from './link-label.ts';
 import { compactPrs } from './pills.ts';
+import { boxKind, KIND_NAME } from './box-kind.ts';
+import { KindIcon } from './KindIcon.tsx';
 import { contains, pickView, readableUnion } from './view-pick.ts';
 import { labelPoint, routePath } from './route.ts';
 import { layoutTree, linkKey, union, type Box, type Layout } from './tree-layout.ts';
@@ -43,12 +45,14 @@ interface BoxData extends Record<string, unknown> { n: TreeNode; opacity: number
 function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
   const { n, opacity, leaving, onClick, onHover } = data;
   const changed = n.tone === 'changed';
-  const cls = `bx ${n.open ? 'open' : 'closed'}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
+  const kind = boxKind(n);
+  const cls = `bx k-${kind} ${n.open ? 'open' : 'closed'}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
   return (
     <div className={cls} style={{ opacity }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <button className="bx-head nodrag nopan" onClick={() => onClick(n)} aria-expanded={n.kind === 'symbol' ? undefined : n.open} title={n.desc?.text ?? n.label} tabIndex={leaving ? -1 : 0}>
+      <button className="bx-head nodrag nopan" onClick={() => onClick(n)} aria-expanded={n.kind === 'symbol' ? undefined : n.open} title={`${KIND_NAME[kind]} ${n.label}${n.desc !== undefined ? ` — ${n.desc.text}` : ''}`} tabIndex={leaving ? -1 : 0}>
         <span className={`cd-dot${changed ? '' : ' off'}`} />
+        <KindIcon kind={kind} />
         <span className="bx-label">{n.label}</span>
         {n.open && n.risk !== undefined && <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>}
         {n.open && n.steps > 0 && <span className="pill pill-steps">{plural(n.steps, 'step')}</span>}

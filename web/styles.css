@@ -12,7 +12,7 @@
   --r-card: 16px; --r-panel: 20px; --r-drawer: 18px; --r-btn: 12px; --r-small: 10px; --r-pill: 999px;
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 28px rgba(0, 0, 0, 0.35);
   --shadow-drawer: -12px 0 40px rgba(0, 0, 0, 0.45);
-  --font: Inter, system-ui, sans-serif; --mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font: 'Atkinson Hyperlegible Next', system-ui, sans-serif; --mono: 'Atkinson Hyperlegible Mono', ui-monospace, monospace;
   /* aliases used by the legacy canvas styles below */
   --fg: var(--text); --line: var(--border);
   color-scheme: dark;
@@ -175,6 +175,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .pill { font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: var(--r-pill); }
 .legend { position: absolute; left: 18px; bottom: 12px; z-index: 5; pointer-events: none; display: flex; align-items: center; gap: 18px; font-size: 11px; color: var(--muted); }
 .legend span { display: flex; align-items: center; gap: 6px; }
+.legend .bx-icon { margin-right: -1px; }
 .lg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
 .lg-dot.off { background: transparent; border: 1.5px solid var(--muted); }
 .lg-dash { width: 18px; border-top: 2px dashed var(--edge); display: inline-block; }
@@ -210,6 +211,30 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx-label { font: 600 13px/18px var(--mono); overflow-wrap: anywhere; min-width: 0; }
 .bx.plain .bx-label { color: #C9CEDA; font-weight: 500; }
 .bx.more .bx-label { color: var(--accent); font-family: var(--font); }
+.bx-icon { flex: none; }
+.k-folder { color: #E2C27D; }
+.k-group, .k-file { color: #9DB0D6; }
+.k-function { color: #B9A2FF; }
+.k-class { color: #5FD0BE; }
+.k-type { color: #7FB8F5; }
+.k-value { color: #A0A7B8; }
+.k-more { color: var(--accent); }
+/* Folders: soft and round, names in the text face. */
+.bx.k-folder { border-radius: 16px; }
+.bx.k-folder .bx-label, .bx.k-group .bx-label { font-family: var(--font); font-size: 13.5px; }
+.bx.k-folder.closed { background: #1F2333; }
+.bx.k-folder.closed.plain { background: #1A1D28; }
+.bx.k-folder.open { background: rgba(226, 194, 125, 0.025); }
+/* Files: squarer, like a page. A group of files is a little stack of them. */
+.bx.k-file, .bx.k-group { border-radius: 8px; }
+.bx.k-file.open { background: rgba(157, 176, 214, 0.035); }
+.bx.k-group.closed { box-shadow: 4px 4px 0 -1px #1A1D28, 4px 4px 0 0 var(--border); }
+/* Functions are pills; classes and types are squarer, tinted by kind. */
+.bx.k-function.closed { border-radius: 22px; }
+.bx.k-function.closed .bx-head { padding: 0 16px; }
+.bx.k-class, .bx.k-type { border-radius: 10px; }
+.bx.k-class.open { background: rgba(95, 208, 190, 0.035); }
+.bx.k-class.plain, .bx.k-type.plain { border-color: rgba(95, 208, 190, 0.22); }
 .bx-lines { margin-left: auto; flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bx.open .bx-lines { font-size: 11px; }
 .bx.open .bx-label { flex: none; }

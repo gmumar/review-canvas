@@ -7,6 +7,8 @@ import { TraceRow, type Hop } from './panels/TraceRow.tsx';
 import { effectiveLayers } from './layers.ts';
 import { clickBox, collapseTo, escape, keepFunction, setKeep } from './canvas2/open-state.ts';
 import { TreeCanvas } from './canvas2/TreeCanvas.tsx';
+import { KIND_NAME } from './canvas2/box-kind.ts';
+import { KindIcon } from './canvas2/KindIcon.tsx';
 import { escAction, shouldHandleKey } from './keys.ts';
 import { MAX_IDS, parseHash, useRoute, type Route } from './router.ts';
 import { Drawer } from './shell/Drawer.tsx';
@@ -212,6 +214,7 @@ export function App() {
               : <div className="placeholder">Loading…</div>}
           {tree !== null && fail !== null && <div className="canvas-warn" role="alert">{fail} <button className="retry" onClick={() => { setFail(null); setAttempt((n) => n + 1); }}>Retry</button></div>}
           <div className="legend" aria-hidden="true">
+            {(['folder', 'file', 'function', 'class'] as const).map((k) => <span key={k}><KindIcon kind={k} />{KIND_NAME[k]}</span>)}
             <span><i className="lg-dot" />changed</span>
             <span><i className="lg-dot off" />unchanged</span>
             <span><i className="lg-dash" />AI-inferred link</span>
