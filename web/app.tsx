@@ -52,7 +52,7 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [clearRev, setClearRev] = useState(0); // bumped to reset the panels' own pick state
   // The tree with the route it was fetched for: fits and focus follow the tree that is drawn, not the route that asked for it.
-  const [landed, setLanded] = useState<{ tree: TreeDto; fit: string; focus: string | null; open: string[] } | null>(null);
+  const [landed, setLanded] = useState<{ tree: TreeDto; fit: string; focus: string | null; open: string[]; keep: string[] } | null>(null);
   const tree = landed?.tree ?? null;
   const [fail, setFail] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -69,7 +69,7 @@ export function App() {
     getTree(route.open, route.keep, layers).then((t) => {
       if (!alive) return;
       // Same data as before: keep the object, so nothing re-lays out.
-      const ask = { fit: `${layers}|${keepKey}`, focus: route.at, open: route.open };
+      const ask = { fit: `${layers}|${keepKey}`, focus: route.at, open: route.open, keep: route.keep };
       setLanded((old) => ({ tree: old !== null && JSON.stringify(old.tree) === JSON.stringify(t) ? old.tree : t, ...ask }));
       setFail(null);
     }, (e: unknown) => { if (alive) setFail(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e)); });
@@ -196,7 +196,7 @@ export function App() {
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
           {step?.after != null && <p className="after-step"><strong>After this step:</strong> {step.after}</p>}
           {tree !== null
-            ? <TreeCanvas tree={landed!.tree} openIds={landed!.open} focus={landed!.focus} onBox={onBox} onSymbol={onSymbol} fitToken={landed!.fit} />
+            ? <TreeCanvas tree={landed!.tree} openIds={landed!.open} focus={landed!.focus} keep={landed!.keep} onBox={onBox} onSymbol={onSymbol} fitToken={landed!.fit} />
             : fail !== null
               ? <div className="screen-error" role="alert"><strong>Could not load the repo.</strong><p>{fail}</p><div className="err-actions"><button className="retry" onClick={() => { setFail(null); setAttempt((n) => n + 1); }}>Retry</button></div></div>
               : <div className="placeholder">Loading…</div>}

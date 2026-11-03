@@ -6,6 +6,7 @@ import { centre, exitPoint, intersects, type Rect } from './edge-exit.ts';
 import { edgeFocus, type EdgeInfo } from './edge-focus.ts';
 import { linkLabel, linkTitle } from './link-label.ts';
 import { compactPrs } from './pills.ts';
+import { pickView } from './view-pick.ts';
 import { layoutTree, union, type Box } from './tree-layout.ts';
 import { useTween } from './tween.ts';
 
@@ -19,6 +20,8 @@ export interface TreeCanvasProps {
   openIds: string[];
   /** The box last clicked: after it opens, the view pans and zooms until it is fully in sight. */
   focus: string | null;
+  /** The keep set in the order it was set: the first kept box is the one a step or trace is about. */
+  keep: string[];
   /** Changes when the canvas should fit the view (first load, a new keep set, a new layer view). */
   fitToken: string;
 }
@@ -89,7 +92,7 @@ const reducedMotion = (): boolean => {
 
 const FIT_MAX_ZOOM = 1.1;
 
-function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, host }: TreeCanvasProps & { host: React.RefObject<HTMLDivElement | null> }) {
+function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }: TreeCanvasProps & { host: React.RefObject<HTMLDivElement | null> }) {
   const rf = useReactFlow();
   const [hoverBox, setHoverBox] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
@@ -120,12 +123,7 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, host }: TreeC
     const covered = Math.max(0, el.getBoundingClientRect().right - drawer.getBoundingClientRect().left);
     return covered > el.clientWidth - 160 ? 0 : covered; // a full-screen drawer hides the canvas anyway
   };
-  const move = (u: Box, maxZoom: number, padding: number, instant: boolean): void => {
-    const el = host.current;
-    if (el === null) return;
-    const vp = getViewportForBounds({ x: u.x, y: u.y, width: u.w, height: u.h }, el.clientWidth - inset(), el.clientHeight, 0.05, maxZoom, padding);
-    void rf.setViewport(vp, { duration: reduced || instant ? 0 : 300 });
-  };
+  const show = (vp: { x: number; y: number; zoom: number }, instant: boolean): void => { void rf.setViewport(vp, { duration: reduced || instant ? 0 : 300 }); };
 
   // Fit on first load and whenever the token changes, once the layout it belongs to is in.
   // Otherwise, after the clicked box changes, bring that box fully into view (zooming out only if it needs to).
@@ -138,11 +136,19 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, host }: TreeC
     const focusKey = `${focus}|${openIds.join(',')}`;
     if (fitted.current !== fitToken) {
       fitted.current = fitToken; focused.current = focusKey;
-      const kept = laidFor.nodes.filter((n) => n.kept).map((n) => target.get(n.id)).filter((b): b is Box => b !== undefined);
-      const tops = laidFor.nodes.filter((n) => n.parent === 'root').map((n) => target.get(n.id)).filter((b): b is Box => b !== undefined);
-      const u = union(kept.length > 0 ? kept : tops);
+      const el = host.current;
+      if (el === null) return;
+      const boxOf = (id: string): Box | undefined => target.get(id);
+      const keptIds = laidFor.nodes.filter((n) => n.kept).map((n) => n.id);
+      // A clicked function: itself and its direct callers and callees. A step or trace: everything kept.
+      const clicked = focus !== null && keptIds.includes(focus) && laidFor.nodes.find((n) => n.id === focus)?.kind === 'symbol' ? focus : null;
+      const near = clicked === null ? keptIds : [clicked, ...laidFor.links.flatMap((l) => (l.src === clicked ? [l.dst] : l.dst === clicked ? [l.src] : []))];
+      const primary = clicked ?? keep.find((id) => keptIds.includes(id)) ?? null;
+      const boxes = near.map(boxOf).filter((b): b is Box => b !== undefined);
+      const tops = laidFor.nodes.filter((n) => n.parent === 'root').map((n) => boxOf(n.id)).filter((b): b is Box => b !== undefined);
+      const u = union(boxes.length > 0 ? boxes : tops);
       if (u === null) return;
-      move(u, FIT_MAX_ZOOM, 0.15, first.current);
+      show(pickView(u, primary !== null ? boxOf(primary) ?? null : null, el.clientWidth - inset(), el.clientHeight, { padding: 0.15, maxZoom: FIT_MAX_ZOOM }), first.current);
       first.current = false;
       return;
     }
@@ -151,12 +157,8 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, host }: TreeC
     const b = focus === null ? undefined : target.get(focus);
     const el = host.current;
     if (b === undefined || el === null) return;
-    const vp = rf.getViewport();
-    const m = 24 / vp.zoom;
-    const w = (el.clientWidth - inset()) / vp.zoom; const h = el.clientHeight / vp.zoom;
-    const left = -vp.x / vp.zoom; const top = -vp.y / vp.zoom;
-    if (b.x - m >= left && b.y - m >= top && b.x + b.w + m <= left + w && b.y + b.h + m <= top + h) return; // already in sight
-    move(b, Math.min(vp.zoom, FIT_MAX_ZOOM), 0.06, false);
+    // The box that was just opened fills the view.
+    show(pickView(b, b, el.clientWidth - inset(), el.clientHeight, { padding: 0.1, maxZoom: 1.2, anchor: 'topleft' }), false);
   }, [target, laidFor, tree, fitToken, focus, openIds, rf, reduced, host]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { nodes, edges, infos, looks, drawn } = useMemo(() => {
