@@ -7,15 +7,33 @@ export interface Box { x: number; y: number; w: number; h: number }
 export interface CardsLayout { pos: Map<string, Box>; width: number; height: number }
 
 export const CARD_W = 232;
-/** Height from the rows the card's content needs: head, 2-line description, pill rows, risk lines, "Look inside". */
-export function cardHeight(c: Pick<Card, 'risk' | 'desc' | 'steps' | 'layers' | 'drill'>): number {
+/** Lines `text` wraps to at `perLine` characters, breaking at spaces where it can (long words break anywhere). */
+export function wrapLines(text: string, perLine: number): number {
+  let lines = 1, used = 0;
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const need = used === 0 ? word.length : used + 1 + word.length;
+    if (need <= perLine) { used = need; continue; }
+    if (used > 0) lines++;
+    lines += Math.ceil(word.length / perLine) - 1;
+    used = word.length % perLine || perLine;
+  }
+  return lines;
+}
+
+// Characters per line inside a 232 px card, from the font sizes in styles.css (kept a little conservative).
+const LABEL_CHARS = 23; // 13 px JetBrains Mono, beside the dot
+const DESC_CHARS = 28; // 12 px Inter
+const RISK_CHARS = 25; // 11 px Inter, beside the icon
+
+/** Height from the rows the card's content needs: the wrapped name and description, pill rows, risk lines, "Look inside". */
+export function cardHeight(c: Pick<Card, 'risk' | 'desc' | 'steps' | 'layers' | 'drill'> & { label?: string }): number {
   const pills = (c.steps > 0 ? 1 : 0) + compactPrs(c.layers).length;
-  const sections: number[] = [22]; // head
-  if (c.desc !== undefined) sections.push(38);
-  if (pills > 0) sections.push(Math.ceil(pills / 3) * 26 + (Math.ceil(pills / 3) - 1) * 6);
-  if (c.risk) sections.push(Math.ceil(c.risk.length / 28) * 17 + 10);
-  if (c.drill) sections.push(20);
-  return 34 + sections.reduce((n, h) => n + h, 0) + (sections.length - 1) * 10 + 4;
+  const sections: number[] = [wrapLines(c.label ?? '', LABEL_CHARS) * 18];
+  if (c.desc !== undefined) sections.push(Math.ceil(wrapLines(c.desc.text, DESC_CHARS) * 17.4));
+  if (pills > 0) { const rows = Math.ceil(pills / 3); sections.push(rows * 22 + (rows - 1) * 6); }
+  if (c.risk) sections.push(Math.ceil(wrapLines(c.risk, RISK_CHARS) * 15.4) + 10);
+  if (c.drill) sections.push(17);
+  return 28 + sections.reduce((n, h) => n + h, 0) + (sections.length - 1) * 8 + 6;
 }
 const LAYER_GAP = 72;
 const NODE_GAP = 32;

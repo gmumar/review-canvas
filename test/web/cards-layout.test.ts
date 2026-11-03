@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { cardHeight, layoutCards, pairLabel, pairLinks } from '../../web/screens/cards-layout.ts';
+import { cardHeight, layoutCards, pairLabel, pairLinks, wrapLines } from '../../web/screens/cards-layout.ts';
 import type { Card, CardsScreen } from '../../web/api.ts';
 
 const card = (id: string, over: Partial<Card> = {}): Card =>
@@ -95,4 +95,18 @@ test('a two-way pair lays out as one edge: both cards placed, no overlap', async
   const { pos } = await layoutCards(screen([card('a'), card('b')], [['a', 'b'], ['b', 'a'], ['a', 'b']]));
   expect(overlap(pos.get('a')!, pos.get('b')!)).toBe(false);
   expect(pos.get('b')!.x).toBeGreaterThan(pos.get('a')!.x);
+});
+
+test('wrapLines breaks at spaces and splits long words', () => {
+  expect(wrapLines('short', 10)).toBe(1);
+  expect(wrapLines('one two three', 7)).toBe(2);
+  expect(wrapLines('run_discrepancy_analysis_for_entity', 23)).toBe(2);
+  expect(wrapLines('', 10)).toBe(1);
+});
+
+test('cardHeight grows with a long name and a long description instead of cutting them', () => {
+  const base = { steps: 1, layers: [0], drill: true };
+  expect(cardHeight({ ...base, label: 'run_discrepancy_analysis_for_entity()' })).toBeGreaterThan(cardHeight({ ...base, label: 'x()' }));
+  const long = { text: "Reads an entity's `metadata.chunk_source.source_url` and compares it with the stored copy.", stale: false };
+  expect(cardHeight({ ...base, label: 'x()', desc: long })).toBeGreaterThan(cardHeight({ ...base, label: 'x()', desc: { text: 'short', stale: false } }));
 });
