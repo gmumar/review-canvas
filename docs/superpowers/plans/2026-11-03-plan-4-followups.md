@@ -48,3 +48,7 @@ These come from Plan 4's task reviews and its final whole-branch review (2026-11
 - **AP.** Seen ticks are deferred to Plan 5. Cost: ticks are lost on restart.
 - **AQ.** The token sits in an unauthenticated `GET /`. Host/Origin checks block other sites. Cost: any local process can use the API, as it could already through the server info file.
 - **AR.** The diff layer selector is deferred to Plan 5. Cost: no per-PR diff in stacks.
+
+## Seen at merge
+- **Flaky test.** One test failed once in a full run, then passed in three straight runs. It was not identified. Likely a timing-sensitive serve or SSE test.
+- **Esc key.** Esc in the question box also clears the canvas highlight.
