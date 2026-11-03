@@ -13,12 +13,12 @@ export function parseHash(hash: string): Route {
   const rawAt = q < 0 ? rest : rest.slice(0, q);
   let at: string;
   try { at = decodeURIComponent(rawAt); } catch { return { ...ROOT }; }
-  if (at === '') return { ...ROOT };
   let page = 0;
   if (q >= 0) {
     const p = new URLSearchParams(rest.slice(q + 1)).get('page');
-    if (p !== null && /^\d+$/.test(p)) page = Number(p);
+    if (p !== null && /^\d+$/.test(p) && Number.isSafeInteger(Number(p))) page = Number(p);
   }
+  if (at === '') at = ROOT.at;
   return { at, page };
 }
 

@@ -12,14 +12,15 @@ if (!url || !out) {
 }
 const chrome = process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome';
 const profile = mkdtempSync(join(tmpdir(), 'rc-shot-'));
+let status = 0;
 try {
   const r = spawnSync(chrome, [
     '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--virtual-time-budget=8000',
     `--window-size=${w},${h}`, `--user-data-dir=${profile}`, `--screenshot=${resolve(out)}`, url,
   ], { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: 60_000 });
   if (r.error) throw r.error;
-  if (r.status !== 0) { console.error(r.stderr); process.exit(r.status ?? 1); }
-  console.log(resolve(out));
+  if (r.status !== 0) { console.error(r.stderr); status = r.status ?? 1; } else console.log(resolve(out));
 } finally {
   rmSync(profile, { recursive: true, force: true });
 }
+process.exitCode = status;

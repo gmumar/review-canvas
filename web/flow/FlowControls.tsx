@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getTrace, type FlowPathDto, type Trust } from '../api.ts';
-import type { Overlay } from '../canvas/elements.ts';
+import type { Overlay } from './flow-state.ts';
 import { edgeId, flowHighlight, keepTrace } from './flow-state.ts';
 
 /** What the canvas should show for a trace: lit nodes and edges, the before/after overlay, and nodes to reveal. */

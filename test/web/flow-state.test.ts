@@ -5,7 +5,6 @@ import * as nodePath from 'node:path';
 import { openSession } from '../../src/session/session.ts';
 import { buildView } from '../../src/view/graph-view.ts';
 import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
-import { toFlow, visibleEdges } from '../../web/canvas/elements.ts';
 import { addExpand, keepTrace, areaOfPath, collapsePath, edgeId, expansionFor, flowHighlight, overlayClass, pathOfSymbol } from '../../web/flow/flow-state.ts';
 import type { FlowPathDto, GraphView, ViewNode } from '../../web/api.ts';
 
@@ -67,28 +66,6 @@ describe('flow edge ids and lit edges', () => {
       for (const e of calls) expect(edgeId(e.src, e.dst)).toBe(e.id);
     } finally { session.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); delete process.env.REVIEW_CANVAS_HOME; }
   }, 60000);
-
-  const sym = (id: string, parent: string): ViewNode => ({ ...node(id, 'symbol', id, parent), tone: 'faded' });
-  const v2: GraphView = {
-    truncated: false,
-    nodes: [node('area:a', 'area', 'a', null), node('file:a/x.ts', 'file', 'x.ts', 'area:a'), sym('s1', 'file:a/x.ts'), sym('s2', 'file:a/x.ts')],
-    edges: [{ id: 's1->s2:calls', src: 's1', dst: 's2', kind: 'calls', trust: 'certain', count: 1 }],
-  };
-  const pos = new Map(v2.nodes.map((n, i) => [n.id, { x: i * 10, y: 0, w: 5, h: 5 }] as const));
-
-  it('lit edges survive the zoom-level filter and take the traced trust', () => {
-    expect(visibleEdges(v2, 1, new Set())).toHaveLength(0);
-    const hidden = toFlow(v2, pos, { level: 1, focus: new Set(), dim: null });
-    expect(hidden.edges).toHaveLength(0);
-    const lit = toFlow(v2, pos, { level: 1, focus: new Set(), dim: null, litEdges: new Set(['s1->s2:calls']), litTrust: new Map([['s1->s2:calls', 'ai']]) });
-    expect(lit.edges).toHaveLength(1);
-    expect(lit.edges[0]!.data).toMatchObject({ badge: 'AI', dasharray: '2 3' });
-  });
-
-  it('overlay classes come from overlayClass', () => {
-    const f = toFlow(v2, pos, { level: 3, focus: new Set(), dim: null, overlay: { nodes: new Map([['s1', 'removed']]), edges: new Map() } });
-    expect(f.nodes.find((n) => n.id === 's1')!.className).toBe('rc-ov-removed');
-  });
 
   it('flowHighlight exposes edge trust by edge id', () => {
     const h = flowHighlight({ start: 'a', direction: 'forward', nodes: ['a', 'b'], edges: [{ src: 'a', dst: 'b', trust: 'ai' }], gaps: [] });

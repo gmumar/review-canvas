@@ -14,7 +14,7 @@ import type { SymbolDiff } from '../src/view/diff.ts';
 import type { Screen } from '../src/view/screen.ts';
 import type { GraphView, ViewEdge, ViewNode } from '../src/view/graph-view.ts';
 
-export type { Screen, CardsScreen, FocusScreen, Card, Crumb } from '../src/view/screen.ts';
+export type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink } from '../src/view/screen.ts';
 export type { Annotation, AnnotationKind, Question, GraphView, ViewNode, ViewEdge, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
 
 export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';

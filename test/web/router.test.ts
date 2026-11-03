@@ -11,6 +11,14 @@ describe('router', () => {
     expect(parseHash('#/sym:abc?page=2')).toEqual({ at: 'sym:abc', page: 2 });
     expect(parseHash('#/dir:src?page=0')).toEqual({ at: 'dir:src', page: 0 });
   });
+  it('keeps the page on the root route', () => {
+    expect(parseHash('#/?page=3')).toEqual({ at: 'root', page: 3 });
+  });
+  it('clamps unsafe pages to 0', () => {
+    expect(parseHash('#/dir:a?page=1e400').page).toBe(0);
+    expect(parseHash('#/dir:a?page=99999999999999999999').page).toBe(0);
+    expect(parseHash('#/dir:a?page=1.5').page).toBe(0);
+  });
   it('ignores a bad page', () => {
     expect(parseHash('#/dir:a?page=-1').page).toBe(0);
     expect(parseHash('#/dir:a?page=x').page).toBe(0);

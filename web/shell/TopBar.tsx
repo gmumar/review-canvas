@@ -8,6 +8,9 @@ export interface TopBarProps {
   layers: LayersParam;
   prs: number[];
   onLayers: (l: LayersParam) => void;
+  /** Whether a selected PR also shows the PRs below it (layers `upto:n`). */
+  earlier: boolean;
+  onEarlier: (on: boolean) => void;
   stepBar: StepBar | null;
   /** Number of review steps, shown on the start button. */
   steps: number;
@@ -45,15 +48,18 @@ export function TopBar(p: TopBarProps) {
         <div className="seg" role="group" aria-label="Stack layer">
           {p.prs.map((index, i) => {
             const id: LayersParam = `one:${index}`;
-            return <button key={id} aria-pressed={p.layers === id} onClick={() => p.onLayers(id)}>PR {i + 1}</button>;
+            return <button key={id} aria-pressed={p.layers === id || p.layers === `upto:${index}`} onClick={() => p.onLayers(id)}>PR {i + 1}</button>;
           })}
           <button aria-pressed={p.layers === 'stack'} onClick={() => p.onLayers('stack')}>Whole stack</button>
         </div>
       )}
+      {p.stepBar === null && p.layers !== 'stack' && p.layers !== `one:${p.prs[0]}` && p.layers !== `upto:${p.prs[0]}` && (
+        <label className="earlier"><input type="checkbox" checked={p.earlier} onChange={(e) => p.onEarlier(e.target.checked)} /> include earlier PRs</label>
+      )}
       <div className="grow" />
       {p.stepBar === null
         ? <button className="start" onClick={p.onStart} disabled={p.steps === 0}>
-            Start review <span className="start-n">{p.steps} {p.steps === 1 ? 'step' : 'steps'}</span>
+            <span>Start review <span className="start-n">· {p.steps} {p.steps === 1 ? 'step' : 'steps'}</span></span>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M4 2.5v9l7.5-4.5z" /></svg>
           </button>
         : <div className="stepbar">

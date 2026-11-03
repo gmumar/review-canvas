@@ -1,6 +1,8 @@
 import type { FlowPathDto, GraphView, Trust } from '../api.ts';
 
 export type OverlayState = 'added' | 'removed' | 'same';
+/** Before/after overlay (§8.8 aid 1): the diff state of nodes and edges, keyed by node id and edge id. */
+export interface Overlay { nodes: Map<string, OverlayState>; edges: Map<string, OverlayState> }
 
 /** The file path inside a symbol id (`sym:<path>#<name>:<kind>`); other ids are returned without their prefix. */
 export function pathOfSymbol(id: string): string {
