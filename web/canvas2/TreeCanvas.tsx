@@ -206,7 +206,8 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
       const look = looks.get(id) ?? { bright: false, label: false, force: false };
       const colour = l.flow ? 'var(--accent)' : look.bright ? '#8A93B2' : 'rgba(75, 83, 112, 0.5)';
       return {
-        id, source: src, target: dst, type: 'link', animated: l.flow,
+        // Arrows run from what is used into the code that uses it (a dependency flows into its user).
+        id, source: dst, target: src, type: 'link', animated: l.flow,
         data: { link: l, label: look.label, force: look.force, onHover: setHoverEdge } satisfies LinkData,
         style: { stroke: colour, strokeWidth: l.flow ? 2.5 : look.bright ? 2 : 1, opacity: l.flow || look.bright ? 1 : 0.35, ...(l.trust === 'ai' ? { strokeDasharray: '6 5' } : {}) },
         markerEnd: { type: MarkerType.ArrowClosed, color: colour, width: 12, height: 12 },
@@ -231,10 +232,11 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
       if (a === undefined || b === undefined) continue;
       const aIn = intersects(a, rect); const bIn = intersects(b, rect);
       if (aIn === bIn) continue;
-      const [near, far, farId, arrow] = aIn ? [a, b, e.dst, '→'] as const : [b, a, e.src, '←'] as const;
+      // Links run from what is used (dst) into its user (src): an off-screen dst is where the arrow comes from.
+      const [near, far, farId, arrow] = aIn ? [a, b, e.dst, '← from'] as const : [b, a, e.src, '→ to'] as const;
       const p = exitPoint(centre(near), centre(far), rect, 90 / view.k);
       const text = `${arrow} ${byNode.get(farId)?.label ?? farId}`;
-      const pw = Math.min(160, text.length * 7 + 20);
+      const pw = text.length * 7 + 20;
       const pill: Rect = { x: p.x * view.k + view.x - pw / 2, y: p.y * view.k + view.y - 11, w: pw, h: 22 };
       if (taken.some((t) => intersects(t, pill))) continue;
       taken.push(pill);

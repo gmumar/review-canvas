@@ -33,6 +33,8 @@ describe('layoutTree', () => {
   it('sizes a closed box from its name, about 160×44', () => {
     expect(closedSize('x')).toEqual({ w: 150, h: 44 });
     expect(closedSize('a_much_longer_function_name').w).toBeGreaterThan(200);
+    // Too long for one line at the 300 px cap: the box grows taller instead of cutting the name.
+    expect(closedSize('x'.repeat(60))).toEqual({ w: 300, h: 44 + 2 * 18 });
     expect(closedSize('y'.repeat(200)).w).toBe(300);
   });
   it('unions boxes', () => {
@@ -65,17 +67,17 @@ describe('grid for link-free children', () => {
 describe('link labels', () => {
   const k = (calls: number, references: number, imports: number) => ({ calls, references, imports });
   it('says calls, imports or uses from the kinds', () => {
-    expect(linkLabel({ kinds: k(2, 0, 0), names: ['f', 'g'], count: 2 })).toBe('calls f, g');
-    expect(linkLabel({ kinds: k(0, 0, 1), names: ['m'], count: 1 })).toBe('imports m');
-    expect(linkLabel({ kinds: k(1, 1, 0), names: ['f'], count: 2 })).toBe('uses f +1');
+    expect(linkLabel({ kinds: k(2, 0, 0), names: ['f', 'g'], count: 2 })).toBe('f, g');
+    expect(linkLabel({ kinds: k(0, 0, 1), names: ['m'], count: 1 })).toBe('m');
+    expect(linkLabel({ kinds: k(1, 1, 0), names: ['f'], count: 2 })).toBe('f +1');
   });
   it('shows two names and counts the rest', () => {
-    expect(linkLabel({ kinds: k(3, 2, 0), names: ['GraphDiscrepancyDetector', 'load_nodes_from_file', 'c', 'd', 'e'], count: 5 })).toBe('uses GraphDiscrepancyDetector, load_nodes_from_file +3');
+    expect(linkLabel({ kinds: k(3, 2, 0), names: ['GraphDiscrepancyDetector', 'load_nodes_from_file', 'c', 'd', 'e'], count: 5 })).toBe('GraphDiscrepancyDetector, load_nodes_from_file +3');
   });
   it('fits the names into about three lines and counts the rest', () => {
     const long = ['a'.repeat(50), 'b'.repeat(50), 'c'];
     const t = linkLabel({ kinds: k(3, 0, 0), names: long, count: 3 });
-    expect(t).toBe(`calls ${'a'.repeat(50)} +2`);
+    expect(t).toBe(`${'a'.repeat(50)} +2`);
     expect(linkLabel({ kinds: k(1, 0, 0), names: ['x'.repeat(200)], count: 1 }).length).toBeLessThan(90);
   });
   it('the hover text lists all names and the trust', () => {

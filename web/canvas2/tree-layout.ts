@@ -12,9 +12,11 @@ const MAX_W = 300;
 const CLOSED_H = 44;
 const CHAR_W = 8.2;
 
-/** A closed box is about 160×44, wider for a long name. */
+/** A closed box is about 160×44, wider for a long name; a name too long for 300 px wraps and the box grows taller (no ellipsis). */
 export function closedSize(label: string): { w: number; h: number } {
-  return { w: Math.round(Math.min(MAX_W, Math.max(MIN_W, label.length * CHAR_W + 76))), h: CLOSED_H };
+  const perLine = Math.floor((MAX_W - 76) / CHAR_W);
+  const lines = Math.max(1, Math.ceil(label.length / perLine));
+  return { w: Math.round(Math.min(MAX_W, Math.max(MIN_W, label.length * CHAR_W + 76))), h: CLOSED_H + (lines - 1) * 18 };
 }
 /** An open box is at least as wide as its header. */
 const headerWidth = (label: string): number => Math.round(Math.max(220, label.length * 8.2 + 400));
@@ -96,7 +98,8 @@ export async function layoutTree(nodes: LayoutNode[], links: LayoutLink[]): Prom
       const a = childOf(l.src); const b = childOf(l.dst);
       if (a === null || b === null || a === b || pairs.has(`${a}>${b}`)) continue;
       pairs.add(`${a}>${b}`);
-      edges.push({ id: `e${edges.length}`, sources: [a], targets: [b] });
+      // Laid out from what is used to its user, the way the arrows are drawn.
+      edges.push({ id: `e${edges.length}`, sources: [b], targets: [a] });
     }
     let w: number; let h: number;
     if (edges.length === 0) {

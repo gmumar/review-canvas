@@ -207,7 +207,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx.open .bx-head:hover { background: rgba(255, 255, 255, 0.04); }
 .cd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .cd-dot.off { background: transparent; border: 1.5px solid var(--muted); }
-.bx-label { font: 600 13px/18px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.bx-label { font: 600 13px/18px var(--mono); overflow-wrap: anywhere; min-width: 0; }
 .bx.plain .bx-label { color: #C9CEDA; font-weight: 500; }
 .bx.more .bx-label { color: var(--accent); font-family: var(--font); }
 .bx-lines { margin-left: auto; flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -240,6 +240,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .stepbar > * { flex-shrink: 0; }
 .stepbar > .stepbar-title { flex-shrink: 1; }
 .tree-canvas .react-flow__edgelabel-renderer { z-index: 2000; }
-.exit-pill { position: absolute; z-index: 6; transform: translate(-50%, -50%); max-width: 160px; padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--border-2); background: var(--card-2); color: var(--text); font: 500 11px/15px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.exit-pill { position: absolute; z-index: 6; transform: translate(-50%, -50%); padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--border-2); background: var(--card-2); color: var(--text); font: 500 11px/15px var(--mono); white-space: nowrap; cursor: pointer; }
 .exit-pill:hover { border-color: var(--accent); color: var(--accent); }
 .crumb-item, .crumb-item:has(.mid) { flex: none; min-width: auto; }

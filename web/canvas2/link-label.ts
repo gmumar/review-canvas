@@ -11,7 +11,7 @@ export function linkVerb(kinds: TreeLink['kinds']): 'calls' | 'imports' | 'uses'
   return 'uses';
 }
 
-/** "uses GraphDiscrepancyDetector, load_nodes_from_file +3": the verb, the names that fit, and how many links are left. */
+/** "GraphDiscrepancyDetector, load_nodes_from_file +3": what flows along the arrow (the names that fit), and how many links are left. */
 export function linkLabel(l: Pick<TreeLink, 'kinds' | 'names' | 'count'>): string {
   const shown: string[] = [];
   let used = 0;
@@ -21,7 +21,7 @@ export function linkLabel(l: Pick<TreeLink, 'kinds' | 'names' | 'count'>): strin
     shown.push(name); used += name.length + 2;
   }
   const more = l.count - shown.length;
-  return [linkVerb(l.kinds), shown.join(', '), more > 0 ? `+${more}` : ''].filter((s) => s !== '').join(' ');
+  return [shown.join(', '), more > 0 ? `+${more}` : ''].filter((s) => s !== '').join(' ');
 }
 
 /** The hover text: the verb and every name the server sent, with the count when more links exist than names. */
