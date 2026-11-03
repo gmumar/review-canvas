@@ -1,7 +1,8 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
-/** `page` is the API's 0-based page number. */
-export interface Route { at: string; page: number }
+export type FlowDir = 'forward' | 'backward';
+/** `page` is the API's 0-based page number; `dir` only goes with a `flow:` route. */
+export interface Route { at: string; page: number; dir?: FlowDir }
 
 const ROOT: Route = { at: 'root', page: 0 };
 
@@ -14,16 +15,21 @@ export function parseHash(hash: string): Route {
   let at: string;
   try { at = decodeURIComponent(rawAt); } catch { return { ...ROOT }; }
   let page = 0;
+  let dir: FlowDir | undefined;
   if (q >= 0) {
-    const p = new URLSearchParams(rest.slice(q + 1)).get('page');
+    const params = new URLSearchParams(rest.slice(q + 1));
+    const p = params.get('page');
     if (p !== null && /^\d+$/.test(p) && Number.isSafeInteger(Number(p))) page = Number(p);
+    const d = params.get('dir');
+    if (d === 'forward' || d === 'backward') dir = d;
   }
   if (at === '') at = ROOT.at;
-  return { at, page };
+  return dir === undefined ? { at, page } : { at, page, dir };
 }
 
 export function toHash(r: Route): string {
-  return `#/${encodeURIComponent(r.at)}${r.page > 0 ? `?page=${r.page}` : ''}`;
+  const q = [...(r.page > 0 ? [`page=${r.page}`] : []), ...(r.dir !== undefined ? [`dir=${r.dir}`] : [])];
+  return `#/${encodeURIComponent(r.at)}${q.length > 0 ? `?${q.join('&')}` : ''}`;
 }
 
 /** The previous crumb, or null at the root (or when `at` is not among the crumbs). */

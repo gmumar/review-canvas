@@ -7,6 +7,9 @@ import { ReadingPanel } from './panels/ReadingPanel.tsx';
 import { SpecPanel } from './panels/SpecPanel.tsx';
 import { effectiveLayers } from './layers.ts';
 import { CardsView, labelOf, parseMore } from './screens/CardsView.tsx';
+import { FocusView } from './screens/FocusView.tsx';
+import { FlowView } from './screens/FlowView.tsx';
+import { flowId, labelOfSymbol } from './screens/flow-chain.ts';
 import { layoutCards, type CardsLayout } from './screens/cards-layout.ts';
 import { createScreenCache, screenKey, type CachedScreen } from './screens/screen-cache.ts';
 import { useRoute } from './router.ts';
@@ -15,6 +18,7 @@ import { TopBar } from './shell/TopBar.tsx';
 
 const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
 export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
+const noPart = (): void => undefined; // Task 5 opens the detail drawer here
 const ROOT_CRUMBS: Crumb[] = [{ id: 'root', label: 'All changes' }];
 
 export function App() {
@@ -49,7 +53,9 @@ export function App() {
   useEffect(() => { cache.current.clear(); gen.current++; }, [refresh]);
   // A cache hit renders at once (below); this effect only fills the cache and the current screen.
   const key = screenKey(route.at, layers, route.page);
+  const flow = flowId(route.at); // a flow route has no screen of its own
   useEffect(() => {
+    if (flow !== null) return;
     let alive = true;
     const g = gen.current;
     getScreen(route.at, layers, route.page).then(async (screen: Screen) => {
@@ -65,10 +71,13 @@ export function App() {
       setFail({ key, message: e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e) });
     });
     return () => { alive = false; };
-  }, [key, route.at, route.page, layers, refresh, attempt]);
-  const shown = useMemo(() => cache.current.get(key) ?? (cur?.key === key ? cur.value : null), [key, cur]);
+  }, [key, route.at, route.page, layers, refresh, attempt, flow]);
+  const shown = useMemo(() => (flow !== null ? null : cache.current.get(key) ?? (cur?.key === key ? cur.value : null)), [key, cur, flow]);
   if (shown) lastCrumbs.current = shown.screen.crumbs;
-  const crumbs = (shown?.screen.crumbs ?? lastCrumbs.current).map((c) => ({ ...c, label: labelOf(c.id, c.label) }));
+  const baseCrumbs = flow !== null
+    ? [...lastCrumbs.current.filter((c) => c.id !== route.at), { id: route.at, label: `Flow: ${labelOfSymbol(flow)}` }]
+    : shown?.screen.crumbs ?? lastCrumbs.current;
+  const crumbs = baseCrumbs.map((c) => ({ ...c, label: labelOf(c.id, c.label) }));
 
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
   // Refetch the screen and panels only after annotation events, coalescing bursts.
@@ -84,6 +93,7 @@ export function App() {
   }, [stepThrough, clearHighlight]);
 
   const go = useCallback((at: string, page = 0) => setRoute({ at, page }), [setRoute]);
+  const trace = useCallback((start: string, dir: 'forward' | 'backward') => setRoute({ at: `flow:${start}`, page: 0, dir }), [setRoute]);
   const open = useCallback((id: string) => {
     const more = parseMore(id);
     if (more) { go(more.at, more.page); return; }
@@ -95,6 +105,7 @@ export function App() {
   if (stack === null) return <div className="placeholder">Loading…</div>;
 
   const activeLit = stepThrough ? stepLit : lit;
+  const focusId = shown?.screen.kind === 'focus' ? shown.screen.focus.id : '';
   return (
     <div className="app">
       <TopBar crumbs={crumbs} onCrumb={(at) => go(at)} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
@@ -126,10 +137,12 @@ export function App() {
         )}
         <div className="main"><div className="main-panel">
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
-          {shown?.screen.kind === 'cards' && shown.layout
+          {flow !== null
+            ? <FlowView start={flow} dir={route.dir ?? 'forward'} onOpen={open} />
+            : shown?.screen.kind === 'cards' && shown.layout
             ? <CardsView screen={shown.screen} layout={shown.layout} lit={activeLit} onOpen={open} onStub={go} layersKey={layers} />
             : shown?.screen.kind === 'focus'
-              ? <div className="placeholder"><h1 className="plain-h">{shown.screen.focus.label}</h1><p>The function screen arrives in the next task.</p></div>
+              ? <FocusView screen={shown.screen} lit={activeLit} onOpen={open} onPart={noPart} onTrace={(d) => trace(focusId, d)} />
               : fail?.key === key
                 ? <div className="screen-error" role="alert"><strong>Could not load this screen.</strong><p>{fail.message}</p><div className="err-actions"><button className="retry" onClick={() => { setFail(null); setAttempt((n) => n + 1); }}>Retry</button>{route.at !== 'root' && <button className="retry" onClick={() => go('root')}>Back to all changes</button>}</div></div>
                 : <div className="placeholder">Loading…</div>}

@@ -44,4 +44,16 @@ describe('router', () => {
     expect(parentOf(crumbs, 'nope')).toBeNull();
     expect(parentOf([], 'root')).toBeNull();
   });
+  it('round-trips a flow route with its direction', () => {
+    const at = 'flow:sym:src/a.py#f:function';
+    for (const dir of ['forward', 'backward'] as const) {
+      expect(parseHash(toHash({ at, page: 0, dir }))).toEqual({ at, page: 0, dir });
+    }
+    expect(toHash({ at, page: 0, dir: 'forward' })).toBe('#/flow%3Asym%3Asrc%2Fa.py%23f%3Afunction?dir=forward');
+  });
+  it('ignores a bad dir and omits it when absent', () => {
+    expect(parseHash('#/flow:x?dir=sideways')).toEqual({ at: 'flow:x', page: 0 });
+    expect(toHash({ at: 'dir:a', page: 2 })).toBe('#/dir%3Aa?page=2');
+    expect(parseHash('#/flow:x?page=1&dir=backward')).toEqual({ at: 'flow:x', page: 1, dir: 'backward' });
+  });
 });
