@@ -192,19 +192,20 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .tree-canvas .react-flow__node { padding: 0; pointer-events: all !important; }
 .tree-canvas .react-flow__handle { opacity: 0; pointer-events: none; }
 .tree-canvas .react-flow__edge-textbg { fill: var(--panel); }
-.bx { width: 100%; height: 100%; border-radius: var(--r-card); border: 1px solid var(--border); background: var(--card); position: relative; }
+/* Every box takes its colour from its kind (--kc, an r,g,b triple): strong when changed, faint when not. */
+.bx { --kc: 147, 162, 255; width: 100%; height: 100%; border-radius: var(--r-card); border: 1px solid rgba(var(--kc), 0.22); background: rgba(var(--kc), 0.045); position: relative; }
 .bx.closed { box-shadow: var(--shadow-card); }
-.bx.closed.plain { background: #181B24; box-shadow: none; }
-.bx.changed { border-color: rgba(147, 162, 255, 0.55); }
-.bx.open { background: rgba(255, 255, 255, 0.02); border-color: var(--border-2); }
-.bx.open.changed { border-color: rgba(147, 162, 255, 0.55); }
+.bx.closed.plain { box-shadow: none; }
+.bx.changed { border-color: rgba(var(--kc), 0.6); background: rgba(var(--kc), 0.11); }
+.bx.open { background: rgba(var(--kc), 0.025); }
+.bx.open.changed { background: rgba(var(--kc), 0.04); }
 .bx.more { border-style: dashed; background: transparent; box-shadow: none; }
 .bx.kept { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .bx.leaving { pointer-events: none; }
 .bx-head { display: flex; align-items: center; gap: 8px; min-width: 0; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; padding: 0 12px; border-radius: var(--r-card); }
 .bx.closed .bx-head { width: 100%; height: 100%; }
 .bx.open .bx-head { position: absolute; top: 0; left: 0; right: 0; height: 48px; }
-.bx.closed:hover { border-color: var(--border-2); background: #212636; }
+.bx.closed:hover { border-color: rgba(var(--kc), 0.85); background: rgba(var(--kc), 0.16); }
 .bx.open .bx-head:hover { background: rgba(255, 255, 255, 0.04); }
 .cd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .cd-dot.off { background: transparent; border: 1.5px solid var(--muted); }
@@ -212,29 +213,31 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx.plain .bx-label { color: #C9CEDA; font-weight: 500; }
 .bx.more .bx-label { color: var(--accent); font-family: var(--font); }
 .bx-icon { flex: none; }
-.k-folder { color: #E2C27D; }
-.k-group, .k-file { color: #9DB0D6; }
-.k-function { color: #B9A2FF; }
-.k-class { color: #5FD0BE; }
-.k-type { color: #7FB8F5; }
-.k-value { color: #A0A7B8; }
+.k-folder { --kc: 226, 194, 125; color: rgb(var(--kc)); }
+.k-group, .k-file { --kc: 140, 170, 220; color: rgb(var(--kc)); }
+.k-function { --kc: 185, 162, 255; color: rgb(var(--kc)); }
+.k-class { --kc: 95, 208, 190; color: rgb(var(--kc)); }
+.k-type { --kc: 127, 184, 245; color: rgb(var(--kc)); }
+.k-value { --kc: 160, 167, 184; color: rgb(var(--kc)); }
 .k-more { color: var(--accent); }
-/* Folders: soft and round, names in the text face. */
-.bx.k-folder { border-radius: 16px; }
+.bx .bx-label { color: var(--text); }
+/* Folder: a tab on top, like a real folder; names in the text face. */
+.bx.k-folder { border-radius: 4px 14px 14px 14px; }
+.bx.k-folder::before { content: ''; position: absolute; left: -1px; top: -7px; width: 54px; height: 7px; border: 1px solid; border-color: inherit; border-bottom: 0; border-radius: 6px 8px 0 0; background: rgba(var(--kc), 0.16); }
+.bx.k-folder.plain::before { background: rgba(var(--kc), 0.06); }
 .bx.k-folder .bx-label, .bx.k-group .bx-label { font-family: var(--font); font-size: 13.5px; }
-.bx.k-folder.closed { background: #1F2333; }
-.bx.k-folder.closed.plain { background: #1A1D28; }
-.bx.k-folder.open { background: rgba(226, 194, 125, 0.025); }
-/* Files: squarer, like a page. A group of files is a little stack of them. */
-.bx.k-file, .bx.k-group { border-radius: 8px; }
-.bx.k-file.open { background: rgba(157, 176, 214, 0.035); }
-.bx.k-group.closed { box-shadow: 4px 4px 0 -1px #1A1D28, 4px 4px 0 0 var(--border); }
-/* Functions are pills; classes and types are squarer, tinted by kind. */
+/* File: a page with its top right corner folded over. A group of files is a stack of pages. */
+.bx.k-file, .bx.k-group { border-radius: 6px 0 6px 6px; }
+.bx.k-file::after, .bx.k-group::after { content: ''; position: absolute; top: -1px; right: -1px; width: 13px; height: 13px; background: linear-gradient(225deg, var(--bg) 0 50%, rgba(var(--kc), 0.55) 50% 100%); border-bottom-left-radius: 3px; pointer-events: none; }
+.bx.k-group.closed { box-shadow: 4px 4px 0 -1px var(--bg), 4px 4px 0 0 rgba(var(--kc), 0.35), 8px 8px 0 -1px var(--bg), 8px 8px 0 0 rgba(var(--kc), 0.2); }
+/* Function: a pill, something that runs. */
 .bx.k-function.closed { border-radius: 22px; }
 .bx.k-function.closed .bx-head { padding: 0 16px; }
-.bx.k-class, .bx.k-type { border-radius: 10px; }
-.bx.k-class.open { background: rgba(95, 208, 190, 0.035); }
-.bx.k-class.plain, .bx.k-type.plain { border-color: rgba(95, 208, 190, 0.22); }
+/* Class: a double outline, a blueprint that holds its methods. Type: tight corners, a shape not a thing. */
+.bx.k-class.k-class { border-radius: 8px; box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 4px rgba(var(--kc), 0.3); }
+.bx.k-class.k-class.kept { box-shadow: 0 0 0 3px var(--accent-ring), inset 0 0 0 3px var(--bg), inset 0 0 0 4px rgba(var(--kc), 0.3); }
+.bx.k-type { border-radius: 3px; }
+.bx.k-value { border-radius: 3px; }
 .bx-lines { margin-left: auto; flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bx.open .bx-lines { font-size: 11px; }
 .bx.open .bx-label { flex: none; }
@@ -267,10 +270,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .start, .stepbar, .pr-select { white-space: nowrap; }
 .crumb-item { flex: none; }
 .topbar > .stepbar { flex: 1 1 auto; min-width: 0; flex-shrink: 1; overflow: hidden; }
-.stepbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.stepbar-title { min-width: 0; overflow-wrap: anywhere; flex: 1 1 auto; }
 .stepbar > * { flex-shrink: 0; }
 .stepbar > .stepbar-title { flex-shrink: 1; }
 .tree-canvas .react-flow__edgelabel-renderer { z-index: 2000; }
-.exit-pill { position: absolute; z-index: 6; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--border-2); background: var(--card-2); color: var(--text); font: 500 11px/15px var(--mono); white-space: nowrap; cursor: pointer; }
+.exit-pill { position: absolute; z-index: 6; box-sizing: border-box; padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--border-2); background: var(--card-2); color: var(--text); font: 500 11px/15px var(--mono); white-space: nowrap; cursor: pointer; }
 .exit-pill:hover { border-color: var(--accent); color: var(--accent); }
 .crumb-item, .crumb-item:has(.mid) { flex: none; min-width: auto; }

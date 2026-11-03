@@ -33,7 +33,7 @@ export interface PillIn {
 export interface PillOut { key: string; text: string; x: number; y: number; w: number; h: number }
 export const PILL_H = 22;
 export const PILL_GAP = 4;
-export const pillWidth = (text: string): number => text.length * 7 + 20;
+export const pillWidth = (text: string): number => text.length * 7.6 + 22; // 11 px Atkinson Hyperlegible Mono, plus padding
 
 /**
  * Pills in a view of `w`×`h` pixels (top left at 0,0), each fully inside it, at least `margin` from the edge.
