@@ -22,17 +22,16 @@ export function wrapLines(text: string, perLine: number): number {
 
 // Characters per line inside a 232 px card, from the font sizes in styles.css (kept a little conservative).
 const LABEL_CHARS = 23; // 13 px JetBrains Mono, beside the dot
+const LABEL_CHARS_BADGE = 13; // the same, with a risk badge in the corner
 const DESC_CHARS = 28; // 12 px Inter
-const RISK_CHARS = 25; // 11 px Inter, beside the icon
 
-/** Height from the rows the card's content needs: the wrapped name and description, pill rows, risk lines, "Look inside". */
-export function cardHeight(c: Pick<Card, 'risk' | 'desc' | 'steps' | 'layers' | 'drill'> & { label?: string }): number {
+/** Height from the rows the card's content needs: the wrapped name (narrower beside a risk badge), description, pill rows and the changed-lines line. */
+export function cardHeight(c: Pick<Card, 'risk' | 'desc' | 'steps' | 'layers'> & { label?: string; lines?: number }): number {
   const pills = (c.steps > 0 ? 1 : 0) + compactPrs(c.layers).length;
-  const sections: number[] = [wrapLines(c.label ?? '', LABEL_CHARS) * 18];
+  const sections: number[] = [Math.max(c.risk ? 22 : 0, wrapLines(c.label ?? '', c.risk ? LABEL_CHARS_BADGE : LABEL_CHARS) * 18)];
   if (c.desc !== undefined) sections.push(Math.ceil(wrapLines(c.desc.text, DESC_CHARS) * 17.4));
   if (pills > 0) { const rows = Math.ceil(pills / 3); sections.push(rows * 22 + (rows - 1) * 6); }
-  if (c.risk) sections.push(Math.ceil(wrapLines(c.risk, RISK_CHARS) * 15.4) + 10);
-  if (c.drill) sections.push(17);
+  if (c.lines !== undefined) sections.push(16);
   return 28 + sections.reduce((n, h) => n + h, 0) + (sections.length - 1) * 8 + 6;
 }
 const LAYER_GAP = 72;

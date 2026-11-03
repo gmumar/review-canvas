@@ -21,6 +21,8 @@ export interface Card {
   desc?: { text: string; stale: boolean };
   tone: Tone; changes: number; steps: number; layers: number[];
   risk?: string;
+  /** Lines the stack changed inside the card (head side; a removed function counts its old length). */
+  lines?: number;
   drill: boolean;
   start?: boolean;
   path?: string;
@@ -398,15 +400,27 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
     return out;
   };
 
+  const lineNos: Record<string, number[]> = analysis.changedLineNos ?? {};
+  const linesOf = (e: Ent): number => {
+    if (e.sym !== undefined) {
+      const h = head.symbols.get(e.sym);
+      if (h) return (lineNos[h.path] ?? []).filter((n) => n >= h.startLine && n <= h.endLine).length;
+      const b = base.symbols.get(e.sym);
+      return b ? b.endLine - b.startLine + 1 : 0;
+    }
+    return e.paths.reduce((n, p) => n + (lineNos[p]?.length ?? 0), 0);
+  };
+
   const cardOf = (e: Ent, extra: Partial<Card> = {}): Card => {
     const st = stats(e);
+    const lines = linesOf(e);
     const d = s.describe(e.id);
     const risk = e.sym !== undefined ? symRisk.get(e.sym) : e.paths.map((p) => firstRisk.get(p)).find((x) => x !== undefined);
     return {
       id: e.id, kind: e.kind, label: e.label,
       ...(e.kind === 'files' ? { desc: { text: `in ${e.path === '' ? '.' : e.path}/`, stale: false } } : d ? { desc: { text: d.text, stale: d.stale } } : {}),
       tone: st.tone, changes: st.changes, steps: st.steps.size, layers: st.layers,
-      ...(risk !== undefined ? { risk } : {}), drill: true,
+      ...(risk !== undefined ? { risk } : {}), ...(lines > 0 ? { lines } : {}), drill: true,
       // Where the card sits (the folder, area folder or file; '' = loose top-level files), so highlighting can match by path.
       path: e.sym !== undefined ? e.paths[0]! : e.path, ...extra,
     };

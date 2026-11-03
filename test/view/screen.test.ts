@@ -633,3 +633,12 @@ test('scope all: every child is a card, changed first, at most 12 per page; scop
   expect(second.cards).toHaveLength(9);
   expect(new Set([...all.cards, ...second.cards].filter((c) => c.kind !== 'more').map((c) => c.id)).size).toBe(20);
 });
+
+test('cards carry the changed-line count of their subtree', async () => {
+  const sp = flat(2);
+  const s = fake(sp);
+  (s.analysis as unknown as { changedLineNos: Record<string, number[]> }).changedLineNos = { 'a00/m.py': [1, 2], 'a01/m.py': [] };
+  const r = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(r.cards.find((c) => c.id === 'area:a00')?.lines).toBe(2);
+  expect(r.cards.find((c) => c.id === 'area:a01')?.lines).toBeUndefined();
+});

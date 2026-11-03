@@ -200,8 +200,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .cd-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill { font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: var(--r-pill); }
 .pill-steps { font-weight: 600; background: var(--accent-soft); color: var(--accent); }
-.cd-risk { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; padding: 5px 9px; border-radius: 8px; background: var(--risk-bg); color: var(--risk-fg); }
-.cd-look { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--accent); margin-top: auto; }
+.cd-badge { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; padding: 3px 7px; border-radius: var(--r-pill); background: var(--risk-bg); color: var(--risk-fg); white-space: nowrap; }
+.cd-badge svg { width: 10px; height: 10px; }
+.cd-lines { font-size: 11px; color: var(--muted); margin-top: auto; }
 .cd.more { align-items: center; justify-content: center; border-style: dashed; background: transparent; box-shadow: none; }
 .cd-more { font-size: 16px; font-weight: 600; color: var(--accent); }
 .stub { font: 500 11px var(--mono); padding: 7px 12px; border-radius: var(--r-pill); background: var(--card); color: var(--muted); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; }

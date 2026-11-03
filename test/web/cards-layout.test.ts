@@ -24,7 +24,8 @@ test('cards are 232 wide; height follows the content rows', async () => {
   const base = card('x');
   expect(cardHeight({ ...base, desc: { text: 'd', stale: false } })).toBeGreaterThan(cardHeight(base));
   expect(cardHeight({ ...base, layers: [0, 2, 4, 6, 8], steps: 1 })).toBeGreaterThan(cardHeight({ ...base, layers: [0], steps: 1 }));
-  expect(cardHeight({ ...base, risk: 'x'.repeat(60) })).toBeGreaterThan(cardHeight({ ...base, risk: 'x' }));
+  // The risk is a corner badge now: its text length no longer adds rows.
+  expect(cardHeight({ ...base, risk: 'x'.repeat(60) })).toBe(cardHeight({ ...base, risk: 'x' }));
 });
 
 test('no two cards overlap and all fit in width/height', async () => {
@@ -109,4 +110,10 @@ test('cardHeight grows with a long name and a long description instead of cuttin
   expect(cardHeight({ ...base, label: 'run_discrepancy_analysis_for_entity()' })).toBeGreaterThan(cardHeight({ ...base, label: 'x()' }));
   const long = { text: "Reads an entity's `metadata.chunk_source.source_url` and compares it with the stored copy.", stale: false };
   expect(cardHeight({ ...base, label: 'x()', desc: long })).toBeGreaterThan(cardHeight({ ...base, label: 'x()', desc: { text: 'short', stale: false } }));
+});
+
+test('cardHeight: a risk badge narrows the name; a changed-lines row adds height', () => {
+  const base = { steps: 1, layers: [0], label: 'run_discrepancy_analysis_all()' };
+  expect(cardHeight({ ...base, risk: 'Untested · no test reaches this' })).toBeGreaterThan(cardHeight(base));
+  expect(cardHeight({ ...base, lines: 42 })).toBeGreaterThan(cardHeight(base));
 });

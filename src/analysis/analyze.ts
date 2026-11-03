@@ -29,6 +29,8 @@ export interface StackAnalysis {
   /** `testedBy` covers changed and neighbour ids only. `units` is the number of test units in the repo. */
   tests: { units: number; testedBy: Record<string, { tests: string[]; trust: 'likely' }> };
   risks: Record<string, RiskSignal[]>;
+  /** Head-side line numbers the whole stack changed, per path. */
+  changedLineNos: Record<string, number[]>;
   spec?: { items: SpecItem[]; links: SpecLink[]; status: Record<string, 'covered' | 'not-touched'>; notInSpec: string[] };
   readingPath: ReadingStep[];
 }
@@ -67,7 +69,8 @@ export async function analyzeStack(
   const entries = findEntries(store, head, cfg);
   const entryIds = new Set(entries.map(e => e.id));
   const touchedPaths = [...new Set(liveLayers.flatMap(l => [...l.changedPaths, ...l.changes.map(c => c.path)]))];
-  const changedLines = changedLinesByItem(head, groups, await repo.changedLines(report.base.sha, headSha, touchedPaths));
+  const lineNos = await repo.changedLines(report.base.sha, headSha, touchedPaths);
+  const changedLines = changedLinesByItem(head, groups, lineNos);
   const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
   const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines, areaOf: areaOf(areas) });
 
@@ -98,6 +101,7 @@ export async function analyzeStack(
   const path = readingPath({ items: specItems, links, groups, steps, head, entries: entryIds }, opts.order);
 
   return {
+    changedLineNos: Object.fromEntries(lineNos),
     report,
     areas, areaEdges: edgesOfAreas,
     changed, neighbours: Object.fromEntries(near),

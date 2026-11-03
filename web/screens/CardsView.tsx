@@ -26,9 +26,6 @@ const STUB_STEP = 44;
 /** The label for a card or crumb; the top-level area has the id `area:.`. */
 export const labelOf = (id: string, label: string): string => (id === 'area:.' ? 'root files' : label);
 
-const Chevron = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" /></svg>
-);
 const Warn = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M6 1.5 11 10.5H1z" /><path d="M6 5v2.5" /></svg>
 );
@@ -41,6 +38,9 @@ export function parseMore(id: string): { at: string; page: number } | null {
   return i > 5 && Number.isSafeInteger(page) && page >= 0 ? { at: id.slice(5, i), page } : null;
 }
 
+/** The short word for a risk's corner badge: the part before the middle dot ("Untested · no test reaches this" → "Untested"). */
+export const riskBadge = (risk: string): string => risk.split(' · ')[0]!;
+
 function CardBody({ card }: { card: Card }) {
   if (card.kind === 'more') return <span className="cd-more">+{card.label}</span>;
   return (
@@ -48,14 +48,14 @@ function CardBody({ card }: { card: Card }) {
       <span className="cd-head">
         <span className={`cd-dot${card.tone === 'changed' ? '' : ' off'}`} />
         <span className="cd-label">{labelOf(card.id, card.label)}</span>
+        {card.risk !== undefined && <span className="cd-badge" title={card.risk}><Warn />{riskBadge(card.risk)}</span>}
       </span>
       {card.desc !== undefined && <span className="cd-desc">{card.desc.text}</span>}
       <span className="cd-pills">
         {card.steps > 0 && <span className="pill pill-steps">{plural(card.steps, 'step')}</span>}
         {compactPrs(card.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
       </span>
-      {card.risk !== undefined && <span className="cd-risk"><Warn />{card.risk}</span>}
-      {card.drill && <span className="cd-look">Look inside <Chevron /></span>}
+      {card.lines !== undefined && <span className="cd-lines">{card.lines.toLocaleString('en')} {card.lines === 1 ? 'line' : 'lines'} changed</span>}
     </>
   );
 }
