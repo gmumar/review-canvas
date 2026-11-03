@@ -221,3 +221,84 @@ describe('class items (I4)', () => {
     expect([...r.keys()].some((id) => id.endsWith(':class'))).toBe(false);
   });
 });
+
+describe('step packing', () => {
+  const tiny = (id: string, path: string, layer: number): ChangeItem => ({ id, layers: [layer], kind: 'modified', path, name: id });
+  /** One tiny one-line group per entry: [id, path, layer]. */
+  function pack(defs: [string, string, number][], areaOfPath: Record<string, string> = {}, ranges = new Map<string, { startLine: number; endLine: number }[]>(), extra: Spec[] = []) {
+    const g = graph([...defs.map(([id], i) => ({ id, path: defs[i]![1], start: 1 + i * 10, size: 1 })), ...extra], []);
+    const groups: ChangeGroup[] = defs.map(([id, path, layer], i) => ({ id: `g${i + 1}`, class: 'behaviour', items: [tiny(id, path, layer)] }));
+    return splitGroups({
+      groups, head: g, base: empty, entries: new Set(), ranges, cfg: DEFAULT_CONFIG,
+      areaOf: new Map(defs.map(([, p]) => [p, areaOfPath[p] ?? 'area:.'])),
+    });
+  }
+
+  it('20 tiny one-line groups in one area and one PR pack into steps of at most 8 symbols', () => {
+    const steps = pack(Array.from({ length: 20 }, (_, i) => [`f${i}`, 'a.ts', 1] as [string, string, number]));
+    expect(steps.map((s) => s.items.length)).toEqual([8, 8, 4]);
+    expect(steps.map((s) => s.id)).toEqual(['g1.s1', 'g9.s1', 'g17.s1']);
+    expect(steps.map((s) => s.lines)).toEqual([8, 8, 4]);
+  });
+
+  it('never merges different PRs', () => {
+    const steps = pack([['a', 'a.ts', 1], ['b', 'a.ts', 2], ['c', 'a.ts', 2]]);
+    expect(steps.map((s) => s.items)).toEqual([['a'], ['b', 'c']]);
+  });
+
+  it('never merges different areas', () => {
+    const steps = pack([['a', 'x/a.ts', 1], ['b', 'y/b.ts', 1], ['c', 'y/c.ts', 1]], { 'x/a.ts': 'area:x', 'y/b.ts': 'area:y', 'y/c.ts': 'area:y' });
+    expect(steps.map((s) => s.items)).toEqual([['a'], ['b', 'c']]);
+  });
+
+  it('never merges a ranged sub-step, in either direction', () => {
+    const big = { id: 'big', path: 'a.ts', start: 100, size: 320 };
+    const blocks = new Map([['big', [{ startLine: 100, endLine: 219 }, { startLine: 220, endLine: 419 }]]]);
+    const defs: [string, string, number][] = [['a', 'a.ts', 1], ['big', 'a.ts', 1], ['z', 'a.ts', 1]];
+    const steps = pack(defs, {}, blocks, [big]);
+    expect(steps.filter((s) => s.range).map((s) => s.items)).toEqual([['big'], ['big']]);
+    for (const s of steps.filter((x) => x.range)) expect(s.items).toEqual(['big']);
+    expect(steps.some((s) => !s.range && s.items.includes('big'))).toBe(false);
+  });
+
+  it('respects the line budget', () => {
+    const g = graph([{ id: 'a', start: 1, size: 100 }, { id: 'b', start: 200, size: 60 }, { id: 'c', start: 300, size: 40 }], []);
+    const groups: ChangeGroup[] = ['a', 'b', 'c'].map((id, i) => ({ id: `g${i + 1}`, class: 'behaviour', items: [item(id)] }));
+    const steps = splitGroups({ groups, head: g, base: empty, entries: new Set(), ranges: new Map(), cfg: DEFAULT_CONFIG, areaOf: new Map([['a.ts', 'area:.']]) });
+    expect(steps.map((s) => [s.items, s.lines])).toEqual([[['a'], 100], [['b', 'c'], 100]]);
+  });
+
+  it('recomputes dependsOn for merged steps, without self-references', () => {
+    // a (g1), b (g2) calls a, c (g3) is alone in layer 2 and calls b. a+b merge; c depends on the merged step.
+    const g = graph([{ id: 'a', start: 1, size: 1 }, { id: 'b', start: 10, size: 1 }, { id: 'c', start: 20, size: 1 }], [['b', 'a'], ['c', 'b']]);
+    const groups: ChangeGroup[] = [
+      { id: 'g1', class: 'behaviour', items: [{ ...item('a'), layers: [1] }] },
+      { id: 'g2', class: 'behaviour', items: [{ ...item('b'), layers: [1] }] },
+      { id: 'g3', class: 'behaviour', items: [{ ...item('c'), layers: [2] }] },
+    ];
+    const steps = splitGroups({ groups, head: g, base: empty, entries: new Set(), ranges: new Map(), cfg: DEFAULT_CONFIG, areaOf: new Map([['a.ts', 'area:.']]) });
+    expect(steps.map((s) => [s.id, s.items, s.dependsOn])).toEqual([['g1.s1', ['a', 'b'], []], ['g3.s1', ['c'], ['g1.s1']]]);
+  });
+
+  it('never merges across group classes, nor mechanical or cosmetic groups', () => {
+    const g = graph([{ id: 'a', start: 1, size: 1 }, { id: 'b', start: 10, size: 1 }, { id: 'c', start: 20, size: 1 }, { id: 'd', start: 30, size: 1 }, { id: 'e', start: 40, size: 1 }], []);
+    const areaOf = new Map([['a.ts', 'area:.']]);
+    const mk = (id: string, cls: ChangeGroup['class'], mech = false): ChangeGroup =>
+      ({ id: `g_${id}`, class: cls, items: [item(id)], ...(mech ? { mechanical: { count: 1, removed: [], added: [] } } : {}) });
+    const run2 = (groups: ChangeGroup[]) => splitGroups({ groups, head: g, base: empty, entries: new Set(), ranges: new Map(), cfg: DEFAULT_CONFIG, areaOf });
+    expect(run2([mk('a', 'behaviour'), mk('b', 'tests'), mk('c', 'tests')]).map((s) => s.items)).toEqual([['a'], ['b', 'c']]);
+    expect(run2([mk('a', 'behaviour'), mk('b', 'cosmetic'), mk('c', 'cosmetic'), mk('d', 'behaviour')]).map((s) => s.items)).toEqual([['a'], ['b'], ['c'], ['d']]);
+    expect(run2([mk('a', 'rename-move', true), mk('b', 'rename-move', true), mk('c', 'rename-move')]).map((s) => s.items)).toEqual([['a'], ['b'], ['c']]);
+  });
+
+  it('a step whose items span two PRs merges with nothing', () => {
+    const g = graph([{ id: 'a', start: 1, size: 1 }, { id: 'm1', start: 10, size: 1 }, { id: 'm2', start: 20, size: 1 }, { id: 'z', start: 30, size: 1 }], []);
+    const groups: ChangeGroup[] = [
+      { id: 'g1', class: 'behaviour', items: [{ ...item('a'), layers: [1] }] },
+      { id: 'g2', class: 'behaviour', items: [{ ...item('m1'), layers: [1] }, { ...item('m2'), layers: [2] }] },
+      { id: 'g3', class: 'behaviour', items: [{ ...item('z'), layers: [2] }] },
+    ];
+    const steps = splitGroups({ groups, head: g, base: empty, entries: new Set(), ranges: new Map(), cfg: DEFAULT_CONFIG, areaOf: new Map([['a.ts', 'area:.']]) });
+    expect(steps.map((s) => s.items)).toEqual([['a'], ['m1', 'm2'], ['z']]);
+  });
+});

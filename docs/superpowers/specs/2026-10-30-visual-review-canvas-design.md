@@ -222,6 +222,21 @@ React plus React Flow, with level-of-detail rendering:
 
 ## 8. The canvas
 
+### 8.0 Canvas v2: drill down, one digestible screen at a time (2026-11-03, replaces the nested zoom map)
+The user tried the first canvas. It opened fully expanded and unreadable: there was no hierarchy, nothing showed what to click, and the side panels took half the width. They chose a drill-down canvas in the "Dusk" look. The mockups are at claude.ai/artifact/LV2HrChFuNQVoXfdBGxVsn. This section overrides §8.1–8.3 wherever they conflict. Tones, spec links, flows, the reading path and steps keep their meaning.
+
+- **Screens, not one map.** Each screen shows one level: root → areas (or folders grouping them) → files → one function. A breadcrumb (`repo › feature-branch › services/ › parser.py › parse_document()`) shows where you are, and any part of it is clickable. Esc and the browser's back button go up one level.
+- **One digestible unit per screen.** A screen shows at most 8 changed cards. When there are more, they are grouped by the next folder level; failing that, they are paged ("+N more" card). Unchanged children fold into one "+N unchanged" chip that reveals them faded.
+- **Cards speak in steps.** Each card shows its name, the agent's one-line description, its step count ("3 steps"), its PR pills, a risk flag, and "Look inside ›" when it can be opened. The card holding the first step is outlined as "start here".
+- **Links between cards** are arrows labelled with call counts; AI-inferred links are dashed. A link that leaves the screen ends in a labelled stub ("→ db/ (3)") that jumps there.
+- **Headline.** Every screen opens with a title and one line. The title is the agent's description of that node, or the stack title on the root screen. The line is computed: "11 changes across 4 areas, in 7 steps. Start with step 1 in api/."
+- **Function screen.** The function sits centre, highlighted. It shows its +/− counts and its description. When it is large, it shows "Read it in N parts" (its §8.9 sub-steps). Callers are on the left and callees on the right, both at full strength. The other functions of the same file sit faded below.
+- **Flow screen.** A traced flow (§8.5) is shown as a left-to-right chain of function cards across files, with a before/after toggle.
+- **Step-through.** A "Start review · N steps" button sits in the top bar. Each step jumps to the right screen and lights that step's items; the rest fades. The top bar then shows "Step k of N", the step title, progress dots and prev/next. The screen opens with the step's "After this step:" line.
+- **Panels get out of the way.** The canvas uses the full width. A slim left rail of icons (Steps, Spec, Flows) opens one slide-over drawer at a time, closed by default. Clicking a card part or a function opens a detail drawer that slides over the right side. It holds the diff, the AI explanation and "Ask the agent". It is resizable and has a full-screen button; Esc closes it.
+- **Look (Dusk).** The ground is soft dark navy, never black. Cards and panels have rounded corners (16 px cards, 20 px panels, 12 px buttons) and soft shadows. The accent is lavender. Fonts are Inter for text and JetBrains Mono for code, both bundled so the tool stays offline. The exact colour values are in Plan 4b's Global Constraints.
+- **Speed.** A screen holds at most about 60 elements, so layout is instant. Laid-out screens are cached per screen and layer, so going back is instant.
+
 ### 8.1 Zoom levels
 1. **System map:** areas (clusters), each with a one-line description.
 2. **Where the stack lands:** areas split apart to show the changed files and symbols.

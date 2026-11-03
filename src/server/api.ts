@@ -9,6 +9,7 @@ import type { ReviewSession } from '../session/session.ts';
 import { gapKey } from '../session/session.ts';
 import { buildView, type LayerMode } from '../view/graph-view.ts';
 import { symbolDiff } from '../view/diff.ts';
+import { buildScreen, screensForSteps } from '../view/screen.ts';
 import { addRoute, type RouteContext } from './http.ts';
 import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
@@ -138,7 +139,13 @@ async function trace(s: ReviewSession, id: string, dir: 'forward' | 'backward', 
   const beforePath: FlowPath = s.base.symbols.has(baseId)
     ? await addClues(s.repo, s.base, traceFlow(s.base, baseId, dir, TRACE_DEPTH))
     : { start: id, direction: dir, nodes: [], edges: [], gaps: [] };
-  return { before: withKeys(beforePath), after: withKeys(after), diff: compareFlows(beforePath, after, idMapFrom(changes)) };
+  const map = idMapFrom(changes);
+  const inTrace = new Set([...beforePath.nodes.map((n) => map.get(n) ?? n), ...after.nodes]);
+  const changed = [...inTrace, ...beforePath.nodes].filter((n) => nodeTone(s, n) === 'changed');
+  // Each before-trace node that still exists in head, by its head id (renames and moves); removed ones are absent.
+  const headIds: Record<string, string> = {};
+  for (const n of beforePath.nodes) { const h = map.get(n) ?? n; if (s.head.symbols.has(h)) headIds[n] = h; }
+  return { before: withKeys(beforePath), after: withKeys(after), diff: compareFlows(beforePath, after, map), changed: [...new Set(changed)], headIds };
 }
 
 /** Streams session events as server-sent events; listeners go away when the client does. */
@@ -179,7 +186,25 @@ export function registerApi(): void {
     }
   });
   json('GET', '/api/spec', (_req, _res, ctx) => ctx.session.specView() ?? { spec: null });
-  json('GET', '/api/groups', (_req, _res, ctx) => ({ groups: ctx.session.groupsView(), steps: ctx.session.stepsView() }));
+  json('GET', '/api/screen', async (_req, _res, ctx) => {
+    const at = ctx.url.searchParams.get('at') ?? 'root';
+    const page = Number(ctx.url.searchParams.get('page') ?? '0');
+    if (!Number.isInteger(page) || page < 0) throw new HttpError(400, `bad page: ${ctx.url.searchParams.get('page')}`);
+    const order = ctx.url.searchParams.get('order') ?? 'steps';
+    if (!ORDERS.includes(order as ReadingOrder)) throw new HttpError(400, `bad order: ${order}`);
+    const stepOrder = order === 'steps' ? null : reading(ctx.session, order as ReadingOrder).map((r) => r.step);
+    try { return await buildScreen(ctx.session, at, { layers: parseLayers(ctx.url.searchParams.get('layers')), page, stepOrder }); } catch (err) {
+      if (err instanceof Error && err.message === 'unknown screen') throw notFound(at);
+      throw err;
+    }
+  });
+  json('GET', '/api/groups', (_req, _res, ctx) => {
+    const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')));
+    return {
+      groups: ctx.session.groupsView(),
+      steps: ctx.session.stepsView().map(st => ({ ...st, ...(targets.get(st.id) ?? { at: 'root', page: 0, lit: [] }) })),
+    };
+  });
   json('GET', '/api/reading', (_req, _res, ctx) => {
     const order = ctx.url.searchParams.get('order') ?? 'steps';
     if (!ORDERS.includes(order as ReadingOrder)) throw new HttpError(400, `bad order: ${order}`);

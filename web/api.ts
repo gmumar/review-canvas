@@ -11,9 +11,8 @@ import type { SpecItem } from '../src/spec/parse.ts';
 import type { SpecLink } from '../src/spec/link.ts';
 import type { AiSpecLink, SpecStatus } from '../src/session/session.ts';
 import type { SymbolDiff } from '../src/view/diff.ts';
-import type { GraphView, ViewEdge, ViewNode } from '../src/view/graph-view.ts';
-
-export type { Annotation, AnnotationKind, Question, GraphView, ViewNode, ViewEdge, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
+import type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink } from '../src/view/screen.ts';
+export type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink, Annotation, AnnotationKind, Question, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
 
 export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
 /** `layers` query value: the whole stack, one layer, or layers up to and including one. */
@@ -44,12 +43,19 @@ export type SpecViewDto =
   | { items: SpecItem[]; links: (SpecLink | AiSpecLink)[]; status: Record<string, SpecStatus>; notInSpec: string[] }
   | { spec: null };
 export type GroupDto = ChangeGroup & { key: string; title: string | null; stale: boolean };
-export type StepDto = ReviewStep & { key: string; title: string | null; after: string | null };
+/** `at`, `page` and `lit` say where the step is shown: the screen, its page and the items to light there. */
+export type StepDto = ReviewStep & { key: string; title: string | null; after: string | null; at: string; page: number; lit: string[] };
 export interface GroupsDto { groups: GroupDto[]; steps: StepDto[] }
 export type ReadingStepDto = ReadingStep & { narration: Annotation | null };
 export interface ReadingDto { order: ReadingOrder; steps: ReadingStepDto[] }
 export type FlowPathDto = Omit<FlowPath, 'gaps'> & { gaps: (Gap & { key: string; filled: { to: string; annotationId: number } | null })[] };
-export interface TraceCompareDto { before: FlowPathDto; after: FlowPathDto; diff: FlowDiff }
+export interface TraceCompareDto {
+  before: FlowPathDto; after: FlowPathDto; diff: FlowDiff;
+  /** Ids in either trace whose tone is changed. */
+  changed: string[];
+  /** Before-trace node id -> its id in head; a removed node has no entry. */
+  headIds: Record<string, string>;
+}
 export interface PathsDto { id: string; paths: EntryPath[] }
 export interface TestsDto { id: string; tests: string[]; trust: Trust }
 
@@ -80,17 +86,17 @@ const enc = encodeURIComponent;
 const post = <T>(path: string, body: unknown): Promise<T> => api<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const getStack = (): Promise<StackDto> => api('/api/stack');
-export const getView = (opts: { expand?: string[]; layers?: LayersParam } = {}): Promise<GraphView> => {
-  const q = new URLSearchParams();
-  if (opts.expand?.length) q.set('expand', opts.expand.join(','));
-  if (opts.layers && opts.layers !== 'stack') q.set('layers', opts.layers);
-  const s = q.toString();
-  return api(`/api/view${s ? `?${s}` : ''}`);
+export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, order: ReadingOrder = 'steps'): Promise<Screen> => {
+  const q = new URLSearchParams({ at });
+  if (layers !== 'stack') q.set('layers', layers);
+  if (order !== 'steps') q.set('order', order);
+  if (page > 0) q.set('page', String(page));
+  return api(`/api/screen?${q.toString()}`);
 };
 export const getNode = (id: string): Promise<NodeDto> => api(`/api/node/${enc(id)}`);
 export const getDiff = (id: string): Promise<SymbolDiff> => api(`/api/diff/${enc(id)}`);
 export const getSpec = (): Promise<SpecViewDto> => api('/api/spec');
-export const getGroups = (): Promise<GroupsDto> => api('/api/groups');
+export const getGroups = (layers: LayersParam = 'stack'): Promise<GroupsDto> => api(`/api/groups${layers !== 'stack' ? `?layers=${enc(layers)}` : ''}`);
 export const getReading = (order: ReadingOrder = 'steps'): Promise<ReadingDto> => api(`/api/reading?order=${enc(order)}`);
 export function getTrace(id: string, dir: 'forward' | 'backward', before: true): Promise<TraceCompareDto>;
 export function getTrace(id: string, dir: 'forward' | 'backward', before?: false): Promise<FlowPathDto>;

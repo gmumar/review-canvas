@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseSpec } from '../../src/spec/parse.ts';
-import { itemsForNode, linkedNodes, specTree } from '../../web/panels/spec-state.ts';
+import { linkedNodes, specTree } from '../../web/panels/spec-state.ts';
 import type { SpecViewDto } from '../../web/api.ts';
 
 const MD = ['# Title', 'Intro.', '## Goals', '- Fast `indexCommit`', '- [ ] Supports `src/a.ts`', '  - nested', '## Non-goals', '### Detail'].join('\n');
@@ -21,9 +21,5 @@ describe('spec-state', () => {
   it('linkedNodes includes descendants links', () => {
     expect([...linkedNodes(spec, 'S1:2')].sort()).toEqual(['sym:a', 'sym:b']);
     expect([...linkedNodes(spec, 'S1')].sort()).toEqual(['sym:a', 'sym:b', 'sym:c']);
-  });
-  it('itemsForNode is the reverse direction', () => {
-    expect(itemsForNode(spec, 'sym:b').sort()).toEqual(['S1:2.1', 'S2']);
-    expect(itemsForNode({ spec: null }, 'sym:b')).toEqual([]);
   });
 });

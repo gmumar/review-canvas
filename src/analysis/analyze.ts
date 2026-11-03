@@ -69,7 +69,7 @@ export async function analyzeStack(
   const touchedPaths = [...new Set(liveLayers.flatMap(l => [...l.changedPaths, ...l.changes.map(c => c.path)]))];
   const changedLines = changedLinesByItem(head, groups, await repo.changedLines(report.base.sha, headSha, touchedPaths));
   const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
-  const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines });
+  const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines, areaOf: areaOf(areas) });
 
   const changedOrNear = new Set([...changed, ...near.keys()]);
   const ev = testEvidence(head, cfg, undefined, new Set([...changedOrNear, ...allChanges.map(c => c.id)]));

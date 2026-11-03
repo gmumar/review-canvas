@@ -24,7 +24,7 @@ export function languageFor(path: string): string | null {
   return dot < 0 ? null : (BY_EXT[base.slice(dot).toLowerCase()] ?? null);
 }
 
-export function escapeHtml(text: string): string {
+function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
 }
 

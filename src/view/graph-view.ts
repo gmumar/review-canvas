@@ -5,7 +5,7 @@ import type { Trust } from '../graph/types.ts';
 import type { ReviewSession } from '../session/session.ts';
 
 export type LayerMode = { kind: 'stack' } | { kind: 'one'; layer: number } | { kind: 'upTo'; layer: number };
-type Tone = 'changed' | 'neighbour' | 'faded';
+export type Tone = 'changed' | 'neighbour' | 'faded';
 export interface ViewNode {
   id: string; kind: 'area' | 'file' | 'symbol'; label: string; parent: string | null; // area for files, file for symbols
   tone: Tone; layers: number[]; changeKind?: ChangeKind;
@@ -20,9 +20,9 @@ export const ELEMENT_CAP = 2000;
 type EdgeKind = ViewEdge['kind'];
 const KINDS: EdgeKind[] = ['calls', 'references', 'imports'];
 const TONE_RANK: Record<Tone, number> = { faded: 0, neighbour: 1, changed: 2 };
-const TRUST_RANK: Record<Trust, number> = { ai: 0, likely: 1, certain: 2 };
-const strongest = (a: Tone, b: Tone): Tone => (TONE_RANK[a] >= TONE_RANK[b] ? a : b);
-const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+export const TRUST_RANK: Record<Trust, number> = { ai: 0, likely: 1, certain: 2 };
+export const strongest = (a: Tone, b: Tone): Tone => (TONE_RANK[a] >= TONE_RANK[b] ? a : b);
+export const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const collapsedId = (area: string): string => `collapsed:${area}`;
 
 /** What a render pass hides, in the order the element cap applies them. */
@@ -40,13 +40,14 @@ const CUTS: Cut[] = [
   { fadedExpansions: true, neighbourAreas: true, fadedEdges: true, fadedNodes: true },
 ];
 
-export function buildView(s: ReviewSession, opts: { expand: string[]; layers: LayerMode }): GraphView {
+/** Tones, layers, risks and per-file symbols of the session under a layer selection; shared by the graph and screen views. */
+export function rollup(s: ReviewSession, layers: LayerMode) {
   const { head, cfg, analysis } = s;
   const fileArea = new Map<string, string>();
   for (const a of analysis.areas) for (const f of a.files) fileArea.set(f, a.id);
 
   // Changed symbols in the selected layers.
-  const selected = (i: number): boolean => opts.layers.kind === 'stack' || (opts.layers.kind === 'one' ? i === opts.layers.layer : i <= opts.layers.layer);
+  const selected = (i: number): boolean => layers.kind === 'stack' || (layers.kind === 'one' ? i === layers.layer : i <= layers.layer);
   const changedInfo = new Map<string, { layers: number[]; kind: ChangeKind }>();
   for (const layer of analysis.report.layers) {
     if (!selected(layer.index)) continue;
@@ -56,7 +57,7 @@ export function buildView(s: ReviewSession, opts: { expand: string[]; layers: La
       if (info) { info.layers.push(layer.index); info.kind = c.kind; } else changedInfo.set(c.id, { layers: [layer.index], kind: c.kind });
     }
   }
-  const near: Iterable<string> = opts.layers.kind === 'stack'
+  const near: Iterable<string> = layers.kind === 'stack'
     ? Object.keys(analysis.neighbours)
     : [...neighbours(head, changedInfo.keys(), cfg.neighbourHops).keys()].filter((id) => {
       const sym = head.symbols.get(id);
@@ -97,6 +98,12 @@ export function buildView(s: ReviewSession, opts: { expand: string[]; layers: La
     for (const k of new Set([id, `file:${path}`, area])) riskOf.set(k, (riskOf.get(k) ?? 0) + signals.length);
   }
   const tone = (id: string): Tone => toneOf.get(id) ?? 'faded';
+  return { fileArea, changedInfo, symbolsOf, toneOf, layersOf, riskOf, liveFiles, collapsedCount, tone };
+}
+
+export function buildView(s: ReviewSession, opts: { expand: string[]; layers: LayerMode }): GraphView {
+  const { head, cfg, analysis } = s;
+  const { fileArea, changedInfo, symbolsOf, layersOf, riskOf, liveFiles, collapsedCount, tone } = rollup(s, opts.layers);
 
   const labels = new Map<string, string>();
   for (const a of s.annotations.list({ kind: 'edge-label' })) if (a.status !== 'rejected') labels.set(a.target, a.text);

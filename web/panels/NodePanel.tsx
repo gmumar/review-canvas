@@ -5,10 +5,23 @@ import { DiffView } from './DiffView.tsx';
 
 const AiBadge = () => <span className="rc-badge" title="Written by an AI agent">AI</span>;
 
-export function NodePanel({ id, onLoaded }: { id: string; onLoaded?(node: NodeDto): void }) {
+const RELOAD_MS = 300;
+
+export interface NodePanelProps {
+  id: string;
+  /** Shows only the diff lines of this part (head line numbers). */
+  range?: { startLine: number; endLine: number };
+  /** Position of a step (by key) in the current step list, or -1 when it is not in view. */
+  stepIndex?: (key: string) => number;
+  /** Jumps to a step by its position. */
+  onStep?: (index: number) => void;
+  onLoaded?(node: NodeDto): void;
+}
+
+/** The detail drawer's content: description, risks, the diff, questions, and the ask input. */
+export function NodePanel({ id, range, stepIndex, onStep, onLoaded }: NodePanelProps) {
   const [node, setNode] = useState<NodeDto | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [diffOpen, setDiffOpen] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -24,8 +37,17 @@ export function NodePanel({ id, onLoaded }: { id: string; onLoaded?(node: NodeDt
     );
   }, [id]);
 
-  useEffect(() => { setNode(null); setDiffOpen(false); setText(''); setAskError(null); void load(); }, [load]);
-  useEffect(() => subscribe((e) => { if (e.event === 'annotation' || e.event === 'question') void load(); }), [load]);
+  useEffect(() => { setNode(null); setText(''); setAskError(null); void load(); }, [load]);
+  // Bursts of events reload once, 300 ms after the last.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribe((e) => {
+      if (e.event !== 'annotation' && e.event !== 'question') return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { void load(); }, RELOAD_MS);
+    });
+    return () => { off(); clearTimeout(timer); };
+  }, [load]);
 
   const ask = async () => {
     const t = text.trim();
@@ -40,58 +62,62 @@ export function NodePanel({ id, onLoaded }: { id: string; onLoaded?(node: NodeDt
   const f = node.facts;
   const where = f.path ? (f.startLine ? `${f.path}:${f.startLine}-${f.endLine ?? f.startLine}` : f.path) : node.id;
   const desc = node.descriptions[0];
+  const hasDiff = f.kind !== 'area' && f.kind !== 'file' && node.id.startsWith('sym:');
   return (
-    <div className="rc-node-panel">
-      <h2>{f.qualifiedName ?? f.name ?? node.id}</h2>
-      <div className="rc-meta">{f.kind} · {where}</div>
-      <div className="rc-meta">Tone: {node.tone}{node.at === 'base' ? ' · removed (base)' : ''}</div>
+    <div className="np">
+      <div className="np-scroll">
+        <div className="np-desc">
+          {desc ? (
+            <><AiBadge /><span>{desc.text}{desc.stale && <span className="rc-stale"> (stale)</span>}</span></>
+          ) : <span className="rc-missing">needs description</span>}
+        </div>
+        <div className="rc-meta np-meta">{f.kind} · {where}{node.at === 'base' ? ' · removed (base)' : ''}</div>
 
-      <section>
-        <h3>Description</h3>
-        {desc ? (
-          <p><AiBadge /> {desc.text}{desc.stale && <span className="rc-stale"> (stale)</span>}</p>
-        ) : <p className="rc-missing">needs description</p>}
-      </section>
+        {hasDiff && <div className="np-diff"><DiffView key={node.id} id={node.id} {...(range ? { range } : {})} /></div>}
 
-      {node.risks.length > 0 && (
-        <section><h3>Risks</h3>
-          <div className="rc-chips">{node.risks.map((r, i) => <span key={i} className="rc-chip" title={r.detail}>{r.kind}</span>)}</div>
-        </section>
-      )}
+        {node.risks.length > 0 && (
+          <section><h3>Risks</h3>
+            <div className="rc-chips">{node.risks.map((r, i) => <span key={i} className="rc-chip" title={r.detail}>{r.kind}</span>)}</div>
+          </section>
+        )}
 
-      {node.testedBy.length > 0 && (
-        <section><h3>Tested by <span className="rc-meta">(likely)</span></h3>
-          <ul>{node.testedBy.map((t) => <li key={t}>{t}</li>)}</ul>
-        </section>
-      )}
+        {node.testedBy.length > 0 && (
+          <section><h3>Tested by <span className="rc-meta">(likely)</span></h3>
+            <ul>{node.testedBy.map((t) => <li key={t}>{t}</li>)}</ul>
+          </section>
+        )}
 
-      {node.spec.length > 0 && (
-        <section><h3>Spec</h3>
-          <ul>{node.spec.map((l, i) => <li key={i}>{l.item} {l.trust === 'ai' && <AiBadge />}</li>)}</ul>
-        </section>
-      )}
+        {node.spec.length > 0 && (
+          <section><h3>Spec</h3>
+            <ul>{node.spec.map((l, i) => <li key={i}>{l.item} {l.trust === 'ai' && <AiBadge />}</li>)}</ul>
+          </section>
+        )}
 
-      {node.groups.length > 0 && <section><h3>Groups</h3><ul>{node.groups.map((g) => <li key={g.key}>{g.title ?? g.id}</li>)}</ul></section>}
-      {node.steps.length > 0 && <section><h3>Steps</h3><ul>{node.steps.map((s) => <li key={s.key}>{s.title ?? s.id}</li>)}</ul></section>}
+        {node.steps.length > 0 && <section><h3>Steps</h3><ul className="np-steps">{node.steps.map((st) => {
+            const i = stepIndex?.(st.key) ?? -1;
+            const label = st.title ?? f.name ?? node.id;
+            return <li key={st.key}>{i >= 0 && onStep ? <button className="rc-link" onClick={() => onStep(i)}>Step {i + 1} · {label}</button> : label}</li>;
+          })}</ul></section>}
 
-      <section>
-        <h3>Questions</h3>
-        {node.questions.map((q) => (
-          <div key={q.id} className="rc-question">
-            <div>Q: {q.text}</div>
-            {q.answer ? <div><AiBadge /> {q.answer.text}</div> : <div className="rc-missing">awaiting answer</div>}
-          </div>
-        ))}
-        <textarea aria-label="Ask the agent" placeholder="Ask the agent…" value={text} onChange={(e) => setText(e.target.value)} />
-        {askError !== null && <div className="error" role="alert">Could not send question: {askError}</div>}
-        <button disabled={sending || !text.trim()} onClick={() => void ask()}>Ask the agent</button>
-      </section>
-
-      {f.kind !== 'area' && f.kind !== 'file' && node.id.startsWith('sym:') && (
-        <section>
-          {diffOpen ? <DiffView id={node.id} /> : <button onClick={() => setDiffOpen(true)}>Open diff</button>}
-        </section>
-      )}
+        {node.questions.length > 0 && (
+          <section>
+            <h3>Questions</h3>
+            {node.questions.map((q) => (
+              <div key={q.id} className="rc-question">
+                <div>Q: {q.text}</div>
+                {q.answer ? <div className="np-answer"><AiBadge /><span>{q.answer.text}</span></div> : <div className="rc-missing">awaiting answer</div>}
+              </div>
+            ))}
+          </section>
+        )}
+      </div>
+      <form className="np-ask" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
+        {askError !== null && <div className="error np-err" role="alert">Could not send question: {askError}</div>}
+        <div className="np-ask-row">
+          <input aria-label="Ask the agent" placeholder="Ask the agent about this…" value={text} onChange={(e) => setText(e.target.value)} />
+          <button type="submit" disabled={sending || !text.trim()}>Ask</button>
+        </div>
+      </form>
     </div>
   );
 }
