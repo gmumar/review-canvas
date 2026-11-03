@@ -9,6 +9,8 @@ export const MAX_CARDS = 8;
 const PER_PAGE = MAX_CARDS - 1; // room for the `more` card
 const MAX_UNCHANGED = 40;
 const MAX_STUBS = 6;
+const MAX_NEIGHBOURS = 6; // callers and callees on a focus screen, each
+const MAX_SIBLINGS = 12;
 
 export type CardKind = 'dir' | 'area' | 'file' | 'symbol' | 'more';
 export interface Card {
@@ -33,12 +35,16 @@ export interface Part { stepId: string | null; n: string; title: string | null; 
 export interface FocusScreen {
   kind: 'focus'; at: string; crumbs: Crumb[]; headline: Headline; focus: Card & { parts: Part[] };
   callers: Card[]; callees: Card[]; siblings: Card[]; links: ScreenLink[];
+  /** How many more callers, callees and siblings exist beyond the capped lists. */
+  moreCallers: number; moreCallees: number; moreSiblings: number;
 }
 export type Screen = CardsScreen | FocusScreen;
 
 type EdgeKind = ScreenLink['kind'];
 const KINDS: EdgeKind[] = ['calls', 'references', 'imports'];
 const ROOT_LABEL = 'All changes';
+
+export interface StepTarget { at: string; page: number; lit: string[] }
 
 type Node =
   | { kind: 'root' } | { kind: 'dir'; path: string } | { kind: 'area'; id: string }
@@ -58,6 +64,10 @@ const basename = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 const rel = (path: string, base: string): string | null =>
   base === '' ? path : path === base ? '' : path.startsWith(`${base}/`) ? path.slice(base.length + 1) : null;
 const unknown = (): Error => new Error('unknown screen');
+const last = (id: string): string => id.slice(id.indexOf(':') + 1).replace(/\/$/, '').split('/').pop() ?? id;
+const pageCount = (n: number): number => { let total = 1; for (let rest = n; rest > MAX_CARDS; rest -= PER_PAGE) total++; return total; };
+const pageOfIndex = (i: number, n: number): number => Math.min(Math.floor(i / PER_PAGE), pageCount(n) - 1);
+const DEBUG = !!process.env.REVIEW_CANVAS_DEBUG;
 
 function makeModel(s: ReviewSession, layers: LayerMode) {
   const { head, base, cfg, analysis } = s;
@@ -92,6 +102,23 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
   const removedByPath = new Map<string, string[]>();
   for (const [id, r] of removed) removedByPath.set(r.path, [...(removedByPath.get(r.path) ?? []), id]);
 
+  // Changed paths with no head file (removed files) join the area whose dir is their longest prefix, else the root.
+  const areaDirOf = (a: { dir: string }): string => (a.dir === '.' ? '' : a.dir);
+  const within = (path: string, dir: string): boolean => dir === '' || path === dir || path.startsWith(`${dir}/`);
+  const liveSet = new Set([...R.liveFiles.values()].flat());
+  const gone = new Set<string>();
+  for (const r of removed.values()) if (!liveSet.has(r.path)) gone.add(r.path);
+  for (const id of changedIds) if (id.startsWith('file:') && !liveSet.has(id.slice(5)) && !isCollapsed(id.slice(5), cfg)) gone.add(id.slice(5));
+  const extraFiles = new Map<string, string[]>();
+  const orphans: string[] = [];
+  const byDirLength = [...analysis.areas].sort((a, b) => areaDirOf(b).length - areaDirOf(a).length);
+  for (const p of [...gone].sort(byText)) {
+    const best = byDirLength.find((a) => within(p, areaDirOf(a)));
+    if (best) extraFiles.set(best.id, [...(extraFiles.get(best.id) ?? []), p]);
+    else orphans.push(p);
+  }
+  const filesOf = (areaId: string): string[] => [...(R.liveFiles.get(areaId) ?? []), ...(extraFiles.get(areaId) ?? [])];
+
   /** Where a graph or item id lives. */
   const loc = (id: string): { path: string; sym?: string } | null => {
     if (id.startsWith('sym:')) { const x = head.symbols.get(id) ?? base.symbols.get(id); return x ? { path: x.path, sym: id } : null; }
@@ -115,7 +142,9 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       if (l.sym !== undefined) addTo(symSteps, l.sym, i);
     }
   });
-  const stepTitles = new Map(s.stepsView().map((v) => [v.id, v.title]));
+  const stepViews = s.stepsView();
+  const stepTitles = new Map(stepViews.map((v) => [v.id, v.title]));
+  const stepByKey = new Map(stepViews.map((v) => [v.key, v.id]));
 
   const holds = (e: Ent, itemId: string): boolean => {
     const l = loc(itemId);
@@ -132,8 +161,16 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     if (!firstRisk.has(l.path)) firstRisk.set(l.path, sigs[0]!.detail);
   }
 
-  interface Stats { tone: Tone; changes: number; steps: Set<number>; layers: number[] }
+  interface Stats { tone: Tone; changes: number; steps: Set<number>; layers: number[]; first: number }
+  const statsMemo = new Map<Ent, Stats>();
   const stats = (e: Ent): Stats => {
+    const hit = statsMemo.get(e);
+    if (hit) return hit;
+    const x = computeStats(e);
+    statsMemo.set(e, x);
+    return x;
+  };
+  const computeStats = (e: Ent): Stats => {
     let tone: Tone = 'faded';
     let changes = 0;
     const st = new Set<number>();
@@ -160,10 +197,10 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
         if (changedIds.has(`file:${p}`)) addLayers(`file:${p}`);
       }
     }
-    return { tone, changes, steps: st, layers: [...ls].sort((a, b) => a - b) };
+    return { tone, changes, steps: st, layers: [...ls].sort((a, b) => a - b), first: Math.min(Infinity, ...st) };
   };
   const isChanged = (e: Ent): boolean => { const x = stats(e); return x.tone === 'changed' || x.changes > 0; };
-  const firstStep = (e: Ent): number => Math.min(Infinity, ...stats(e).steps);
+  const firstStep = (e: Ent): number => stats(e).first;
   /** Reading order of the steps (the first step touching each card), then label. */
   const byReading = (a: Ent, b: Ent): number => {
     const x = firstStep(a);
@@ -177,10 +214,8 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
   };
   const symEnt = (id: string): Ent => ent(id, 'symbol', symLabel(id), '', [(head.symbols.get(id) ?? base.symbols.get(id)!).path], id);
 
-  const liveAreas = analysis.areas.filter((a) => (R.liveFiles.get(a.id) ?? []).length > 0);
-  const areaDirOf = (a: { dir: string }): string => (a.dir === '.' ? '' : a.dir);
-  const within = (path: string, dir: string): boolean => dir === '' || path === dir || path.startsWith(`${dir}/`);
-  const allLive = new Set([...R.liveFiles.values()].flat());
+  const liveAreas = analysis.areas.filter((a) => filesOf(a.id).length > 0);
+  const allLive = new Set([...liveSet, ...gone]);
 
   const parse = (at: string): Node => {
     if (at === 'root' || at === 'dir:.') return { kind: 'root' };
@@ -207,7 +242,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     const dir = areaDirOf(a);
     const r = rel(dir, baseDir);
     const label = a.dir === '.' ? '(top level)' : `${r === null || r === '' ? basename(dir) : r}/`;
-    return ent(a.id, 'area', label, dir, R.liveFiles.get(a.id)!);
+    return ent(a.id, 'area', label, dir, filesOf(a.id));
   };
   const fileEnt = (p: string): Ent => ent(`file:${p}`, 'file', basename(p), p, [p]);
 
@@ -223,18 +258,19 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     let baseDir = '';
     let ents: Ent[] = [];
     let noun: [string, string] = ['area', 'areas'];
-    if (node.kind === 'root') ents = liveAreas.map((a) => areaEnt(a, ''));
+    if (node.kind === 'root') ents = [...liveAreas.map((a) => areaEnt(a, '')), ...orphans.map(fileEnt)];
     else if (node.kind === 'dir') {
       baseDir = node.path;
       ents = liveAreas.filter((a) => within(areaDirOf(a), node.path)).map((a) => areaEnt(a, node.path));
       for (const a of liveAreas) {
         if (within(areaDirOf(a), node.path)) continue;
-        for (const f of R.liveFiles.get(a.id)!) if (f.startsWith(`${node.path}/`)) ents.push(fileEnt(f));
+        for (const f of filesOf(a.id)) if (f.startsWith(`${node.path}/`)) ents.push(fileEnt(f));
       }
+      for (const f of orphans) if (f.startsWith(`${node.path}/`)) ents.push(fileEnt(f));
     } else if (node.kind === 'area') {
       const a = liveAreas.find((x) => x.id === node.id)!;
       baseDir = areaDirOf(a);
-      ents = R.liveFiles.get(a.id)!.map(fileEnt);
+      ents = filesOf(a.id).map(fileEnt);
       noun = ['file', 'files'];
     } else if (node.kind === 'file') {
       const ids = [...(R.symbolsOf.get(node.path) ?? []), ...(removedByPath.get(node.path) ?? [])];
@@ -244,7 +280,8 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
 
     const changed = ents.filter(isChanged);
     let cards = changed;
-    let unchanged = ents.filter((e) => !changed.includes(e));
+    const changedSet = new Set(changed);
+    let unchanged = ents.filter((e) => !changedSet.has(e));
     if (node.kind !== 'file' && changed.length > MAX_CARDS) {
       const direct: Ent[] = [];
       const groups = new Map<string, Ent[]>();
@@ -257,8 +294,8 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
           (groups.get(gp) ?? groups.set(gp, []).get(gp)!).push(e);
         }
       }
-      cards = [...direct, ...[...groups].map(([gp, members]) =>
-        ent(`dir:${gp}`, 'dir', `${basename(gp)}/`, gp, members.flatMap((m) => m.paths)))];
+      cards = [...direct, ...[...groups].map(([gp]) =>
+        ent(`dir:${gp}`, 'dir', `${basename(gp)}/`, gp, ents.flatMap((m) => m.paths).filter((q) => within(q, gp))))];
       const grouped = (e: Ent): boolean => { const r = rel(e.path, baseDir) ?? e.path; return r.includes('/') && groups.has(baseDir === '' ? r.split('/')[0]! : `${baseDir}/${r.split('/')[0]}`); };
       unchanged = unchanged.filter((e) => !grouped(e));
     }
@@ -290,7 +327,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       if (next.id === at || next.kind === 'symbol') return out;
       node = nodeOfEnt(next);
     }
-    out.push({ id: at, label: at.startsWith('sym:') ? symLabel(at) : at });
+    out.push({ id: at, label: at.startsWith('sym:') ? symLabel(at) : at.startsWith('file:') ? last(at) : `${last(at)}/` });
     return out;
   };
 
@@ -298,18 +335,16 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     const st = stats(e);
     const d = s.describe(e.id);
     const risk = e.sym !== undefined ? symRisk.get(e.sym) : e.paths.map((p) => firstRisk.get(p)).find((x) => x !== undefined);
-    const first = steps[0]?.items[0];
     return {
       id: e.id, kind: e.kind, label: e.label, ...(d ? { desc: { text: d.text, stale: d.stale } } : {}),
       tone: st.tone, changes: st.changes, steps: st.steps.size, layers: st.layers,
       ...(risk !== undefined ? { risk } : {}), drill: true,
-      ...(first !== undefined && holds(e, first) ? { start: true } : {}),
       ...(e.sym !== undefined ? { path: e.paths[0]! } : {}), ...extra,
     };
   };
 
   /** Aggregated graph edges between the subtrees of `ents` (weakest trust, majority kind). */
-  const linksAmong = (ents: Ent[], graphs: CommitGraph[]): ScreenLink[] => {
+  const linksAmong = (ents: Ent[], graphs: CommitGraph[], withRemoved = false): ScreenLink[] => {
     const symIdx = new Map<string, number>();
     const pathIdx = new Map<string, number>();
     ents.forEach((e, i) => {
@@ -322,10 +357,14 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     };
     interface Acc { i: number; j: number; counts: Record<EdgeKind, number>; trust: Trust }
     const acc = new Map<string, Acc>();
-    for (const g of graphs) {
+    // Removed symbols only exist in base: take the base edges that touch one.
+    const sources: [CommitGraph, (src: string, dst: string) => boolean][] = graphs.map((g) => [g, () => true]);
+    if (withRemoved && removed.size > 0) sources.push([base, (a, b) => removed.has(a) || removed.has(b)]);
+    for (const [g, keep] of sources) {
       for (const edges of g.out.values()) {
         for (const e of edges) {
           if (e.kind !== 'calls' && e.kind !== 'references' && e.kind !== 'imports') continue;
+          if (!keep(e.src, e.dst)) continue;
           const i = idxOf(e.src);
           const j = idxOf(e.dst);
           if (i === undefined || j === undefined || i === j) continue;
@@ -343,12 +382,28 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     })).sort((x, y) => byText(x.src, y.src) || byText(x.dst, y.dst));
   };
 
-  /** Edges from the shown cards to nodes outside the screen, grouped by the target's top-level card. */
-  const stubsFor = (node: Node, shown: Ent[], scope: Set<string>): ScreenStub[] => {
+  /** The entities from the root down to the one holding `path` (stops at the file). */
+  const chainMemo = new Map<string, Ent[]>();
+  const chainOf = (path: string): Ent[] => {
+    const hit = chainMemo.get(path);
+    if (hit) return hit;
+    const out: Ent[] = [];
+    let node: Node = { kind: 'root' };
+    for (let guard = 0; guard < 64; guard++) {
+      const l = layout(node);
+      const e = [...l.cards, ...l.unchanged].find((x) => x.sym === undefined && x.pathSet.has(path));
+      if (!e) break;
+      out.push(e);
+      if (e.kind === 'file') break;
+      node = nodeOfEnt(e);
+    }
+    chainMemo.set(path, out);
+    return out;
+  };
+
+  /** Edges from the shown cards to nodes outside the screen. The target is the deepest screen outside this one that holds it: the child of the lowest common ancestor, on the target's side. */
+  const stubsFor = (node: Node, shown: Ent[], scope: Set<string>, mine: string[]): ScreenStub[] => {
     if (node.kind === 'root') return [];
-    const rootLayout = layout({ kind: 'root' });
-    const top = new Map<string, Ent>();
-    for (const e of [...rootLayout.cards, ...rootLayout.unchanged]) for (const p of e.paths) if (!top.has(p)) top.set(p, e);
     const symIdx = new Map<string, number>();
     const pathIdx = new Map<string, number>();
     shown.forEach((e, i) => { if (e.sym !== undefined) symIdx.set(e.sym, i); else for (const p of e.paths) pathIdx.set(p, i); });
@@ -360,8 +415,12 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
         const b = loc(e.dst);
         if (!a || !b || scope.has(b.path)) continue;
         const i = (a.sym !== undefined ? symIdx.get(a.sym) : undefined) ?? pathIdx.get(a.path);
-        const t = top.get(b.path);
-        if (i === undefined || !t) continue;
+        if (i === undefined) continue;
+        const chain = chainOf(b.path);
+        let m = 0;
+        while (m < mine.length && m < chain.length && chain[m]!.id === mine[m]) m++;
+        const t = chain[m];
+        if (!t || mine.includes(t.id)) continue;
         const k = `${shown[i]!.id}\0${t.id}`;
         const cur = acc.get(k);
         if (cur) cur.count++;
@@ -377,7 +436,11 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     try {
       const d = await symbolDiff(s, id);
       return { plus: d.lines.filter((l) => l.kind === 'add').length, minus: d.lines.filter((l) => l.kind === 'del').length };
-    } catch { return null; }
+    } catch (err) {
+      // A symbol with no readable text (not found) simply has no counts; anything else is worth a trace.
+      if (DEBUG && !(err instanceof Error && err.message.startsWith('not found:'))) console.debug(`screen: symbolDiff(${id}) failed`, err);
+      return null;
+    }
   };
 
   const titleOf = (node: Node): string | null => s.describe(node.kind === 'root' ? 'dir:.' : idOf(node))?.text ?? null;
@@ -385,8 +448,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
   async function cardsScreen(node: Exclude<Node, { kind: 'sym' }>, pageIn: number): Promise<CardsScreen> {
     const L = layout(node);
     const n = L.cards.length;
-    let total = 1;
-    for (let rest = n; rest > MAX_CARDS; rest -= PER_PAGE) total++;
+    const total = pageCount(n);
     const index = Math.min(Math.max(0, Math.floor(pageIn) || 0), total - 1);
     const start = index * PER_PAGE;
     const remaining = n - start;
@@ -400,7 +462,18 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
         if (d) diffs.set(e.id, d);
       }));
     }
-    const cards = shown.map((e) => cardOf(e, diffs.get(e.id) ?? {}));
+
+    // The card where reading starts: the first step whose first item is on this screen.
+    let startEnt: Ent | undefined;
+    let startStep = 0;
+    for (let i = 0; i < steps.length && !startEnt; i++) {
+      const item = steps[i]!.items[0];
+      if (item === undefined) continue;
+      startEnt = L.cards.find((e) => holds(e, item));
+      startStep = i + 1;
+    }
+
+    const cards = shown.map((e) => cardOf(e, { ...(diffs.get(e.id) ?? {}), ...(e === startEnt ? { start: true } : {}) }));
     if (hidden.length > 0) {
       cards.push({
         id: `more:${idOf(node)}:${index + 1}`, kind: 'more', label: `${hidden.length} more`, tone: 'changed',
@@ -412,40 +485,45 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     const changes = L.changed.reduce((sum, e) => sum + stats(e).changes, 0);
     const stepSet = new Set(L.changed.flatMap((e) => [...stats(e).steps]));
     let text = `${plural(changes, 'change', 'changes')} across ${plural(L.changed.length, L.noun[0], L.noun[1])}, in ${plural(stepSet.size, 'step', 'steps')}.`;
-    for (let i = 0; i < steps.length; i++) {
-      const item = steps[i]!.items[0];
-      const holder = item === undefined ? undefined : L.cards.find((e) => holds(e, item));
-      if (holder) { text += ` Start with step ${i + 1} in ${holder.label}.`; break; }
+    if (startEnt) {
+      const onPage = shown.includes(startEnt);
+      text += ` Start with step ${startStep} in ${startEnt.label}${onPage ? '' : ` on page ${pageOfIndex(L.cards.indexOf(startEnt), n) + 1}`}.`;
     }
 
     const scope = new Set(L.ents.flatMap((e) => e.paths));
+    const cr = crumbs(node);
     return {
-      kind: 'cards', at: idOf(node), crumbs: crumbs(node), headline: { title: titleOf(node), text },
+      kind: 'cards', at: idOf(node), crumbs: cr, headline: { title: titleOf(node), text },
       cards, unchanged: L.unchanged.slice(0, MAX_UNCHANGED).map((e) => cardOf(e)),
-      links: linksAmong(shown, [head]), stubs: stubsFor(node, shown, scope), page: { index, total },
+      links: linksAmong(shown, [head], node.kind === 'file'),
+      stubs: stubsFor(node, shown, scope, cr.slice(1).map((c) => c.id)), page: { index, total },
     };
   }
 
   async function focusScreen(node: Extract<Node, { kind: 'sym' }>): Promise<FocusScreen> {
     const id = node.id;
-    const isRemoved = removed.has(id);
-    const g = isRemoved ? base : head;
+    const g = removed.has(id) ? base : head;
     const self = symEnt(id);
+    const changedFirst = (a: Ent, b: Ent): number => Number(isChanged(b)) - Number(isChanged(a));
     const neighbours = (edges: { src: string; dst: string; kind: string }[], end: 'src' | 'dst'): Ent[] => {
       const ids = new Set<string>();
       for (const e of edges) if ((e.kind === 'calls' || e.kind === 'references') && e[end] !== id && g.symbols.has(e[end])) ids.add(e[end]);
-      return [...ids].map(symEnt).sort(byReading);
+      return [...ids].map(symEnt).sort((a, b) => changedFirst(a, b) || byText(a.label, b.label) || byText(a.id, b.id));
     };
-    const callers = neighbours(g.in.get(id) ?? [], 'src');
-    const callees = neighbours(g.out.get(id) ?? [], 'dst');
-    const path = self.paths[0]!;
-    const siblings = layout({ kind: 'file', path }).ents.filter((e) => e.sym !== id);
+    const allCallers = neighbours(g.in.get(id) ?? [], 'src');
+    const allCallees = neighbours(g.out.get(id) ?? [], 'dst');
+    const allSiblings = layout({ kind: 'file', path: self.paths[0]! }).ents.filter((e) => e.sym !== id)
+      .sort((a, b) => changedFirst(a, b) || byReading(a, b));
+    const callers = allCallers.slice(0, MAX_NEIGHBOURS);
+    const callees = allCallees.slice(0, MAX_NEIGHBOURS);
+    const siblings = allSiblings.slice(0, MAX_SIBLINGS);
 
     const d = changedIds.has(id) ? await diffCounts(id) : null;
     const st = stats(self);
     const sym = (head.symbols.get(id) ?? base.symbols.get(id))!;
-    const own = steps.map((step, i) => ({ step, i })).filter(({ step }) => step.items.includes(id));
-    const ranged = own.filter(({ step }) => step.range).sort((a, b) => a.step.range!.startLine - b.step.range!.startLine);
+    const own = [...(symSteps.get(id) ?? [])].sort((a, b) => a - b).map((i) => ({ step: steps[i]!, i }));
+    // A range belongs to this symbol only when the step holds nothing else.
+    const ranged = own.filter(({ step }) => step.range && step.items.length === 1).sort((a, b) => a.step.range!.startLine - b.step.range!.startLine);
     const letter = (i: number): string => (i < 26 ? String.fromCharCode(97 + i) : String(i + 1));
     const parts: Part[] = ranged.length > 0
       ? ranged.map(({ step, i }, j) => ({
@@ -464,43 +542,49 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       text = `${lines}in ${plural(st.steps.size, 'step', 'steps')}.`;
       if (own[0]) text += ` Start with step ${own[0].i + 1}.`;
     }
-    const shown = [self, ...callers, ...callees, ...siblings];
     return {
       kind: 'focus', at: id, crumbs: crumbs(node), headline: { title: titleOf(node), text },
       focus: { ...cardOf(self, d ?? {}), parts },
       callers: callers.map((e) => cardOf(e)), callees: callees.map((e) => cardOf(e)), siblings: siblings.map((e) => cardOf(e)),
-      links: linksAmong(shown, [g]),
+      moreCallers: allCallers.length - callers.length, moreCallees: allCallees.length - callees.length, moreSiblings: allSiblings.length - siblings.length,
+      links: linksAmong([self, ...callers, ...callees, ...siblings], [g]),
     };
   }
 
-  /** The deepest screen whose cards hold every item of a step, and those cards. */
-  const targetOfStep = (items: string[]): { at: string; lit: string[] } => {
-    const placed = items.filter((it) => loc(it) !== null && allLive.has(loc(it)!.path));
-    if (placed.length === 0) return { at: 'root', lit: [] };
+  /** The deepest screen whose cards hold every item of a step, the page showing the first of those cards, and the cards. */
+  const targetOfStep = (items: string[]): StepTarget => {
+    const placed = items.filter((it) => { const l = loc(it); return l !== null && allLive.has(l.path); });
+    if (placed.length === 0) return { at: 'root', page: 0, lit: [] };
     let node: Node = { kind: 'root' };
     for (;;) {
       const cards = layout(node).cards;
       const hits = placed.map((it) => cards.find((c) => holds(c, it)));
-      const lit = [...new Set(hits.filter((h): h is Ent => h !== undefined).map((h) => h.id))];
-      const only = lit.length === 1 ? hits.find((h) => h !== undefined)! : undefined;
-      if (only?.kind === 'symbol') return { at: only.id, lit: [only.id] };
-      if (only && hits.every((h) => h !== undefined)) {
+      const found = hits.filter((h): h is Ent => h !== undefined);
+      const lit = [...new Set(found.map((h) => h.id))];
+      const only = lit.length === 1 ? found[0] : undefined;
+      if (only?.kind === 'symbol') return { at: only.id, page: 0, lit: [only.id] };
+      if (only && found.length === hits.length) {
         const child = nodeOfEnt(only);
-        if (child.kind !== 'sym' && layout(child).cards.length > 0 && placed.every((it) => layout(child).cards.some((c) => holds(c, it)))) { node = child; continue; }
+        if (child.kind !== 'sym') {
+          const inner = layout(child).cards;
+          if (placed.every((it) => inner.some((c) => holds(c, it)))) { node = child; continue; }
+        }
       }
-      return { at: idOf(node), lit };
+      const first = Math.min(...found.map((h) => cards.indexOf(h)));
+      return { at: idOf(node), page: found.length > 0 ? pageOfIndex(first, cards.length) : 0, lit };
     }
   };
 
   return {
     parse,
     cardsScreen, focusScreen,
-    stepTarget: (stepId: string): { at: string; lit: string[] } => {
-      const step = steps.find((x) => x.id === stepId) ?? steps.find((x, i) => s.stepsView()[i]?.key === stepId);
+    stepTarget: (stepId: string): StepTarget => {
+      const id = stepByKey.get(stepId) ?? stepId;
+      const step = steps.find((x) => x.id === id);
       if (!step) throw new Error('unknown step');
       return targetOfStep(step.items);
     },
-    allStepTargets: (): Map<string, { at: string; lit: string[] }> => new Map(steps.map((st) => [st.id, targetOfStep(st.items)])),
+    allStepTargets: (): Map<string, StepTarget> => new Map(steps.map((st) => [st.id, targetOfStep(st.items)])),
   };
 }
 
@@ -511,14 +595,12 @@ export async function buildScreen(s: ReviewSession, at: string, opts: { layers: 
   return node.kind === 'sym' ? m.focusScreen(node) : m.cardsScreen(node, opts.page ?? 0);
 }
 
-const STACK: LayerMode = { kind: 'stack' };
-
-/** Where to take the reader for a step: the deepest screen holding all of its items, and the cards that hold them. */
-export function screenForStep(s: ReviewSession, stepId: string): { at: string; lit: string[] } {
-  return makeModel(s, STACK).stepTarget(stepId);
+/** Where to take the reader for a step: the deepest screen holding all of its items, the page showing the first lit card, and the lit cards. */
+export function screenForStep(s: ReviewSession, stepId: string, layers: LayerMode = { kind: 'stack' }): StepTarget {
+  return makeModel(s, layers).stepTarget(stepId);
 }
 
 /** `screenForStep` for every step, sharing one model. Keyed by step id. */
-export function screensForSteps(s: ReviewSession): Map<string, { at: string; lit: string[] }> {
-  return makeModel(s, STACK).allStepTargets();
+export function screensForSteps(s: ReviewSession, layers: LayerMode = { kind: 'stack' }): Map<string, StepTarget> {
+  return makeModel(s, layers).allStepTargets();
 }

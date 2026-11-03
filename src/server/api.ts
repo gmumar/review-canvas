@@ -190,10 +190,10 @@ export function registerApi(): void {
     }
   });
   json('GET', '/api/groups', (_req, _res, ctx) => {
-    const targets = screensForSteps(ctx.session);
+    const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')));
     return {
       groups: ctx.session.groupsView(),
-      steps: ctx.session.stepsView().map(st => ({ ...st, ...(targets.get(st.id) ?? { at: 'root', lit: [] }) })),
+      steps: ctx.session.stepsView().map(st => ({ ...st, ...(targets.get(st.id) ?? { at: 'root', page: 0, lit: [] }) })),
     };
   });
   json('GET', '/api/reading', (_req, _res, ctx) => {

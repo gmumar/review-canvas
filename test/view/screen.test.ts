@@ -1,9 +1,16 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../../src/config/config.ts';
 import type { CommitGraph } from '../../src/graph/load.ts';
 import type { Edge, GraphSymbol } from '../../src/graph/types.ts';
 import type { ReviewSession } from '../../src/session/session.ts';
 import { buildScreen, MAX_CARDS, screenForStep, type CardsScreen, type FocusScreen, type Screen } from '../../src/view/screen.ts';
+
+vi.mock('../../src/view/diff.ts', () => ({
+  symbolDiff: async (_s: unknown, id: string) => {
+    if (!id.includes('#a:')) throw new Error(`not found: ${id}`);
+    return { lines: [{ kind: 'add' }, { kind: 'add' }, { kind: 'same' }, { kind: 'del' }] };
+  },
+}));
 
 const stack = { kind: 'stack' } as const;
 const mkSym = (path: string, name: string, line = 1, end = line + 1): GraphSymbol => ({
@@ -223,16 +230,16 @@ test('screenForStep: one symbol, two areas, two files of one area', async () => 
     areas: { x: ['x/m.py', 'x/n.py'], y: ['y/m.py'] }, syms: [a, b, c], changed: [a.id, b.id, c.id],
     steps: [{ items: [a.id] }, { items: [a.id, b.id] }, { items: [a.id, c.id] }],
   });
-  expect(screenForStep(s, 'g1.s1')).toEqual({ at: a.id, lit: [a.id] });
-  expect(screenForStep(s, 'g1.s2')).toEqual({ at: 'root', lit: ['area:x', 'area:y'] });
-  expect(screenForStep(s, 'g1.s3')).toEqual({ at: 'area:x', lit: ['file:x/m.py', 'file:x/n.py'] });
+  expect(screenForStep(s, 'g1.s1')).toEqual({ at: a.id, page: 0, lit: [a.id] });
+  expect(screenForStep(s, 'g1.s2')).toEqual({ at: 'root', page: 0, lit: ['area:x', 'area:y'] });
+  expect(screenForStep(s, 'g1.s3')).toEqual({ at: 'area:x', page: 0, lit: ['file:x/m.py', 'file:x/n.py'] });
 });
 
 test('screenForStep resolves a removed symbol through the base', async () => {
   const keep = mkSym('m.py', 'keep');
   const gone = mkSym('m.py', 'gone', 5);
   const s = fake({ areas: { '.': ['m.py'] }, syms: [keep], changed: [], removed: [gone], steps: [{ items: [gone.id] }] });
-  expect(screenForStep(s, 'g1.s1')).toEqual({ at: gone.id, lit: [gone.id] });
+  expect(screenForStep(s, 'g1.s1')).toEqual({ at: gone.id, page: 0, lit: [gone.id] });
 });
 
 test('an unknown id throws', async () => {
@@ -241,4 +248,161 @@ test('an unknown id throws', async () => {
     await expect(buildScreen(s, at, { layers: stack })).rejects.toThrow('unknown screen');
   }
   expect(() => screenForStep(s, 'g9.s9')).toThrow('unknown step');
+});
+
+test('a file with more than 8 changed symbols pages; plus/minus come from the diff', async () => {
+  const syms = Array.from({ length: 10 }, (_, i) => mkSym('m.py', i === 0 ? 'a' : `s${i}`, i * 3 + 1));
+  const s = fake({ areas: { '.': ['m.py'] }, syms, changed: syms.map((x) => x.id) });
+  const p0 = cards(await buildScreen(s, 'file:m.py', { layers: stack }));
+  expect(p0.cards).toHaveLength(MAX_CARDS);
+  expect(p0.cards.at(-1)).toMatchObject({ kind: 'more', label: '3 more' });
+  expect(p0.cards[0]).toMatchObject({ plus: 2, minus: 1, start: true });
+  expect(p0.cards[1]!.plus).toBeUndefined();
+  const p1 = cards(await buildScreen(s, 'file:m.py', { layers: stack, page: 1 }));
+  expect(p1.cards).toHaveLength(3);
+  expect(p1.cards.some((c) => c.start)).toBe(false);
+  expect(p1.headline.text).toContain('on page 1.');
+  const clamped = cards(await buildScreen(s, 'file:m.py', { layers: stack, page: 99 }));
+  expect(clamped.page).toEqual({ index: 1, total: 2 });
+});
+
+test('focus lists are capped, changed first, with counts of the rest', async () => {
+  const target = mkSym('m.py', 'target', 1);
+  const callers = Array.from({ length: 10 }, (_, i) => mkSym('c.py', `caller${String(i).padStart(2, '0')}`, i * 3 + 1));
+  const sibs = Array.from({ length: 15 }, (_, i) => mkSym('m.py', `sib${String(i).padStart(2, '0')}`, 100 + i * 3));
+  const s = fake({
+    areas: { '.': ['m.py', 'c.py'] }, syms: [target, ...callers, ...sibs], changed: [target.id, callers[9]!.id, sibs[14]!.id],
+    edges: callers.map((c) => call(c, target)),
+  });
+  const x = focus(await buildScreen(s, target.id, { layers: stack }));
+  expect(x.callers).toHaveLength(6);
+  expect(x.callers[0]!.id).toBe(callers[9]!.id);
+  expect(x.callers[1]!.label).toBe('caller00()');
+  expect(x.moreCallers).toBe(4);
+  expect(x.callees).toEqual([]);
+  expect(x.moreCallees).toBe(0);
+  expect(x.siblings).toHaveLength(12);
+  expect(x.siblings[0]!.id).toBe(sibs[14]!.id);
+  expect(x.moreSiblings).toBe(3);
+});
+
+test('a folder with more than 8 subfolders groups, then pages; everything stays reachable', async () => {
+  const sp = flat(0);
+  for (let i = 0; i < 9; i++) {
+    const dir = `svc/x${i}/p`;
+    sp.areas[dir] = [`${dir}/m.py`];
+    sp.syms.push(mkSym(`${dir}/m.py`, `f${i}`));
+  }
+  sp.changed = sp.syms.map((x) => x.id);
+  const screens = await crawl(fake(sp));
+  for (const scr of screens.values()) expect(scr.cards.length).toBeLessThanOrEqual(MAX_CARDS);
+  const reached = new Set([...screens.values()].flatMap((scr) => scr.cards.map((c) => c.id)));
+  for (const dir of Object.keys(sp.areas)) expect(reached.has(`area:${dir}`)).toBe(true);
+  expect(reached.has('dir:svc')).toBe(true);
+});
+
+test('a removed file joins the area with the longest matching dir and is counted', async () => {
+  const keep = mkSym('old/keep.py', 'keep');
+  const gone = mkSym('old/sub/gone.py', 'gone');
+  const s = fake({ areas: { '.': ['top.py'], old: ['old/keep.py'] }, syms: [keep], changed: [], removed: [gone], steps: [{ items: [gone.id] }] });
+  const root = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(root.cards.map((c) => [c.id, c.changes])).toEqual([['area:old', 1]]);
+  expect(root.headline.text).toBe('1 change across 1 area, in 1 step. Start with step 1 in old/.');
+  const area = cards(await buildScreen(s, 'area:old', { layers: stack }));
+  expect(area.cards.map((c) => c.id)).toEqual(['file:old/sub/gone.py']);
+  const file = cards(await buildScreen(s, 'file:old/sub/gone.py', { layers: stack }));
+  expect(file.cards.map((c) => c.id)).toEqual([gone.id]);
+  expect(screenForStep(s, 'g1.s1')).toEqual({ at: gone.id, page: 0, lit: [gone.id] });
+});
+
+test('a removed file in no area shows at the root', async () => {
+  const keep = mkSym('x/keep.py', 'keep');
+  const gone = mkSym('zz/gone.py', 'gone');
+  const s = fake({ areas: { x: ['x/keep.py'] }, syms: [keep], changed: [], removed: [gone], steps: [{ items: [gone.id] }] });
+  const root = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(root.cards.map((c) => [c.id, c.kind, c.changes])).toEqual([['file:zz/gone.py', 'file', 1]]);
+  expect(root.headline.text).toContain('1 change across 1 area');
+});
+
+test('layers narrow what is changed; screenForStep follows', async () => {
+  const s = fake(flat(3));
+  const none = cards(await buildScreen(s, 'root', { layers: { kind: 'one', layer: 1 } }));
+  expect(none.cards).toEqual([]);
+  expect(none.unchanged).toHaveLength(3);
+  expect(screenForStep(s, 'g1.s1', { kind: 'one', layer: 1 })).toEqual({ at: 'root', page: 0, lit: [] });
+  expect(screenForStep(s, 'g1.s1', { kind: 'one', layer: 0 }).lit).toEqual(['sym:a00/m.py#f0:function']);
+});
+
+test('a dir card and its screen count the same changes, including files of outside areas', async () => {
+  const sp = flat(0);
+  for (const top of ['svc', 'web']) {
+    for (let i = 0; i < 5; i++) {
+      const dir = `${top}/p${i}`;
+      sp.areas[dir] = [`${dir}/m.py`];
+      sp.syms.push(mkSym(`${dir}/m.py`, `f${top}${i}`));
+    }
+  }
+  const extra = mkSym('svc/extra.py', 'extra');
+  sp.areas['.'] = ['svc/extra.py'];
+  sp.syms.push(extra);
+  sp.changed = sp.syms.map((x) => x.id);
+  const s = fake(sp);
+  const root = cards(await buildScreen(s, 'root', { layers: stack }));
+  const svc = root.cards.find((c) => c.id === 'dir:svc')!;
+  expect(svc.changes).toBe(6);
+  const d = cards(await buildScreen(s, 'dir:svc', { layers: stack }));
+  expect(d.headline.text.startsWith('6 changes')).toBe(true);
+  expect(d.cards.map((c) => c.id)).toContain('file:svc/extra.py');
+});
+
+test('start flag and "Start with" come from the same card, with its page when elsewhere', async () => {
+  const s = fake(flat(12, 'svc/'));
+  const p0 = cards(await buildScreen(s, 'dir:svc', { layers: stack }));
+  expect(p0.cards.filter((c) => c.start).map((c) => c.id)).toEqual(['area:svc/a00']);
+  expect(p0.headline.text).toContain('Start with step 1 in a00/.');
+  const p1 = cards(await buildScreen(s, 'dir:svc', { layers: stack, page: 1 }));
+  expect(p1.cards.some((c) => c.start)).toBe(false);
+  expect(p1.headline.text).toContain('Start with step 1 in a00/ on page 1.');
+});
+
+test('screenForStep reports the page holding the first lit card', async () => {
+  const sp = flat(12, 'svc/');
+  const items = [sp.syms[10]!.id];
+  const s = fake({ ...sp, steps: [{ items }, { items: [sp.syms[0]!.id, sp.syms[10]!.id] }] });
+  expect(screenForStep(s, 'g1.s1').at).toBe('sym:svc/a10/m.py#f10:function');
+  const two = screenForStep(s, 'g1.s2');
+  expect(two).toEqual({ at: 'dir:svc', page: 0, lit: ['area:svc/a00', 'area:svc/a10'] });
+  const s2 = fake({ ...sp, steps: [...sp.syms.slice(0, 10).map((x) => ({ items: [x.id] })), { items: [sp.syms[10]!.id, sp.syms[11]!.id] }] });
+  expect(screenForStep(s2, 'g1.s11')).toEqual({ at: 'dir:svc', page: 1, lit: ['area:svc/a10', 'area:svc/a11'] });
+});
+
+test('stubs point at the deepest screen outside the current one', async () => {
+  const a = mkSym('x/a/m.py', 'a');
+  const b = mkSym('x/b/m.py', 'b');
+  const y = mkSym('y/m.py', 'y');
+  const s = fake({
+    areas: { 'x/a': ['x/a/m.py'], 'x/b': ['x/b/m.py'], y: ['y/m.py'] }, syms: [a, b, y], changed: [a.id], edges: [call(a, b), call(a, y), call(a, y)],
+  });
+  const r = cards(await buildScreen(s, 'file:x/a/m.py', { layers: stack }));
+  expect(r.stubs).toEqual([
+    { from: a.id, to: 'area:y', label: 'y/', count: 2 },
+    { from: a.id, to: 'area:x/b', label: 'x/b/', count: 1 },
+  ]);
+});
+
+test('parts ignore ranged steps that hold other items too', async () => {
+  const big = mkSym('m.py', 'big', 1, 100);
+  const other = mkSym('m.py', 'other', 200);
+  const s = fake({
+    areas: { '.': ['m.py'] }, syms: [big, other], changed: [big.id, other.id],
+    steps: [{ items: [big.id, other.id], range: { startLine: 1, endLine: 10 } }, { items: [big.id], range: { startLine: 11, endLine: 100 }, lines: 9 }],
+  });
+  const x = focus(await buildScreen(s, big.id, { layers: stack }));
+  expect(x.focus.parts.map((p) => [p.n, p.range])).toEqual([['2a', { start: 11, end: 100 }]]);
+});
+
+test('a crumb with no matching card gets the last path segment as its label', async () => {
+  const s = fake(flat(3, 'svc/'));
+  const d = cards(await buildScreen(s, 'dir:svc', { layers: stack }));
+  expect(d.crumbs).toEqual([{ id: 'root', label: 'All changes' }, { id: 'dir:svc', label: 'svc/' }]);
 });
