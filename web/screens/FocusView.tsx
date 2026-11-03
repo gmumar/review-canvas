@@ -87,9 +87,9 @@ export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: F
             </div>
           </>}
           <div className="fc-trace">
-            <button onClick={onDetails}>Details</button>
-            <button onClick={() => onTrace('forward')}>Trace forward</button>
-            <button onClick={() => onTrace('backward')}>Trace backward</button>
+            <button className="fc-details" onClick={onDetails}>Details</button>
+            <button onClick={() => onTrace('forward')} aria-label="Trace forward">Trace →</button>
+            <button onClick={() => onTrace('backward')} aria-label="Trace backward">← Trace</button>
           </div>
         </div>
         <Arrow />

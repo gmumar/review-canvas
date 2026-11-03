@@ -1,11 +1,7 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { clampWidth as clamp, DEFAULT_WIDTH as DEFAULT, MAX_WIDTH as MAX, MIN_WIDTH as MIN } from './drawer-width.ts';
 
-const MIN = 320;
-const MAX = 900;
-const DEFAULT = 420;
 const STORE = 'rc-drawer-width';
-
-const clamp = (w: number): number => Math.min(MAX, Math.max(MIN, Math.round(w)));
 function readWidth(): number {
   try { const n = Number(localStorage.getItem(STORE)); return Number.isFinite(n) && n > 0 ? clamp(n) : DEFAULT; } catch { return DEFAULT; }
 }
@@ -28,18 +24,27 @@ export function Drawer({ tag, title, onClose, children }: DrawerProps) {
   const latest = useRef(width);
   latest.current = width;
 
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []); // a drag cut short by closing must not leak its listeners
   const startDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    stopDrag.current?.();
     const startX = e.clientX;
     const startW = latest.current;
     const onMove = (m: PointerEvent): void => { const w = clamp(startW + (startX - m.clientX)); latest.current = w; setWidth(w); };
-    const onUp = (): void => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); writeWidth(latest.current); };
+    const end = (): void => {
+      window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
+      stopDrag.current = null;
+    };
+    const onUp = (): void => { end(); writeWidth(latest.current); };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    stopDrag.current = end;
   }, []);
   const nudge = (e: React.KeyboardEvent<HTMLDivElement>): void => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
+    e.preventDefault(); e.stopPropagation();
     const w = clamp(width + (e.key === 'ArrowLeft' ? 24 : -24));
     setWidth(w); writeWidth(w);
   };

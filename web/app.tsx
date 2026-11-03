@@ -11,6 +11,7 @@ import { FlowView } from './screens/FlowView.tsx';
 import { flowId, labelOfSymbol } from './screens/flow-chain.ts';
 import { layoutCards, type CardsLayout } from './screens/cards-layout.ts';
 import { createScreenCache, screenKey, type CachedScreen } from './screens/screen-cache.ts';
+import { escAction, shouldHandleKey } from './keys.ts';
 import { parentOf, useRoute } from './router.ts';
 import { Drawer } from './shell/Drawer.tsx';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
@@ -22,10 +23,6 @@ import { TopBar } from './shell/TopBar.tsx';
 export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
 /** What the detail drawer shows: a node, and the part of it to open the diff at. */
 interface Detail { id: string; title: string; tag?: string; range?: { startLine: number; endLine: number } }
-const isTyping = (t: EventTarget | null): boolean => {
-  const el = t as HTMLElement | null;
-  return el !== null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-};
 const ROOT_CRUMBS: Crumb[] = [{ id: 'root', label: 'All changes' }];
 
 export function App() {
@@ -92,7 +89,13 @@ export function App() {
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
   // Refetch the screen and panels only after annotation events, coalescing bursts.
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
-  useEffect(() => { getGroups(layers).then(setGroups, () => { /* the step list stays as it was */ }); }, [layers, refresh]);
+  useEffect(() => {
+    let alive = true;
+    getGroups(layers).then((g) => { if (alive) setGroups(g); }, () => { /* the step list stays as it was */ });
+    return () => { alive = false; };
+  }, [layers, refresh]);
+  // A different layer view is a different step list: the step bar restarts from step 1's position.
+  useEffect(() => { setNav((n) => (n === null ? n : { ...n, index: 0 })); }, [layers]);
   useEffect(() => {
     if (order === 'steps') { setReading(null); return; }
     let alive = true;
@@ -117,7 +120,7 @@ export function App() {
     const st = viewSteps[i];
     if (!st) return;
     go(st.at, st.page);
-    setLit(new Set(st.lit));
+    setLit(st.lit.length > 0 ? new Set(st.lit) : null);
   }, [viewSteps, go]);
   const start = (): void => {
     const n = startNav(viewSteps);
@@ -143,20 +146,25 @@ export function App() {
   };
 
   // Esc: an open drawer closes first, then an open rail drawer, then the screen goes up a level.
-  // Arrow keys walk the steps while the step bar is on.
+  // Arrow keys walk the steps while the step bar is on. Neither applies while typing in a field.
+  const keyState = useRef({ detail: false, rail: false, up: null as string | null, nav: false, walk });
+  keyState.current = { detail: detail !== null, rail: rail !== null, up: parentOf(crumbs, route.at), nav: navNow !== null, walk };
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      if (!shouldHandleKey(e.target as HTMLElement | null)) return;
+      const k = keyState.current;
       if (e.key === 'Escape') {
-        if (detail !== null) setDetail(null);
-        else if (rail !== null) setRail(null);
-        else { clearHighlight(); const up = parentOf(crumbs, route.at); if (up !== null) go(up); }
-      } else if (navNow !== null && !isTyping(e.target)) {
-        if (e.key === 'ArrowRight') walk(1); else if (e.key === 'ArrowLeft') walk(-1);
+        const act = escAction({ detail: k.detail, rail: k.rail, canGoUp: k.up !== null });
+        if (act === 'drawer') setDetail(null);
+        else if (act === 'rail') setRail(null);
+        else if (act === 'up') { clearHighlight(); go(k.up!); }
+      } else if (k.nav) {
+        if (e.key === 'ArrowRight') k.walk(1); else if (e.key === 'ArrowLeft') k.walk(-1);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [clearHighlight, go]);
 
   const trace = useCallback((start: string, dir: 'forward' | 'backward') => setRoute({ at: `flow:${start}`, page: 0, dir }), [setRoute]);
   const open = useCallback((id: string) => {
@@ -204,7 +212,7 @@ export function App() {
       )}
       {detail !== null && (
         <Drawer title={detail.title} {...(detail.tag !== undefined ? { tag: detail.tag } : {})} onClose={() => setDetail(null)}>
-          <NodePanel id={detail.id} {...(detail.range ? { range: detail.range } : {})} />
+          <NodePanel id={detail.id} {...(detail.range ? { range: detail.range } : {})} stepIndex={(key) => viewSteps.findIndex((x) => x.key === key)} onStep={pickStep} />
         </Drawer>
       )}
     </div>

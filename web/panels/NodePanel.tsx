@@ -9,11 +9,15 @@ export interface NodePanelProps {
   id: string;
   /** Shows only the diff lines of this part (head line numbers). */
   range?: { startLine: number; endLine: number };
+  /** Position of a step (by key) in the current step list, or -1 when it is not in view. */
+  stepIndex?: (key: string) => number;
+  /** Jumps to a step by its position. */
+  onStep?: (index: number) => void;
   onLoaded?(node: NodeDto): void;
 }
 
 /** The detail drawer's content: description, risks, the diff, questions, and the ask input. */
-export function NodePanel({ id, range, onLoaded }: NodePanelProps) {
+export function NodePanel({ id, range, stepIndex, onStep, onLoaded }: NodePanelProps) {
   const [node, setNode] = useState<NodeDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -78,7 +82,11 @@ export function NodePanel({ id, range, onLoaded }: NodePanelProps) {
           </section>
         )}
 
-        {node.steps.length > 0 && <section><h3>Steps</h3><ul>{node.steps.map((st) => <li key={st.key}>{st.title ?? st.id}</li>)}</ul></section>}
+        {node.steps.length > 0 && <section><h3>Steps</h3><ul className="np-steps">{node.steps.map((st) => {
+            const i = stepIndex?.(st.key) ?? -1;
+            const label = st.title ?? f.name ?? node.id;
+            return <li key={st.key}>{i >= 0 && onStep ? <button className="rc-link" onClick={() => onStep(i)}>Step {i + 1} · {label}</button> : label}</li>;
+          })}</ul></section>}
 
         {node.questions.length > 0 && (
           <section>

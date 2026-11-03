@@ -1,8 +1,4 @@
-import type { LayersParam, StepDto } from '../api.ts';
-
-export function stepFocus(step: StepDto): Set<string> {
-  return new Set(step.items);
-}
+import type { LayersParam } from '../api.ts';
 
 /** localStorage key for the "seen" ticks of one head commit. Plan 5 moves these to the store. */
 export function seenKey(headSha: string): string {
