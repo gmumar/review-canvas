@@ -1,8 +1,9 @@
 import { memo, useMemo, useState } from 'react';
 import { Background, Handle, MarkerType, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import type { Card, CardsScreen, ScreenLink } from '../api.ts';
-import { CARD_W, cardHeight, type CardsLayout } from './cards-layout.ts';
+import type { Card, CardsScreen } from '../api.ts';
+import { CARD_W, cardHeight, pairLabel, pairLinks, plural, type CardsLayout } from './cards-layout.ts';
+import { compactPrs } from './pills.ts';
 
 export interface CardsViewProps {
   screen: CardsScreen;
@@ -11,11 +12,18 @@ export interface CardsViewProps {
   lit: Set<string> | null;
   onOpen: (id: string) => void;
   onStub: (to: string) => void;
+  /** Part of the ReactFlow key, so the view refits when the layers change. */
+  layersKey?: string;
 }
 
 const FADED = 0.38;
 const PR_COLOURS = 4;
 const STUB_GAP = 72;
+const STUB_H = 32;
+const STUB_STEP = 44;
+
+/** The label for a card or crumb; the top-level area has the id `area:.`. */
+export const labelOf = (id: string, label: string): string => (id === 'area:.' ? 'root files' : label);
 
 const Chevron = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" /></svg>
@@ -32,15 +40,12 @@ export function parseMore(id: string): { at: string; page: number } | null {
   return i > 5 && Number.isSafeInteger(page) && page >= 0 ? { at: id.slice(5, i), page } : null;
 }
 
-const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
-const EDGE_WORD: Record<ScreenLink['kind'], string> = { calls: 'call', references: 'reference', imports: 'import' };
-
 /** A card is lit when its id is lit, or a lit item lives inside the path the card stands for. */
 export function cardLit(card: Card, lit: Set<string> | null): boolean {
-  if (lit === null) return true;
+  if (lit === null || card.kind === 'more') return true;
   if (lit.has(card.id)) return true;
   const base = card.path?.replace(/\/$/, '');
-  if (base === undefined || base === '' || card.kind === 'more') return false;
+  if (base === undefined || base === '') return false;
   for (const id of lit) {
     const rest = id.replace(/^[a-z]+:/, '');
     const hash = rest.indexOf('#');
@@ -56,12 +61,12 @@ function CardBody({ card }: { card: Card }) {
     <>
       <span className="cd-head">
         <span className={`cd-dot${card.tone === 'changed' ? '' : ' off'}`} />
-        <span className="cd-label">{card.label}</span>
+        <span className="cd-label">{labelOf(card.id, card.label)}</span>
       </span>
       {card.desc !== undefined && <span className="cd-desc">{card.desc.text}</span>}
       <span className="cd-pills">
         {card.steps > 0 && <span className="pill pill-steps">{plural(card.steps, 'step')}</span>}
-        {card.layers.map((l) => <span key={l} className="pill" style={{ background: `var(--pr-${(l % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(l % PR_COLOURS) + 1}-fg)` }}>PR {l + 1}</span>)}
+        {compactPrs(card.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
       </span>
       {card.risk !== undefined && <span className="cd-risk"><Warn />{card.risk}</span>}
       {card.drill && <span className="cd-look">Look inside <Chevron /></span>}
@@ -84,13 +89,13 @@ function CardNodeImpl({ data }: NodeProps<Node<CardData>>) {
   );
 }
 
-interface StubData extends Record<string, unknown> { label: string; count: number; to: string; onStub: (to: string) => void }
+interface StubData extends Record<string, unknown> { faded: boolean; label: string; count: number; to: string; onStub: (to: string) => void }
 function StubNodeImpl({ data }: NodeProps<Node<StubData>>) {
-  return <button className="stub nodrag nopan" onClick={() => data.onStub(data.to)}>→ {data.label} ({data.count})</button>;
+  return <button className="stub nodrag nopan" style={{ opacity: data.faded ? FADED : 1 }} onClick={() => data.onStub(data.to)}>→ {data.label} ({data.count})</button>;
 }
 const nodeTypes = { card: memo(CardNodeImpl), stub: memo(StubNodeImpl) };
 
-export function CardsView({ screen, layout, lit, onOpen, onStub }: CardsViewProps) {
+export function CardsView({ screen, layout, lit, onOpen, onStub, layersKey = '' }: CardsViewProps) {
   const [showUnchanged, setShowUnchanged] = useState(false);
   const { nodes, edges } = useMemo(() => {
     const nodes: Node[] = screen.cards.flatMap((card) => {
@@ -101,31 +106,34 @@ export function CardsView({ screen, layout, lit, onOpen, onStub }: CardsViewProp
         data: { card, faded: !cardLit(card, lit), onOpen } satisfies CardData,
       } as Node];
     });
-    const perFrom = new Map<string, number>();
+    const byId = new Map(screen.cards.map((c) => [c.id, c]));
+    // Spread stubs evenly down the right edge, never closer than STUB_STEP.
+    const n = screen.stubs.length;
+    const span = Math.max(layout.height, n * STUB_STEP);
     screen.stubs.forEach((s, i) => {
-      const from = layout.pos.get(s.from);
-      const n = perFrom.get(s.from) ?? 0;
-      perFrom.set(s.from, n + 1);
-      const y = from ? from.y + from.h / 2 - 16 + n * 40 : i * 44;
+      const src = byId.get(s.from);
       nodes.push({
-        id: `stub:${i}`, type: 'stub', position: { x: layout.width + STUB_GAP, y },
-        data: { label: s.label, count: s.count, to: s.to, onStub } satisfies StubData, focusable: false,
+        id: `stub:${i}`, type: 'stub', position: { x: layout.width + STUB_GAP, y: ((i + 0.5) * span) / n - STUB_H / 2 },
+        data: { faded: src !== undefined && !cardLit(src, lit), label: s.label, count: s.count, to: s.to, onStub } satisfies StubData, focusable: false,
       } as Node);
     });
-    const ids = new Set(screen.cards.map((c) => c.id));
-    const edges: Edge[] = screen.links.filter((l) => ids.has(l.src) && ids.has(l.dst)).map((l) => ({
-      id: `${l.src}->${l.dst}:${l.kind}`, source: l.src, target: l.dst, label: plural(l.count, EDGE_WORD[l.kind]),
-      style: { stroke: 'var(--edge)', strokeWidth: 2, ...(l.trust === 'ai' ? { strokeDasharray: '6 5' } : {}) },
-      markerEnd: { type: MarkerType.ArrowClosed, color: '#4B5370', width: 14, height: 14 },
-      labelStyle: { fill: 'var(--muted)', fontSize: 11, fontWeight: 500 },
-      labelBgStyle: { fill: 'var(--panel)' }, labelBgPadding: [6, 3] as [number, number],
-    }));
+    const edges: Edge[] = pairLinks(screen.links, new Set(byId.keys())).map((l) => {
+      const two = l.ab > 0 && l.ba > 0;
+      const marker = { type: MarkerType.ArrowClosed, color: 'var(--edge)', width: 14, height: 14 };
+      return {
+        id: `${l.a}<->${l.b}`, source: l.a, target: l.b, label: pairLabel(l),
+        style: { stroke: 'var(--edge)', strokeWidth: 2, ...(l.ai ? { strokeDasharray: '6 5' } : {}) },
+        markerEnd: marker, ...(two ? { markerStart: marker } : {}),
+        labelStyle: { fill: 'var(--muted)', fontSize: 11, fontWeight: 500 },
+        labelBgStyle: { fill: 'var(--panel)' }, labelBgPadding: [6, 3] as [number, number],
+      };
+    });
     return { nodes, edges };
   }, [screen, layout, lit, onOpen, onStub]);
 
   const { headline } = screen;
   const root = screen.at === 'root';
-  const eyebrow = root ? 'Overview' : (screen.crumbs[screen.crumbs.length - 1]?.label ?? screen.at);
+  const eyebrow = root ? 'Overview' : labelOf(screen.at, screen.crumbs[screen.crumbs.length - 1]?.label ?? screen.at);
   return (
     <div className="cards-screen">
       <div className="headline">
@@ -134,7 +142,7 @@ export function CardsView({ screen, layout, lit, onOpen, onStub }: CardsViewProp
         <p>{headline.text}</p>
       </div>
       <div className="cards-canvas">
-        <ReactFlow key={`${screen.at}|${screen.page.index}`} nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
+        <ReactFlow key={`${screen.at}|${screen.page.index}|${layersKey}`} nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
           minZoom={0.1} maxZoom={1.5} panOnDrag zoomOnScroll nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
           zoomOnDoubleClick={false} proOptions={{ hideAttribution: true }} colorMode="dark">
           <Background gap={28} size={1} color="#232838" />

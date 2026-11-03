@@ -79,22 +79,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .error { padding: 24px; font-weight: 600; }
 
 /* Canvas */
-.canvas .react-flow { background: var(--bg); color: var(--fg); }
-.rc-node { position: relative; width: 100%; height: 100%; padding: 4px 8px 4px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font-size: 12px; overflow: hidden; }
-.rc-node.rc-compound { background: transparent; border-style: dashed; }
-.rc-node.rc-changed { border-color: var(--fg); }
-.rc-node.rc-selected { outline: 2px solid var(--accent); }
-.rc-band { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; }
-.rc-head { display: flex; align-items: center; gap: 6px; }
-.rc-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.rc-kind { color: var(--muted); font-size: 11px; }
-.rc-risk { width: 8px; height: 8px; border-radius: 50%; background: #d55e00; flex: none; }
-.rc-collapse { font-size: 11px; padding: 0 4px; cursor: pointer; }
-.rc-desc { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rc-desc.rc-missing { font-style: italic; }
-.rc-edge-label { position: absolute; pointer-events: none; font-size: 10px; padding: 0 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
-.rc-edge-label.rc-ai { color: var(--fg); border-style: dotted; }
-.rc-truncated { position: absolute; z-index: 5; top: 8px; left: 8px; padding: 4px 8px; background: var(--panel); border: 1px solid var(--line); }
 .react-flow__node { padding: 0; }
 .react-flow__handle { opacity: 0; }
 .rc-node-panel, .rc-spec { padding: 8px 12px; }
@@ -135,9 +119,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .rc-gaps { padding-left: 16px; }
 .rc-gap-link { color: var(--del); }
 .rc-path { text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.rc-ov-removed .rc-node { border: 1px dashed var(--del); }
-.rc-ov-added .rc-node { border: 1px solid var(--add); }
-.rc-ov-same .rc-node { border-color: var(--line); }
 .rc-ov-removed-key { color: var(--del); }
 .rc-ov-added-key { color: var(--add); }
 .rc-live { font-size: 12px; color: var(--muted); }
@@ -197,3 +178,4 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .screen-error p { color: var(--muted); }
 .retry { min-height: 44px; padding: 0 18px; border-radius: var(--r-btn); border: 1px solid var(--border-2); background: var(--card); color: var(--text); cursor: pointer; }
 .plain-h { font-size: 22px; margin: 0 0 8px; }
+.err-actions { display: flex; gap: 12px; }

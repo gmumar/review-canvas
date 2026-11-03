@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, getScreen, getSpec, getStack, postSelect, type Crumb, type LayersParam, type ReadingOrder, type Screen, type SpecViewDto, type StackDto } from './api.ts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, getScreen, getStack, postSelect, type Crumb, type LayersParam, type ReadingOrder, type Screen, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
 import { GroupsPanel } from './panels/GroupsPanel.tsx';
 import { ReadingPanel } from './panels/ReadingPanel.tsx';
 import { SpecPanel } from './panels/SpecPanel.tsx';
-import { CardsView, parseMore } from './screens/CardsView.tsx';
+import { effectiveLayers } from './layers.ts';
+import { CardsView, labelOf, parseMore } from './screens/CardsView.tsx';
 import { layoutCards, type CardsLayout } from './screens/cards-layout.ts';
 import { createScreenCache, screenKey, type CachedScreen } from './screens/screen-cache.ts';
 import { useRoute } from './router.ts';
@@ -15,10 +16,6 @@ import { TopBar } from './shell/TopBar.tsx';
 const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
 export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
 const ROOT_CRUMBS: Crumb[] = [{ id: 'root', label: 'All changes' }];
-
-/** `one:n` becomes `upto:n` when earlier PRs are included. */
-export const effectiveLayers = (layer: LayersParam, earlier: boolean): LayersParam =>
-  earlier && layer.startsWith('one:') ? `upto:${layer.slice(4)}` as LayersParam : layer;
 
 export function App() {
   const [stack, setStack] = useState<StackDto | null>(null);
@@ -35,46 +32,50 @@ export function App() {
   const [live, setLive] = useState(emptyLive);
   const [connected, setConnected] = useState(false);
   const [stepLit, setStepLit] = useState<Set<string> | null>(null);
-  const [, setFit] = useState<string[] | null>(null);
-  const [spec, setSpec] = useState<SpecViewDto>({ spec: null });
   const [clearRev, setClearRev] = useState(0); // bumped to reset the panels' own pick state
   const cache = useRef(createScreenCache());
   const [cur, setCur] = useState<{ key: string; value: CachedScreen } | null>(null);
   const [fail, setFail] = useState<{ key: string; message: string } | null>(null);
   const lastCrumbs = useRef<Crumb[]>(ROOT_CRUMBS);
+  const gen = useRef(0); // bumped when the cache is cleared; older responses must not repopulate it
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     getStack().then(setStack, (e: unknown) => setError(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : String(e instanceof Error ? e.message : e)));
   }, []);
 
+  // Annotations change card text: drop what was cached before the refresh. Declared before the fetch so the new
+  // generation is in place when the fetch starts.
+  useEffect(() => { cache.current.clear(); gen.current++; }, [refresh]);
   // A cache hit renders at once (below); this effect only fills the cache and the current screen.
   const key = screenKey(route.at, layers, route.page);
   useEffect(() => {
     let alive = true;
+    const g = gen.current;
     getScreen(route.at, layers, route.page).then(async (screen: Screen) => {
       const layout: CardsLayout | null = screen.kind === 'cards' ? await layoutCards(screen) : null;
-      const value = { screen, layout };
+      if (!alive || g !== gen.current) return;
+      const old = cache.current.get(key);
+      // Same data as before: keep the object, so nothing downstream re-renders or refits.
+      const value = old && JSON.stringify(old.screen) === JSON.stringify(screen) ? old : { screen, layout };
       cache.current.set(key, value);
-      if (alive) { setCur({ key, value }); setFail(null); }
+      setCur({ key, value }); setFail(null);
     }, (e: unknown) => {
-      if (!alive) return;
+      if (!alive || g !== gen.current) return;
       setFail({ key, message: e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e) });
     });
     return () => { alive = false; };
-  }, [key, route.at, route.page, layers, refresh]);
-  // Annotations change card text: drop what was cached before the refresh.
-  useEffect(() => { cache.current.clear(); }, [refresh]);
-  const shown = cache.current.get(key) ?? (cur?.key === key ? cur.value : null);
+  }, [key, route.at, route.page, layers, refresh, attempt]);
+  const shown = useMemo(() => cache.current.get(key) ?? (cur?.key === key ? cur.value : null), [key, cur]);
   if (shown) lastCrumbs.current = shown.screen.crumbs;
-  const crumbs = shown?.screen.crumbs ?? lastCrumbs.current;
+  const crumbs = (shown?.screen.crumbs ?? lastCrumbs.current).map((c) => ({ ...c, label: labelOf(c.id, c.label) }));
 
-  useEffect(() => { getSpec().then(setSpec, () => { /* the spec panel reports its own errors */ }); }, []);
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
   // Refetch the screen and panels only after annotation events, coalescing bursts.
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
   useEffect(() => { setLit(null); if (stepThrough) setRail('steps'); }, [stepThrough]);
 
-  const clearHighlight = useCallback(() => { setLit(null); setFit(null); setClearRev((n) => n + 1); }, []);
+  const clearHighlight = useCallback(() => { setLit(null); setClearRev((n) => n + 1); }, []);
   useEffect(() => {
     if (stepThrough) return;
     const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') clearHighlight(); };
@@ -97,7 +98,7 @@ export function App() {
   return (
     <div className="app">
       <TopBar crumbs={crumbs} onCrumb={(at) => go(at)} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
-        onLayers={(l) => { setLayer(l); setEarlier(false); }} onEarlier={setEarlier}
+        onLayers={(l) => { if (l !== layer) { setLayer(l); setEarlier(false); } }} onEarlier={setEarlier}
         stepBar={null} steps={stack.steps} onStart={() => setStepThrough(true)} onPrev={() => undefined} onNext={() => undefined} onExitSteps={() => setStepThrough(false)} />
       <div className="shell">
         <Rail open={rail} onOpen={setRail} />
@@ -113,10 +114,10 @@ export function App() {
                 <label><input type="checkbox" checked={stepThrough} onChange={e => setStepThrough(e.target.checked)} /> Step through</label>
                 {lit !== null && !stepThrough && <button onClick={clearHighlight}>Clear highlight</button>}
               </div>
-              <GroupsPanel resetKey={clearRev} onOpen={open} rev={refresh} headSha={stack.head} view={null} stepThrough={stepThrough} onLit={stepThrough ? setStepLit : setLit} onFit={setFit} />
+              <GroupsPanel resetKey={clearRev} onOpen={open} rev={refresh} headSha={stack.head} view={null} stepThrough={stepThrough} onLit={stepThrough ? setStepLit : setLit} onFit={() => undefined} />
               <ReadingPanel order={order} rev={refresh} resetKey={clearRev} onPick={(id, items) => {
-                if (id === null) { setLit(null); setFit(null); return; }
-                setLit(new Set(items)); setFit([id]); open(id);
+                if (id === null) { setLit(null); return; }
+                setLit(new Set(items)); open(id);
               }} />
             </>}
             {rail === 'spec' && <SpecPanel resetKey={clearRev} onPick={setLit} highlight={[]} />}
@@ -126,11 +127,11 @@ export function App() {
         <div className="main"><div className="main-panel">
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
           {shown?.screen.kind === 'cards' && shown.layout
-            ? <CardsView screen={shown.screen} layout={shown.layout} lit={activeLit} onOpen={open} onStub={go} />
+            ? <CardsView screen={shown.screen} layout={shown.layout} lit={activeLit} onOpen={open} onStub={go} layersKey={layers} />
             : shown?.screen.kind === 'focus'
               ? <div className="placeholder"><h1 className="plain-h">{shown.screen.focus.label}</h1><p>The function screen arrives in the next task.</p></div>
               : fail?.key === key
-                ? <div className="screen-error" role="alert"><strong>Could not load this screen.</strong><p>{fail.message}</p><button className="retry" onClick={() => go('root')}>Back to all changes</button></div>
+                ? <div className="screen-error" role="alert"><strong>Could not load this screen.</strong><p>{fail.message}</p><div className="err-actions"><button className="retry" onClick={() => { setFail(null); setAttempt((n) => n + 1); }}>Retry</button>{route.at !== 'root' && <button className="retry" onClick={() => go('root')}>Back to all changes</button>}</div></div>
                 : <div className="placeholder">Loading…</div>}
         </div></div>
       </div>

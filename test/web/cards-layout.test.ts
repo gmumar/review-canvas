@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { layoutCards } from '../../web/screens/cards-layout.ts';
+import { cardHeight, layoutCards, pairLabel, pairLinks } from '../../web/screens/cards-layout.ts';
 import type { Card, CardsScreen } from '../../web/api.ts';
 
 const card = (id: string, over: Partial<Card> = {}): Card =>
@@ -16,11 +16,15 @@ const S = screen(
   [['a', 'b'], ['b', 'c'], ['a', 'c']],
 );
 
-test('cards have a fixed size: 232 wide, 150 or 176 tall with a risk', async () => {
+test('cards are 232 wide; height follows the content rows', async () => {
   const { pos } = await layoutCards(S);
-  expect(pos.get('a')).toMatchObject({ w: 232, h: 150 });
-  expect(pos.get('b')).toMatchObject({ w: 232, h: 176 });
+  expect(pos.get('a')).toMatchObject({ w: 232, h: cardHeight(S.cards[0]!) });
+  expect(pos.get('b')!.h).toBeGreaterThan(pos.get('a')!.h);
   expect(pos.size).toBe(6);
+  const base = card('x');
+  expect(cardHeight({ ...base, desc: { text: 'd', stale: false } })).toBeGreaterThan(cardHeight(base));
+  expect(cardHeight({ ...base, layers: [0, 2, 4, 6, 8], steps: 1 })).toBeGreaterThan(cardHeight({ ...base, layers: [0], steps: 1 }));
+  expect(cardHeight({ ...base, risk: 'x'.repeat(60) })).toBeGreaterThan(cardHeight({ ...base, risk: 'x' }));
 });
 
 test('no two cards overlap and all fit in width/height', async () => {
@@ -61,4 +65,34 @@ test('the same input gives the same layout', async () => {
 test('links to unknown cards are ignored', async () => {
   const { pos } = await layoutCards(screen([card('a')], [['a', 'zzz']]));
   expect(pos.size).toBe(1);
+});
+
+const lk = (src: string, dst: string, count = 1, kind: 'calls' | 'references' | 'imports' = 'calls', trust: 'certain' | 'ai' = 'certain') =>
+  ({ src, dst, count, kind, trust });
+
+test('pairLinks: one entry per unordered pair, kinds and directions merged', () => {
+  const known = new Set(['a', 'b', 'c']);
+  const p = pairLinks([lk('b', 'a', 6), lk('a', 'b', 2), lk('b', 'a', 1, 'imports')], known);
+  expect(p).toHaveLength(1);
+  expect(p[0]).toMatchObject({ a: 'b', b: 'a', ab: 7, ba: 2, kinds: ['calls', 'imports'], ai: false });
+});
+
+test('pairLinks drops self links and links to cards not on screen; ai only when all are ai', () => {
+  const known = new Set(['a', 'b']);
+  expect(pairLinks([lk('a', 'a'), lk('a', 'zzz'), lk('zzz', 'b')], known)).toEqual([]);
+  expect(pairLinks([lk('a', 'b', 1, 'calls', 'ai')], known)[0]!.ai).toBe(true);
+  expect(pairLinks([lk('a', 'b', 1, 'calls', 'ai'), lk('a', 'b', 1, 'calls', 'certain')], known)[0]!.ai).toBe(false);
+});
+
+test('pairLabel', () => {
+  expect(pairLabel({ ab: 6, ba: 0, kinds: ['calls'] })).toBe('6 calls');
+  expect(pairLabel({ ab: 1, ba: 0, kinds: ['calls'] })).toBe('1 call');
+  expect(pairLabel({ ab: 6, ba: 2, kinds: ['calls'] })).toBe('6 \u21C4 2 calls');
+  expect(pairLabel({ ab: 3, ba: 0, kinds: ['calls', 'imports'] })).toBe('3 links');
+});
+
+test('a two-way pair lays out as one edge: both cards placed, no overlap', async () => {
+  const { pos } = await layoutCards(screen([card('a'), card('b')], [['a', 'b'], ['b', 'a'], ['a', 'b']]));
+  expect(overlap(pos.get('a')!, pos.get('b')!)).toBe(false);
+  expect(pos.get('b')!.x).toBeGreaterThan(pos.get('a')!.x);
 });
