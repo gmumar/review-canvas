@@ -86,9 +86,10 @@ const enc = encodeURIComponent;
 const post = <T>(path: string, body: unknown): Promise<T> => api<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const getStack = (): Promise<StackDto> => api('/api/stack');
-export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0): Promise<Screen> => {
+export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, order: ReadingOrder = 'steps'): Promise<Screen> => {
   const q = new URLSearchParams({ at });
   if (layers !== 'stack') q.set('layers', layers);
+  if (order !== 'steps') q.set('order', order);
   if (page > 0) q.set('page', String(page));
   return api(`/api/screen?${q.toString()}`);
 };

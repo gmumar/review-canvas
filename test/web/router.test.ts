@@ -44,6 +44,12 @@ describe('router', () => {
     expect(parentOf(crumbs, 'nope')).toBeNull();
     expect(parentOf([], 'root')).toBeNull();
   });
+  it('parentOf passes over skipped levels, which open straight into the next one', () => {
+    const crumbs = [{ id: 'root', skipped: true }, { id: 'dir:src', skipped: true }, { id: 'dir:src/pkg' }, { id: 'area:x', skipped: true }, { id: 'file:x/m.py' }];
+    expect(parentOf(crumbs, 'file:x/m.py')).toBe('dir:src/pkg');
+    expect(parentOf(crumbs, 'dir:src/pkg')).toBeNull();
+    expect(parentOf(crumbs, 'dir:src')).toBeNull();
+  });
   it('round-trips a flow route with its direction', () => {
     const at = 'flow:sym:src/a.py#f:function';
     for (const dir of ['forward', 'backward'] as const) {

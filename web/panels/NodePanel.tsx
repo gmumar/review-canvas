@@ -5,6 +5,8 @@ import { DiffView } from './DiffView.tsx';
 
 const AiBadge = () => <span className="rc-badge" title="Written by an AI agent">AI</span>;
 
+const RELOAD_MS = 300;
+
 export interface NodePanelProps {
   id: string;
   /** Shows only the diff lines of this part (head line numbers). */
@@ -36,7 +38,16 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded }: NodePanelP
   }, [id]);
 
   useEffect(() => { setNode(null); setText(''); setAskError(null); void load(); }, [load]);
-  useEffect(() => subscribe((e) => { if (e.event === 'annotation' || e.event === 'question') void load(); }), [load]);
+  // Bursts of events reload once, 300 ms after the last.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribe((e) => {
+      if (e.event !== 'annotation' && e.event !== 'question') return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { void load(); }, RELOAD_MS);
+    });
+    return () => { off(); clearTimeout(timer); };
+  }, [load]);
 
   const ask = async () => {
     const t = text.trim();

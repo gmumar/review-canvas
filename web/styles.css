@@ -183,6 +183,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .cards-canvas .react-flow__edge-textbg { fill: var(--panel); }
 .cd { width: 232px; height: 100%; text-align: left; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow-card); padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 10px; color: var(--text); cursor: pointer; overflow: hidden; }
 .cd.is-start { border-color: var(--accent); }
+.cd.unchanged { height: auto; min-height: 120px; }
 .cd.static { height: auto; min-height: 120px; cursor: default; }
 .cd:hover:not(.static) { border-color: var(--border-2); background: #212636; }
 .cd.is-start:hover { border-color: var(--accent); }
@@ -241,6 +242,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .fc-parts { display: flex; flex-direction: column; gap: 6px; }
 .fc-part { display: flex; align-items: center; gap: 10px; border-radius: var(--r-small); border: 1px solid var(--border); background: transparent; padding: 8px 10px; min-height: 44px; color: var(--text); cursor: pointer; text-align: left; }
 .fc-part:hover { background: var(--accent-soft); border-color: #4C57A8; }
+.fc-part.current { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.fc-part-now { font-size: 11px; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .fc-part-n { font-size: 12px; font-weight: 700; color: var(--accent); min-width: 22px; }
 .fc-part-t { font-size: 13px; flex-grow: 1; display: flex; flex-direction: column; }
 .fc-part-step { font-size: 11px; color: var(--muted); }

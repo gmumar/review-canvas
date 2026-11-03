@@ -32,10 +32,14 @@ export function toHash(r: Route): string {
   return `#/${encodeURIComponent(r.at)}${q.length > 0 ? `?${q.join('&')}` : ''}`;
 }
 
-/** The previous crumb, or null at the root (or when `at` is not among the crumbs). */
-export function parentOf(crumbs: { id: string }[], at: string): string | null {
+/**
+ * The nearest earlier crumb, or null at the root (or when `at` is not among the crumbs).
+ * A skipped level (one that opens straight into the next) is passed over: stopping there would land back here.
+ */
+export function parentOf(crumbs: { id: string; skipped?: boolean }[], at: string): string | null {
   const i = crumbs.findIndex((c) => c.id === at);
-  return i > 0 ? crumbs[i - 1]!.id : null;
+  for (let j = i - 1; j >= 0; j--) if (crumbs[j]!.skipped !== true) return crumbs[j]!.id;
+  return null;
 }
 
 const subscribe = (cb: () => void): (() => void) => {

@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from '../../src/config/config.ts';
 import type { CommitGraph } from '../../src/graph/load.ts';
 import type { Edge, GraphSymbol } from '../../src/graph/types.ts';
 import type { ReviewSession } from '../../src/session/session.ts';
-import { buildScreen, MAX_CARDS, screenForStep, type CardsScreen, type FocusScreen, type Screen } from '../../src/view/screen.ts';
+import { buildScreen, MAX_CARDS, orderStepIndices, screenForStep, type CardsScreen, type FocusScreen, type Screen } from '../../src/view/screen.ts';
 
 vi.mock('../../src/view/diff.ts', () => ({
   symbolDiff: async (_s: unknown, id: string) => {
@@ -104,9 +104,11 @@ test('root with 3 changed areas shows 3 cards and says "3 areas"', async () => {
 test('singular wording and no start sentence when no step starts inside', async () => {
   const sp = flat(1);
   const one = cards(await buildScreen(fake(sp), 'area:a00', { layers: stack }));
-  expect(one.headline.text).toBe('1 change across 1 file, in 1 step. Start with step 1 in m.py.');
+  // One changed card only: the area screen is skipped and the file's screen is shown.
+  expect(one.at).toBe('file:a00/m.py');
+  expect(one.headline.text).toBe('1 change across 1 function, in 1 step. Start with step 1 in f0().');
   const none = cards(await buildScreen(fake({ ...sp, steps: [] }), 'area:a00', { layers: stack }));
-  expect(none.headline.text).toBe('1 change across 1 file, in 0 steps.');
+  expect(none.headline.text).toBe('1 change across 1 function, in 0 steps.');
 });
 
 test('12 changed areas in different folders: no screen shows more than 8 changed cards, every area is reachable', async () => {
@@ -136,13 +138,13 @@ test('areas under two folders group into dir cards', async () => {
   expect(d.headline.text).toContain('5 areas');
 });
 
-test('areas sharing one folder page with a more card', async () => {
+test('areas sharing one folder: the root skips the one-card levels and pages the folder (ruling BE)', async () => {
   const s = fake(flat(12, 'svc/'));
-  const root = cards(await buildScreen(s, 'root', { layers: stack }));
-  expect(root.cards.map((c) => c.id)).toEqual(['dir:svc']);
-  const p0 = cards(await buildScreen(s, 'dir:svc', { layers: stack }));
+  const p0 = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(p0.at).toBe('dir:svc');
+  expect(p0.crumbs).toEqual([{ id: 'root', label: 'All changes', skipped: true }, { id: 'dir:svc', label: 'svc/' }]);
   expect(p0.cards).toHaveLength(MAX_CARDS);
-  expect(p0.cards.at(-1)).toMatchObject({ kind: 'more', drill: true });
+  expect(p0.cards.at(-1)).toMatchObject({ kind: 'more', id: 'more:dir:svc:1', drill: true });
   expect(p0.page).toEqual({ index: 0, total: 2 });
   const p1 = cards(await buildScreen(s, 'dir:svc', { layers: stack, page: 1 }));
   expect(p1.cards.map((c) => c.kind)).toEqual(['area', 'area', 'area', 'area', 'area']);
@@ -150,14 +152,23 @@ test('areas sharing one folder page with a more card', async () => {
   expect(p1.page).toEqual({ index: 1, total: 2 });
 });
 
+test('a chain of one-card folders is skipped, and every skipped crumb is marked', async () => {
+  const s = fake(flat(12, 'src/pkg/'));
+  const r = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(r.at).toBe('dir:src/pkg');
+  expect(r.crumbs.map((c) => [c.id, c.skipped === true])).toEqual([['root', true], ['dir:src', true], ['dir:src/pkg', false]]);
+  const down = cards(await buildScreen(s, 'area:src/pkg/a00', { layers: stack }));
+  expect(down.crumbs.map((c) => [c.id, c.skipped === true])).toEqual([['root', true], ['dir:src', true], ['dir:src/pkg', false], ['area:src/pkg/a00', true], ['file:src/pkg/a00/m.py', false]]);
+});
+
 test('unchanged children fold into the unchanged list, sorted by label', async () => {
   const a = mkSym('a/m.py', 'f');
   const b = mkSym('b/m.py', 'g');
   const c = mkSym('c/m.py', 'h');
-  const s = fake({ areas: { a: ['a/m.py'], b: ['b/m.py'], c: ['c/m.py'] }, syms: [a, b, c], changed: [b.id] });
+  const s = fake({ areas: { a: ['a/m.py'], b: ['b/m.py'], c: ['c/m.py'] }, syms: [a, b, c], changed: [b.id, c.id] });
   const r = cards(await buildScreen(s, 'root', { layers: stack }));
-  expect(r.cards.map((x) => x.id)).toEqual(['area:b']);
-  expect(r.unchanged.map((x) => [x.id, x.tone])).toEqual([['area:a', 'faded'], ['area:c', 'faded']]);
+  expect(r.cards.map((x) => x.id)).toEqual(['area:b', 'area:c']);
+  expect(r.unchanged.map((x) => [x.id, x.tone])).toEqual([['area:a', 'faded']]);
 });
 
 test('file shows its symbols; sym is a focus screen with callers and callees', async () => {
@@ -193,7 +204,31 @@ test('stubs point at the top-level card holding an outside target', async () => 
   const b = mkSym('y/m.py', 'b');
   const s = fake({ areas: { x: ['x/m.py'], y: ['y/m.py'] }, syms: [a, b], changed: [a.id], edges: [call(a, b), call(a, b)] });
   const r = cards(await buildScreen(s, 'file:x/m.py', { layers: stack }));
+  // Both calls reach one function: the stub opens that function's screen.
+  expect(r.stubs).toEqual([{ from: a.id, to: b.id, label: 'b()', count: 2 }]);
+});
+
+test('a stub into several functions of unchanged code points at their card, which can be opened (ruling BD)', async () => {
+  const a = mkSym('x/m.py', 'a');
+  const b = mkSym('y/m.py', 'b');
+  const c = mkSym('y/m.py', 'c', 5);
+  const s = fake({ areas: { x: ['x/m.py'], y: ['y/m.py'] }, syms: [a, b, c], changed: [a.id], edges: [call(a, b), call(a, c)] });
+  const r = cards(await buildScreen(s, 'file:x/m.py', { layers: stack }));
   expect(r.stubs).toEqual([{ from: a.id, to: 'area:y', label: 'y/', count: 2 }]);
+  const y = cards(await buildScreen(s, 'area:y', { layers: stack }));
+  expect(y.cards).toEqual([]);
+  expect(y.unchanged.map((u) => [u.id, u.drill])).toEqual([['file:y/m.py', true]]);
+  const file = cards(await buildScreen(s, 'file:y/m.py', { layers: stack }));
+  expect(file.unchanged.map((u) => u.id)).toEqual([b.id, c.id]);
+  expect(focus(await buildScreen(s, b.id, { layers: stack })).headline.text).toBe('Not changed in this review. Shown for context.');
+});
+
+test('every stub of every reachable screen opens a screen', async () => {
+  const sp = flat(4);
+  const edges = [call(sp.syms[0]!, sp.syms[1]!), call(sp.syms[1]!, sp.syms[2]!), call(sp.syms[3]!, sp.syms[0]!)];
+  const s = fake({ ...sp, changed: [sp.syms[0]!.id, sp.syms[3]!.id], edges });
+  const screens = await crawl(s);
+  for (const scr of screens.values()) for (const st of scr.stubs) await expect(buildScreen(s, st.to, { layers: stack })).resolves.toBeDefined();
 });
 
 test('a large symbol with sub-steps has numbered parts', async () => {
@@ -299,7 +334,8 @@ test('a folder with more than 8 subfolders groups, then pages; everything stays 
   sp.changed = sp.syms.map((x) => x.id);
   const screens = await crawl(fake(sp));
   for (const scr of screens.values()) expect(scr.cards.length).toBeLessThanOrEqual(MAX_CARDS);
-  const reached = new Set([...screens.values()].flatMap((scr) => scr.cards.map((c) => c.id)));
+  // One-card levels are skipped, so a skipped card shows up as a crumb of the screen below it.
+  const reached = new Set([...screens.values()].flatMap((scr) => [...scr.cards.map((c) => c.id), ...scr.crumbs.map((c) => c.id)]));
   for (const dir of Object.keys(sp.areas)) expect(reached.has(`area:${dir}`)).toBe(true);
   expect(reached.has('dir:svc')).toBe(true);
 });
@@ -309,12 +345,12 @@ test('a removed file joins the area with the longest matching dir and is counted
   const gone = mkSym('old/sub/gone.py', 'gone');
   const s = fake({ areas: { '.': ['top.py'], old: ['old/keep.py'] }, syms: [keep], changed: [], removed: [gone], steps: [{ items: [gone.id] }] });
   const root = cards(await buildScreen(s, 'root', { layers: stack }));
-  expect(root.cards.map((c) => [c.id, c.changes])).toEqual([['area:old', 1]]);
-  expect(root.headline.text).toBe('1 change across 1 area, in 1 step. Start with step 1 in old/.');
-  const area = cards(await buildScreen(s, 'area:old', { layers: stack }));
-  expect(area.cards.map((c) => c.id)).toEqual(['file:old/sub/gone.py']);
-  const file = cards(await buildScreen(s, 'file:old/sub/gone.py', { layers: stack }));
-  expect(file.cards.map((c) => c.id)).toEqual([gone.id]);
+  // Root, area and file each hold one changed card, so the reader lands on the file.
+  expect(root.at).toBe('file:old/sub/gone.py');
+  expect(root.crumbs.map((c) => c.id)).toEqual(['root', 'area:old', 'file:old/sub/gone.py']);
+  expect(root.cards.map((c) => [c.id, c.changes])).toEqual([[gone.id, 1]]);
+  expect(root.headline.text).toBe('1 change across 1 function, in 1 step. Start with step 1 in gone().');
+  expect(root.cards[0]!.path).toBe('old/sub/gone.py');
   expect(screenForStep(s, 'g1.s1')).toEqual({ at: gone.id, page: 0, lit: [gone.id] });
 });
 
@@ -323,8 +359,9 @@ test('a removed file in no area shows at the root', async () => {
   const gone = mkSym('zz/gone.py', 'gone');
   const s = fake({ areas: { x: ['x/keep.py'] }, syms: [keep], changed: [], removed: [gone], steps: [{ items: [gone.id] }] });
   const root = cards(await buildScreen(s, 'root', { layers: stack }));
-  expect(root.cards.map((c) => [c.id, c.kind, c.changes])).toEqual([['file:zz/gone.py', 'file', 1]]);
-  expect(root.headline.text).toContain('1 change across 1 area');
+  expect(root.at).toBe('file:zz/gone.py');
+  expect(root.crumbs.map((c) => c.id)).toEqual(['root', 'file:zz/gone.py']);
+  expect(root.cards.map((c) => [c.id, c.kind, c.changes])).toEqual([[gone.id, 'symbol', 1]]);
 });
 
 test('layers narrow what is changed; screenForStep follows', async () => {
@@ -388,8 +425,8 @@ test('stubs point at the deepest screen outside the current one', async () => {
   });
   const r = cards(await buildScreen(s, 'file:x/a/m.py', { layers: stack }));
   expect(r.stubs).toEqual([
-    { from: a.id, to: 'area:y', label: 'y/', count: 2 },
-    { from: a.id, to: 'area:x/b', label: 'x/b/', count: 1 },
+    { from: a.id, to: y.id, label: 'y()', count: 2 },
+    { from: a.id, to: b.id, label: 'b()', count: 1 },
   ]);
 });
 
@@ -471,8 +508,9 @@ test('few loose files stay as file cards', async () => {
 
 test('stub labels use the card label: the top-level area is "root files"', async () => {
   const main = mkSym('main.py', 'main');
+  const more = mkSym('main.py', 'more', 5);
   const a = mkSym('svc/a.py', 'a');
-  const s = fake({ areas: { '.': ['main.py'], svc: ['svc/a.py'] }, syms: [main, a], changed: [main.id, a.id], edges: [call(a, main)] });
+  const s = fake({ areas: { '.': ['main.py'], svc: ['svc/a.py'] }, syms: [main, more, a], changed: [main.id, more.id, a.id], edges: [call(a, main), call(a, more)] });
   const r = cards(await buildScreen(s, 'area:svc', { layers: stack }));
   expect(r.stubs.map((x) => x.label)).toEqual(['root files']);
   const root = cards(await buildScreen(s, 'root', { layers: stack }));
@@ -486,4 +524,93 @@ test('an area at the folder itself: no files card, so no label can disagree with
   const d = cards(await buildScreen(s, 'dir:svc', { layers: stack }));
   expect(d.cards.some((c) => c.kind === 'files')).toBe(false);
   expect(d.cards.length).toBeLessThanOrEqual(MAX_CARDS);
+});
+
+test('cards carry the path they stand for, so highlighting can match by path (ruling BC)', async () => {
+  const sp = flat(0);
+  const files = ['svc/a/x.py', 'svc/a/y.py', 'svc/b/z.py', 'svc/c/z.py', 'top.py', 'top2.py'];
+  for (const f of files) { sp.areas[f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '.'] = [...(sp.areas[f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '.'] ?? []), f]; sp.syms.push(mkSym(f, `f${sp.syms.length}`)); }
+  sp.changed = sp.syms.map((x) => x.id);
+  const s = fake(sp);
+  const root = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(Object.fromEntries(root.cards.map((c) => [c.id, c.path]))).toEqual({ 'area:.': '', 'area:svc/a': 'svc/a', 'area:svc/b': 'svc/b', 'area:svc/c': 'svc/c' });
+  const a = cards(await buildScreen(s, 'area:svc/a', { layers: stack }));
+  expect(Object.fromEntries(a.cards.map((c) => [c.id, c.path]))).toEqual({ 'file:svc/a/x.py': 'svc/a/x.py', 'file:svc/a/y.py': 'svc/a/y.py' });
+  const f = cards(await buildScreen(s, 'file:svc/a/x.py', { layers: stack }));
+  expect(f.cards[0]!.path).toBe('svc/a/x.py');
+});
+
+test('folder cards carry the folder path', async () => {
+  const s = fake(looseSpec(3, 12));
+  const a = cards(await buildScreen(s, 'area:svc', { layers: stack }));
+  expect(Object.fromEntries(a.cards.map((c) => [c.id, c.path]))).toEqual({ 'dir:svc/d0': 'svc/d0', 'dir:svc/d1': 'svc/d1', 'dir:svc/d2': 'svc/d2', 'files:svc': 'svc' });
+});
+
+test('step numbers count the steps in the layer view, in the reading order (ruling BF)', async () => {
+  const sp = flat(3);
+  const [a, b, c] = sp.syms as [GraphSymbol, GraphSymbol, GraphSymbol];
+  const s = fake({ ...sp, steps: [{ items: [a.id] }, { items: [b.id] }, { items: [c.id] }] });
+  // Default order: a is step 1.
+  expect(cards(await buildScreen(s, 'root', { layers: stack })).headline.text).toContain('Start with step 1 in a00/');
+  // A reading order that reaches c's step, then a's: the card holding c is the start, and it is step 1.
+  const order = ['g1.s3', 'g1.s1'];
+  const r = cards(await buildScreen(s, 'root', { layers: stack, stepOrder: order }));
+  expect(r.headline.text).toContain('in 3 steps. Start with step 1 in a02/');
+  expect(r.cards.filter((x) => x.start).map((x) => x.id)).toEqual(['area:a02']);
+  // g1.s2 was never reached by the order, so it goes last: b's card says step 3.
+  const rb = focus(await buildScreen(s, b.id, { layers: stack, stepOrder: order }));
+  expect(rb.headline.text).toContain('Start with step 3.');
+  expect(rb.focus.parts[0]!.n).toBe('3');
+  expect(focus(await buildScreen(s, a.id, { layers: stack, stepOrder: order })).headline.text).toContain('Start with step 2.');
+});
+
+test('with a layer view, steps outside it are not counted: the first in-view step is step 1', async () => {
+  const x = mkSym('x/m.py', 'x');
+  const y = mkSym('y/m.py', 'y');
+  const base = fake({ areas: { x: ['x/m.py'], y: ['y/m.py'] }, syms: [x, y], changed: [], steps: [{ items: [x.id] }, { items: [y.id] }] });
+  const s = {
+    ...base,
+    analysis: {
+      ...base.analysis,
+      report: { layers: [
+        { index: 0, branch: 'feat-1', changes: [{ kind: 'modified', id: x.id, path: 'x/m.py', name: '', qualifiedName: '', startLine: 1, endLine: 2 }] },
+        { index: 1, branch: 'feat-2', changes: [{ kind: 'modified', id: y.id, path: 'y/m.py', name: '', qualifiedName: '', startLine: 1, endLine: 2 }] },
+      ] },
+    },
+  } as unknown as ReviewSession;
+  const only1 = { kind: 'one', layer: 1 } as const;
+  const r = focus(await buildScreen(s, y.id, { layers: only1 }));
+  expect(r.headline.text).toContain('Start with step 1.');
+  const root = cards(await buildScreen(s, 'root', { layers: only1 }));
+  expect(root.headline.text).toContain('in 1 step. Start with step 1 in y().');
+  expect(root.headline.text).not.toContain('step 2');
+});
+
+test('orderStepIndices ranks by first appearance and puts unreached steps last, in their own order', () => {
+  const items = ['a', 'b', 'c', 'd'].map((id) => ({ id }));
+  expect(orderStepIndices(items, null)).toBe(items);
+  expect(orderStepIndices(items, ['c', 'a', 'c']).map((x) => x.id)).toEqual(['c', 'a', 'b', 'd']);
+});
+
+test('the root title falls back to the top branch and PR count', async () => {
+  const base = fake(flat(3));
+  const withBranches = (branches: string[]): ReviewSession => ({
+    ...base, analysis: { ...base.analysis, report: { layers: branches.map((branch, index) => ({ index, branch, changes: [] })) } },
+  }) as unknown as ReviewSession;
+  expect(cards(await buildScreen(withBranches(['feat-1', 'feat-2', 'feat-3']), 'root', { layers: stack })).headline.title).toBe('feat-3 · 3 PRs');
+  expect(cards(await buildScreen(withBranches(['feat-1']), 'root', { layers: stack })).headline.title).toBe('feat-1 · 1 PR');
+  expect(cards(await buildScreen(base, 'root', { layers: stack })).headline.title).toBeNull();
+  const described = fake({ ...flat(3), descriptions: { 'dir:.': 'The agent says' } });
+  expect(cards(await buildScreen(described, 'root', { layers: stack })).headline.title).toBe('The agent says');
+});
+
+test('a removed function lists only neighbours that have a screen of their own', async () => {
+  const live = mkSym('m.py', 'live', 5);
+  const ghost = mkSym('m.py', 'ghost', 9); // only in the base, and not removed in the selected layers
+  const gone = mkSym('m.py', 'gone', 13);
+  const f = fake({ areas: { '.': ['m.py'] }, syms: [live], changed: [], removed: [gone] });
+  const s = { ...f, base: graph(['m.py'], [live, ghost, gone], [call(gone, ghost), call(gone, live)]) } as unknown as ReviewSession;
+  const x = focus(await buildScreen(s, gone.id, { layers: stack }));
+  expect(x.callees.map((c) => c.id)).toEqual([live.id]);
+  await expect(buildScreen(s, ghost.id, { layers: stack })).rejects.toThrow('unknown screen');
 });

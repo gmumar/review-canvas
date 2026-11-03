@@ -1,6 +1,7 @@
 import type { Card, FocusScreen } from '../api.ts';
 import type { Part } from '../../src/view/screen.ts';
 import { pathOfSymbol } from '../flow/flow-state.ts';
+import { currentPart } from './focus-step.ts';
 import { compactPrs } from './pills.ts';
 
 export interface FocusViewProps {
@@ -12,6 +13,8 @@ export interface FocusViewProps {
   /** Opens the detail drawer for the whole function. */
   onDetails: () => void;
   onTrace: (dir: 'forward' | 'backward') => void;
+  /** The step the step bar is on, so the part it covers can be marked. */
+  stepId?: string | null;
 }
 
 const FADED = 0.38;
@@ -49,7 +52,7 @@ function Column({ title, cards, more, ai, onOpen }: { title: string; cards: Card
   );
 }
 
-export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: FocusViewProps) {
+export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace, stepId = null }: FocusViewProps) {
   const { focus } = screen;
   // A neighbour is "inferred by AI" when its only link to the focus is an AI one.
   const aiOnly = new Set<string>();
@@ -62,6 +65,7 @@ export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: F
   const file = focus.path ?? pathOfSymbol(focus.id);
   // A symbol with no step has one placeholder part with no number: there is nothing to read in parts.
   const parts = focus.parts.length === 1 && focus.parts[0]!.n === '' ? [] : focus.parts;
+  const now = currentPart(parts, stepId);
   return (
     <section className="fc" aria-label={`Inside ${focus.label}`}>
       {screen.headline.text !== '' && <p className="fc-headline">{screen.headline.title !== null && <strong>{screen.headline.title}: </strong>}{screen.headline.text}</p>}
@@ -81,9 +85,10 @@ export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: F
             <h2 className="fc-h">Read it in {plural(parts.length, 'part')}</h2>
             <div className="fc-parts">
               {parts.map((p, i) => (
-                <button key={p.n} className="fc-part" onClick={() => onPart(p, i + 1)}>
+                <button key={p.n} className={`fc-part${i === now ? ' current' : ''}`} aria-current={i === now ? 'step' : undefined} onClick={() => onPart(p, i + 1)}>
                   <span className="fc-part-n">{i + 1}</span>
                   <span className="fc-part-t">{p.title ?? `Part ${i + 1}`}{stepOf(p) !== null && <span className="fc-part-step">step {stepOf(p)}</span>}</span>
+                  {i === now && <span className="fc-part-now">this step</span>}
                   <span className="fc-part-l">{plural(p.lines, 'line')}</span>
                 </button>
               ))}

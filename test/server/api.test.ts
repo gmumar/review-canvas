@@ -65,7 +65,10 @@ test('read routes return their top-level keys', async () => {
   expect(Object.keys(groups)).toEqual(['groups', 'steps']);
   for (const st of groups.steps) expect(st).toMatchObject({ at: expect.any(String), lit: expect.any(Array) });
   const root = await json('/api/screen');
-  expect(root).toMatchObject({ kind: 'cards', at: 'root', page: { index: 0, total: 1 } });
+  // The fixture has one file, so the one-card levels are skipped; the crumbs keep them.
+  expect(root).toMatchObject({ kind: 'cards', at: 'file:m.py', page: { index: 0, total: 1 } });
+  expect(root.crumbs[0]).toMatchObject({ id: 'root', skipped: true });
+  expect((await json('/api/screen?order=by-pr')).kind).toBe('cards');
   expect(root.cards.length).toBeGreaterThan(0);
   const focus = await json(`/api/screen?at=${enc}&layers=stack`);
   expect(focus).toMatchObject({ kind: 'focus', at: KEEP });
@@ -90,6 +93,7 @@ test('unknown ids give 404; bad params give 400', async () => {
   expect((await get(`/api/screen?at=${encodeURIComponent('sym:x.py#y:function')}`)).status).toBe(404);
   expect((await get('/api/screen?page=-1')).status).toBe(400);
   expect((await get('/api/reading?order=bogus')).status).toBe(400);
+  expect((await get('/api/screen?order=bogus')).status).toBe(400);
 }, 60000);
 
 test('diff: modified has add and del, removed is all del', async () => {

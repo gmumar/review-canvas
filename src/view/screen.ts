@@ -25,7 +25,8 @@ export interface Card {
 }
 export interface ScreenLink { src: string; dst: string; count: number; trust: Trust; kind: 'calls' | 'references' | 'imports' }
 export interface ScreenStub { from: string; to: string; label: string; count: number }
-export interface Crumb { id: string; label: string }
+/** `skipped`: this level has one changed card only, so opening it lands on the next level (Esc must not stop there). */
+export interface Crumb { id: string; label: string; skipped?: boolean }
 export interface Headline { title: string | null; text: string }
 export interface CardsScreen {
   kind: 'cards'; at: string; crumbs: Crumb[]; headline: Headline; cards: Card[]; unchanged: Card[];
@@ -69,7 +70,15 @@ const pageCount = (n: number): number => { let total = 1; for (let rest = n; res
 const pageOfIndex = (i: number, n: number): number => Math.min(Math.floor(i / PER_PAGE), pageCount(n) - 1);
 const DEBUG = !!process.env.REVIEW_CANVAS_DEBUG;
 
-function makeModel(s: ReviewSession, layers: LayerMode) {
+/** Items sorted by where a reading order first reaches them (`order` is step ids, as the reading path lists them); steps it never reaches go last. Null keeps the given order. */
+export function orderStepIndices<T extends { id: string }>(items: T[], order: string[] | null): T[] {
+  if (order === null) return items;
+  const rank = new Map<string, number>();
+  for (const id of order) if (!rank.has(id)) rank.set(id, rank.size);
+  return [...items].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+}
+
+function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | null = null) {
   const { head, base, cfg, analysis } = s;
   const R = rollup(s, layers);
   const selected = (i: number): boolean => layers.kind === 'stack' || (layers.kind === 'one' ? i === layers.layer : i <= layers.layer);
@@ -145,8 +154,12 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
   // Steps in the layer view: all of them for the whole stack, else those with an item changed in a selected layer.
   const itemLayers = new Map<string, number[]>();
   for (const g of analysis.groups) for (const it of g.items) itemLayers.set(it.id, it.layers);
-  const viewSteps = layers.kind === 'stack' ? steps.length
-    : steps.filter((st) => st.items.some((id) => changedIds.has(id) || (itemLayers.get(id) ?? []).some(selected))).length;
+  const inView = (st: (typeof steps)[number]): boolean =>
+    layers.kind === 'stack' || st.items.some((id) => changedIds.has(id) || (itemLayers.get(id) ?? []).some(selected));
+  // The steps the reader walks: those in the layer view, in the selected reading order. Every step number on a screen counts in this list.
+  const viewList = orderStepIndices(steps.map((st, i) => ({ id: st.id, i })).filter(({ i }) => inView(steps[i]!)), stepOrder).map((x) => x.i);
+  const viewSteps = viewList.length;
+  const numOf = new Map(viewList.map((i, n) => [i, n + 1]));
   const stepViews = s.stepsView();
   const stepTitles = new Map(stepViews.map((v) => [v.id, v.title]));
   const stepByKey = new Map(stepViews.map((v) => [v.key, v.id]));
@@ -226,6 +239,12 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
   const looseFiles = (dir: string): string[] =>
     [...allLive].filter((p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') === (dir === '.' ? '' : dir)).sort(byText);
 
+  /** Whether `id` is a function with a screen of its own (parse accepts it). */
+  const hasScreen = (id: string): boolean => {
+    const x = head.symbols.get(id) ?? (removed.has(id) ? base.symbols.get(id) : undefined);
+    return x !== undefined && allLive.has(x.path);
+  };
+
   const parse = (at: string): Node => {
     if (at === 'root' || at === 'dir:.') return { kind: 'root' };
     const body = at.slice(at.indexOf(':') + 1);
@@ -236,10 +255,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     if (at.startsWith('area:')) return liveAreas.some((a) => a.id === at) ? { kind: 'area', id: at } : (() => { throw unknown(); })();
     if (at.startsWith('files:')) return looseFiles(body).length > 0 ? { kind: 'files', dir: body } : (() => { throw unknown(); })();
     if (at.startsWith('file:')) return allLive.has(body) ? { kind: 'file', path: body } : (() => { throw unknown(); })();
-    if (at.startsWith('sym:')) {
-      const x = head.symbols.get(at) ?? (removed.has(at) ? base.symbols.get(at) : undefined);
-      return x && allLive.has(x.path) ? { kind: 'sym', id: at } : (() => { throw unknown(); })();
-    }
+    if (at.startsWith('sym:')) return hasScreen(at) ? { kind: 'sym', id: at } : (() => { throw unknown(); })();
     throw unknown();
   };
   const idOf = (n: Node): string =>
@@ -337,8 +353,25 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     return { paths: new Set(layout(n).ents.flatMap((e) => e.paths)) };
   };
 
+  /** The one changed card that opening `node` leads straight into, when there is just that one (and it is not a function). */
+  const soleCard = (node: Node): Ent | null => {
+    if (node.kind === 'sym' || node.kind === 'file') return null;
+    const { cards } = layout(node);
+    return cards.length === 1 && cards[0]!.kind !== 'symbol' ? cards[0]! : null;
+  };
+  /** A screen with one changed card is never shown: the reader lands on the next level (the crumbs keep the skipped ones). */
+  const descend = (node: Node): Node => {
+    for (let guard = 0; guard < 64; guard++) {
+      const only = soleCard(node);
+      if (only === null) return node;
+      node = nodeOfEnt(only);
+    }
+    return node;
+  };
+
   const crumbs = (target: Node): Crumb[] => {
     const out: Crumb[] = [{ id: 'root', label: ROOT_LABEL }];
+    if (soleCard({ kind: 'root' }) !== null) out[0]!.skipped = true;
     if (target.kind === 'root') return out;
     const want = pathsOfNode(target);
     const at = idOf(target);
@@ -348,9 +381,11 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       const next = [...l.cards, ...l.unchanged].find((e) => e.id === at)
         ?? [...l.cards, ...l.unchanged].find((e) => (e.sym !== undefined ? e.sym === want.sym : [...want.paths].every((p) => e.pathSet.has(p))));
       if (!next) break;
-      out.push({ id: next.id, label: next.kind === 'files' ? 'files' : next.label });
+      const crumb: Crumb = { id: next.id, label: next.kind === 'files' ? 'files' : next.label };
+      out.push(crumb);
       if (next.id === at || next.kind === 'symbol') return out;
       node = nodeOfEnt(next);
+      if (soleCard(node) !== null) crumb.skipped = true;
     }
     out.push({ id: at, label: at.startsWith('sym:') ? symLabel(at) : at.startsWith('files:') ? 'files' : at.startsWith('file:') ? last(at) : `${last(at)}/` });
     return out;
@@ -365,7 +400,8 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
       ...(e.kind === 'files' ? { desc: { text: `in ${e.path === '' ? '.' : e.path}/`, stale: false } } : d ? { desc: { text: d.text, stale: d.stale } } : {}),
       tone: st.tone, changes: st.changes, steps: st.steps.size, layers: st.layers,
       ...(risk !== undefined ? { risk } : {}), drill: true,
-      ...(e.sym !== undefined ? { path: e.paths[0]! } : {}), ...extra,
+      // Where the card sits (the folder, area folder or file; '' = loose top-level files), so highlighting can match by path.
+      path: e.sym !== undefined ? e.paths[0]! : e.path, ...extra,
     };
   };
 
@@ -434,6 +470,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     const pathIdx = new Map<string, number>();
     shown.forEach((e, i) => { if (e.sym !== undefined) symIdx.set(e.sym, i); else for (const p of e.paths) pathIdx.set(p, i); });
     const acc = new Map<string, ScreenStub>();
+    const targets = new Map<string, Set<string | undefined>>(); // per stub: the functions it points at
     for (const edges of head.out.values()) {
       for (const e of edges) {
         if (e.kind !== 'calls' && e.kind !== 'references' && e.kind !== 'imports') continue;
@@ -451,7 +488,13 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
         const cur = acc.get(k);
         if (cur) cur.count++;
         else acc.set(k, { from: shown[i]!.id, to: t.id, label: t.label, count: 1 });
+        (targets.get(k) ?? targets.set(k, new Set()).get(k)!).add(b.sym);
       }
+    }
+    // A stub that points at a single function goes straight to that function's screen.
+    for (const [k, st] of acc) {
+      const only = [...targets.get(k)!];
+      if (only.length === 1 && only[0] !== undefined && hasScreen(only[0])) { st.to = only[0]; st.label = symLabel(only[0]); }
     }
     return [...acc.values()].sort((x, y) => y.count - x.count || byText(x.from, y.from) || byText(x.to, y.to)).slice(0, MAX_STUBS);
   };
@@ -469,7 +512,13 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     }
   };
 
-  const titleOf = (node: Node): string | null => s.describe(node.kind === 'root' ? 'dir:.' : idOf(node))?.text ?? null;
+  const stackTitle = (): string | null => {
+    const ls = analysis.report.layers;
+    const top = ls.at(-1)?.branch;
+    return top ? `${top} · ${ls.length} ${ls.length === 1 ? 'PR' : 'PRs'}` : null;
+  };
+  const titleOf = (node: Node): string | null =>
+    s.describe(node.kind === 'root' ? 'dir:.' : idOf(node))?.text ?? (node.kind === 'root' ? stackTitle() : null);
 
   async function cardsScreen(node: Exclude<Node, { kind: 'sym' }>, pageIn: number): Promise<CardsScreen> {
     const L = layout(node);
@@ -492,11 +541,11 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     // The card where reading starts: the first step whose first item is on this screen.
     let startEnt: Ent | undefined;
     let startStep = 0;
-    for (let i = 0; i < steps.length && !startEnt; i++) {
+    for (const i of viewList) {
       const item = steps[i]!.items[0];
       if (item === undefined) continue;
       startEnt = L.cards.find((e) => holds(e, item));
-      startStep = i + 1;
+      if (startEnt) { startStep = numOf.get(i)!; break; }
     }
 
     const cards = shown.map((e) => cardOf(e, { ...(diffs.get(e.id) ?? {}), ...(e === startEnt ? { start: true } : {}) }));
@@ -534,7 +583,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     const changedFirst = (a: Ent, b: Ent): number => Number(isChanged(b)) - Number(isChanged(a));
     const neighbours = (edges: { src: string; dst: string; kind: string }[], end: 'src' | 'dst'): Ent[] => {
       const ids = new Set<string>();
-      for (const e of edges) if ((e.kind === 'calls' || e.kind === 'references') && e[end] !== id && g.symbols.has(e[end])) ids.add(e[end]);
+      for (const e of edges) if ((e.kind === 'calls' || e.kind === 'references') && e[end] !== id && hasScreen(e[end])) ids.add(e[end]);
       return [...ids].map(symEnt).sort((a, b) => changedFirst(a, b) || byText(a.label, b.label) || byText(a.id, b.id));
     };
     const allCallers = neighbours(g.in.get(id) ?? [], 'src');
@@ -550,17 +599,17 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     const d = changedIds.has(id) ? await diffCounts(id) : null;
     const st = stats(self);
     const sym = (head.symbols.get(id) ?? base.symbols.get(id))!;
-    const own = [...(symSteps.get(id) ?? [])].sort((a, b) => a - b).map((i) => ({ step: steps[i]!, i }));
+    const own = [...(symSteps.get(id) ?? [])].filter((i) => numOf.has(i)).sort((a, b) => numOf.get(a)! - numOf.get(b)!).map((i) => ({ step: steps[i]!, n: numOf.get(i)! }));
     // A range belongs to this symbol only when the step holds nothing else.
     const ranged = own.filter(({ step }) => step.range && step.items.length === 1).sort((a, b) => a.step.range!.startLine - b.step.range!.startLine);
     const letter = (i: number): string => (i < 26 ? String.fromCharCode(97 + i) : String(i + 1));
     const parts: Part[] = ranged.length > 0
-      ? ranged.map(({ step, i }, j) => ({
-        stepId: step.id, n: `${i + 1}${letter(j)}`, title: stepTitles.get(step.id) ?? null, lines: step.lines,
+      ? ranged.map(({ step, n }, j) => ({
+        stepId: step.id, n: `${n}${letter(j)}`, title: stepTitles.get(step.id) ?? null, lines: step.lines,
         range: { start: step.range!.startLine, end: step.range!.endLine },
       }))
       : [{
-        stepId: own[0]?.step.id ?? null, n: own[0] ? String(own[0].i + 1) : '', title: own[0] ? stepTitles.get(own[0].step.id) ?? null : null,
+        stepId: own[0]?.step.id ?? null, n: own[0] ? String(own[0].n) : '', title: own[0] ? stepTitles.get(own[0].step.id) ?? null : null,
         lines: sym.endLine - sym.startLine + 1, range: null,
       }];
 
@@ -569,7 +618,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     else {
       const lines = d ? `${d.plus} added, ${d.minus} removed, ` : '';
       text = `${lines}in ${plural(st.steps.size, 'step', 'steps')}.`;
-      if (own[0]) text += ` Start with step ${own[0].i + 1}.`;
+      if (own[0]) text += ` Start with step ${own[0].n}.`;
     }
     return {
       kind: 'focus', at: id, crumbs: crumbs(node), headline: { title: titleOf(node), text },
@@ -605,7 +654,7 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
   };
 
   return {
-    parse,
+    parse, descend,
     cardsScreen, focusScreen,
     stepTarget: (stepId: string): StepTarget => {
       const id = stepByKey.get(stepId) ?? stepId;
@@ -618,9 +667,9 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
 }
 
 /** The screen at `at` (`root`, `dir:`, `area:`, `file:` or `sym:` id). Throws Error('unknown screen') for ids that do not exist. */
-export async function buildScreen(s: ReviewSession, at: string, opts: { layers: LayerMode; page?: number }): Promise<Screen> {
-  const m = makeModel(s, opts.layers);
-  const node = m.parse(at);
+export async function buildScreen(s: ReviewSession, at: string, opts: { layers: LayerMode; page?: number; stepOrder?: string[] | null }): Promise<Screen> {
+  const m = makeModel(s, opts.layers, opts.stepOrder ?? null);
+  const node = m.descend(m.parse(at));
   return node.kind === 'sym' ? m.focusScreen(node) : m.cardsScreen(node, opts.page ?? 0);
 }
 

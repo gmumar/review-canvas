@@ -190,7 +190,10 @@ export function registerApi(): void {
     const at = ctx.url.searchParams.get('at') ?? 'root';
     const page = Number(ctx.url.searchParams.get('page') ?? '0');
     if (!Number.isInteger(page) || page < 0) throw new HttpError(400, `bad page: ${ctx.url.searchParams.get('page')}`);
-    try { return await buildScreen(ctx.session, at, { layers: parseLayers(ctx.url.searchParams.get('layers')), page }); } catch (err) {
+    const order = ctx.url.searchParams.get('order') ?? 'steps';
+    if (!ORDERS.includes(order as ReadingOrder)) throw new HttpError(400, `bad order: ${order}`);
+    const stepOrder = order === 'steps' ? null : reading(ctx.session, order as ReadingOrder).map((r) => r.step);
+    try { return await buildScreen(ctx.session, at, { layers: parseLayers(ctx.url.searchParams.get('layers')), page, stepOrder }); } catch (err) {
       if (err instanceof Error && err.message === 'unknown screen') throw notFound(at);
       throw err;
     }

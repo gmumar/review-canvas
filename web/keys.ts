@@ -5,7 +5,7 @@ export function shouldHandleKey(target: { tagName?: string; isContentEditable?: 
   return !(t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || target.isContentEditable === true);
 }
 
-/** What Esc closes: an open detail drawer, then an open rail drawer, then the screen goes up a level. */
-export function escAction(s: { detail: boolean; rail: boolean; canGoUp: boolean }): 'drawer' | 'rail' | 'up' | null {
-  return s.detail ? 'drawer' : s.rail ? 'rail' : s.canGoUp ? 'up' : null;
+/** What Esc does: close an open detail drawer, then an open rail drawer, then go back a page, then up a level. */
+export function escAction(s: { detail: boolean; rail: boolean; page: number; canGoUp: boolean }): 'drawer' | 'rail' | 'page' | 'up' | null {
+  return s.detail ? 'drawer' : s.rail ? 'rail' : s.page > 0 ? 'page' : s.canGoUp ? 'up' : null;
 }

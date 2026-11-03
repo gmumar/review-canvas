@@ -8,6 +8,8 @@ export interface FlowViewProps {
   dir: 'forward' | 'backward';
   /** Opens a function's focus screen. */
   onOpen: (id: string) => void;
+  /** Changes when annotations change (agent notes), so the trace is fetched again. */
+  rev?: number;
 }
 
 type View = 'after' | 'before';
@@ -17,21 +19,21 @@ const Arrow = ({ ai, left }: { ai?: boolean; left?: boolean }) => (
   <span className={`fl-arrow${ai ? ' ai' : ''}${left ? ' back' : ''}`} aria-hidden="true"><span className="fl-line" /><svg width="8" height="10" viewBox="0 0 8 10" fill="currentColor"><path d="M0 0 8 5 0 10z" /></svg></span>
 );
 
-export function FlowView({ start, dir, onOpen }: FlowViewProps) {
+export function FlowView({ start, dir, onOpen, rev = 0 }: FlowViewProps) {
   const [cmp, setCmp] = useState<{ key: string; data: TraceCompareDto } | { key: string; error: string } | null>(null);
   // The chosen version belongs to one trace; a new start or direction goes back to the default.
   const [picked, setPicked] = useState<{ key: string; view: View } | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const key = `${start}|${dir}`;
+  useEffect(() => { setOpen(new Set()); }, [key]);
   useEffect(() => {
     let alive = true;
-    setOpen(new Set());
     getTrace(start, dir, true).then(
       (data) => { if (alive) setCmp({ key, data }); },
       (e: unknown) => { if (alive) setCmp({ key, error: e instanceof Error ? e.message : String(e) }); },
     );
     return () => { alive = false; };
-  }, [key, start, dir]);
+  }, [key, start, dir, rev]);
 
   const ready = cmp !== null && cmp.key === key ? cmp : null;
   const data = ready !== null && 'data' in ready ? ready.data : null;

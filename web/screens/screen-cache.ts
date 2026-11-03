@@ -12,7 +12,8 @@ export interface ScreenCache {
   isStale(key: string): boolean;
 }
 
-export const screenKey = (at: string, layers: string, page: number): string => `${at}|${layers}|${page}`;
+/** The screens differ by layer view and by reading order (step numbers on them follow it). */
+export const screenKey = (at: string, layers: string, page: number, order = 'steps'): string => `${at}|${layers}|${page}${order === 'steps' ? '' : `|${order}`}`;
 
 /** A small LRU of fetched screens with their layouts. A `get` counts as a use. */
 export function createScreenCache(max = 30): ScreenCache {

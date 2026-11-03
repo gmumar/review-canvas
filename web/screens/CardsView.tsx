@@ -3,6 +3,7 @@ import { Background, Handle, MarkerType, Position, ReactFlow, type Edge, type No
 import '@xyflow/react/dist/style.css';
 import type { Card, CardsScreen } from '../api.ts';
 import { CARD_W, cardHeight, pairLabel, pairLinks, plural, type CardsLayout } from './cards-layout.ts';
+import { cardLit } from './card-lit.ts';
 import { compactPrs } from './pills.ts';
 
 export interface CardsViewProps {
@@ -38,21 +39,6 @@ export function parseMore(id: string): { at: string; page: number } | null {
   const i = id.lastIndexOf(':');
   const page = Number(id.slice(i + 1));
   return i > 5 && Number.isSafeInteger(page) && page >= 0 ? { at: id.slice(5, i), page } : null;
-}
-
-/** A card is lit when its id is lit, or a lit item lives inside the path the card stands for. */
-export function cardLit(card: Card, lit: Set<string> | null): boolean {
-  if (lit === null || card.kind === 'more') return true;
-  if (lit.has(card.id)) return true;
-  const base = card.path?.replace(/\/$/, '');
-  if (base === undefined || base === '') return false;
-  for (const id of lit) {
-    const rest = id.replace(/^[a-z]+:/, '');
-    const hash = rest.indexOf('#');
-    const p = hash < 0 ? rest : rest.slice(0, hash);
-    if (p === base || p.startsWith(`${base}/`)) return true;
-  }
-  return false;
 }
 
 function CardBody({ card }: { card: Card }) {
@@ -97,6 +83,8 @@ const nodeTypes = { card: memo(CardNodeImpl), stub: memo(StubNodeImpl) };
 
 export function CardsView({ screen, layout, lit, onOpen, onStub, layersKey = '' }: CardsViewProps) {
   const [showUnchanged, setShowUnchanged] = useState(false);
+  // A screen with nothing changed on it (a call into unchanged code) shows its unchanged cards at once.
+  const unchangedShown = showUnchanged || (screen.cards.length === 0 && screen.unchanged.length > 0);
   const { nodes, edges } = useMemo(() => {
     const nodes: Node[] = screen.cards.flatMap((card) => {
       const b = layout.pos.get(card.id);
@@ -148,15 +136,15 @@ export function CardsView({ screen, layout, lit, onOpen, onStub, layersKey = '' 
           <Background gap={28} size={1} color="#232838" />
         </ReactFlow>
       </div>
-      {showUnchanged && screen.unchanged.length > 0 && (
+      {unchangedShown && screen.unchanged.length > 0 && (
         <div className="unchanged-row" aria-label="Unchanged">
-          {screen.unchanged.map((c) => <div key={c.id} className="cd static" style={{ opacity: FADED }}><CardBody card={{ ...c, drill: false }} /></div>)}
+          {screen.unchanged.map((c) => <button key={c.id} className="cd unchanged nodrag nopan" style={{ opacity: FADED }} onClick={() => onOpen(c.id)}><CardBody card={c} /></button>)}
         </div>
       )}
       <div className="cards-foot">
         {screen.unchanged.length > 0 && (
-          <button className="chip-unchanged" aria-expanded={showUnchanged} onClick={() => setShowUnchanged((v) => !v)}>
-            {showUnchanged ? 'Hide' : '+'} {screen.unchanged.length} unchanged
+          <button className="chip-unchanged" aria-expanded={unchangedShown} onClick={() => setShowUnchanged(!unchangedShown)}>
+            {unchangedShown ? 'Hide' : '+'} {screen.unchanged.length} unchanged
           </button>
         )}
         {screen.page.total > 1 && <span className="page-n">Page {screen.page.index + 1} of {screen.page.total}</span>}
