@@ -19,3 +19,8 @@ export function dots(nav: StepNav, max = 12): ('done' | 'current' | 'todo')[] {
     return nav.index >= lo && nav.index <= hi ? 'current' : hi < nav.index ? 'done' : 'todo';
   });
 }
+
+/** Where a step takes the canvas: its screen and page, and the items it lights (null when it lights none). */
+export function stepTarget(st: { at: string; page: number; lit: string[] }): { at: string; page: number; lit: Set<string> | null } {
+  return { at: st.at, page: st.page, lit: st.lit.length > 0 ? new Set(st.lit) : null };
+}

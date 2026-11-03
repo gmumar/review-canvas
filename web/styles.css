@@ -30,8 +30,13 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .topbar .grow, .grow { flex-grow: 1; }
 .logo { width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; flex: none; }
 .brand { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
-.crumbs { display: flex; align-items: center; gap: 4px; font-size: 14px; min-width: 0; }
-.crumb-item { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.crumbs { display: flex; align-items: center; gap: 4px; font-size: 14px; min-width: 0; flex: 0 1 auto; white-space: nowrap; }
+.crumb-item { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 0 auto; }
+.crumb-item:has(.mid) { flex: 0 1 auto; }
+.crumb.mid { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb-cur { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand { white-space: nowrap; }
+.pr-select { height: 36px; padding: 0 28px 0 12px; border-radius: 10px; border: 1px solid var(--border-2); background: var(--card); color: var(--text); font-size: 13px; }
 .crumb-sep { color: var(--edge); display: flex; align-items: center; }
 .crumb { border: 0; background: transparent; color: var(--muted); padding: 6px 8px; border-radius: 8px; cursor: pointer; min-height: 32px; }
 .crumb:hover { background: var(--card); color: var(--text); }
@@ -39,7 +44,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .seg { display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--card); }
 .seg button { border: 0; padding: 6px 12px; border-radius: 8px; font-size: 13px; background: transparent; color: var(--muted); cursor: pointer; }
 .seg button[aria-pressed="true"] { font-weight: 600; background: var(--card-2); color: var(--text); }
-.start { border: 0; height: 44px; padding: 0 18px 0 20px; border-radius: var(--r-btn); background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 6px 20px rgba(147, 162, 255, 0.25); }
+.start { white-space: nowrap; flex: none; border: 0; height: 44px; padding: 0 18px 0 20px; border-radius: var(--r-btn); background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 10px; cursor: pointer; box-shadow: 0 6px 20px rgba(147, 162, 255, 0.25); }
 .start:disabled { opacity: 0.5; cursor: default; }
 .start-n { font-weight: 500; opacity: 0.85; }
 .stepbar { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--border); }
@@ -211,7 +216,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .err-actions { display: flex; gap: 12px; }
 
 /* Focus screen */
-.fc { flex: 1; min-height: 0; overflow: auto; padding: 28px 36px; display: flex; flex-direction: column; gap: 24px; }
+.fc { flex: 1; min-height: 0; overflow: auto; padding: 28px 36px; display: flex; flex-direction: column; gap: 24px; overflow-y: auto; }
+.fc > * { flex: none; }
 .fc-headline { margin: 0; font-size: 15px; color: var(--muted); max-width: 560px; line-height: 1.5; }
 .fc-headline strong { color: var(--text); font-weight: 600; }
 .fc-row { display: flex; align-items: flex-start; gap: 0; }
@@ -236,7 +242,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .fc-part { display: flex; align-items: center; gap: 10px; border-radius: var(--r-small); border: 1px solid var(--border); background: transparent; padding: 8px 10px; min-height: 44px; color: var(--text); cursor: pointer; text-align: left; }
 .fc-part:hover { background: var(--accent-soft); border-color: #4C57A8; }
 .fc-part-n { font-size: 12px; font-weight: 700; color: var(--accent); min-width: 22px; }
-.fc-part-t { font-size: 13px; flex-grow: 1; }
+.fc-part-t { font-size: 13px; flex-grow: 1; display: flex; flex-direction: column; }
+.fc-part-step { font-size: 11px; color: var(--muted); }
 .fc-part-l { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .fc-trace { display: flex; flex-wrap: wrap; gap: 8px; }
 .fc-trace .fc-details { flex: 1 1 100%; }

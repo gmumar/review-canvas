@@ -5,10 +5,10 @@ import { compactPrs } from './pills.ts';
 
 export interface FocusViewProps {
   screen: FocusScreen;
-  /** Items to light (others fade), or null for none. */
+  /** Items to light, or null for none. Siblings outside it fade; the callers and callees never do. */
   lit: Set<string> | null;
   onOpen: (id: string) => void;
-  onPart: (part: Part) => void;
+  onPart: (part: Part, number: number) => void;
   /** Opens the detail drawer for the whole function. */
   onDetails: () => void;
   onTrace: (dir: 'forward' | 'backward') => void;
@@ -16,6 +16,9 @@ export interface FocusViewProps {
 
 const FADED = 0.38;
 const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+/** The step a part belongs to: the digits of its `n` (`3b` is step 3). */
+const stepOf = (p: Part): string | null => /^\d+/.exec(p.n)?.[0] ?? null;
 
 const Arrow = () => (
   <div className="fc-arrow" aria-hidden="true"><div className="fc-arrow-line" /><svg width="8" height="10" viewBox="0 0 8 10" fill="currentColor"><path d="M0 0 8 5 0 10z" /></svg></div>
@@ -30,13 +33,13 @@ function sub(card: Card, ai: boolean): string {
   return prs.length > 0 ? `${file} · changed in ${prs.join(', ')}` : `${file} · changed`;
 }
 
-function Column({ title, cards, more, ai, lit, onOpen }: { title: string; cards: Card[]; more: number; ai: Set<string>; lit: Set<string> | null; onOpen: (id: string) => void }) {
+function Column({ title, cards, more, ai, onOpen }: { title: string; cards: Card[]; more: number; ai: Set<string>; onOpen: (id: string) => void }) {
   return (
     <div className="fc-col">
       <h2 className="fc-h">{title}</h2>
       {cards.length === 0 && <span className="fc-none">None</span>}
       {cards.map((c) => (
-        <button key={c.id} className={`fc-card${ai.has(c.id) ? ' ai' : ''}`} style={{ opacity: lit === null || lit.has(c.id) ? 1 : FADED }} onClick={() => onOpen(c.id)}>
+        <button key={c.id} className={`fc-card${ai.has(c.id) ? ' ai' : ''}`} onClick={() => onOpen(c.id)}>
           <span className="fc-name">{c.label}</span>
           <span className="fc-sub">{sub(c, ai.has(c.id))}</span>
         </button>
@@ -63,7 +66,7 @@ export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: F
     <section className="fc" aria-label={`Inside ${focus.label}`}>
       {screen.headline.text !== '' && <p className="fc-headline">{screen.headline.title !== null && <strong>{screen.headline.title}: </strong>}{screen.headline.text}</p>}
       <div className="fc-row">
-        <Column title="Called by" cards={screen.callers} more={screen.moreCallers} ai={ai} lit={lit} onOpen={onOpen} />
+        <Column title="Called by" cards={screen.callers} more={screen.moreCallers} ai={ai} onOpen={onOpen} />
         <Arrow />
         <div className="fc-focus">
           <div className="fc-focus-head">
@@ -77,10 +80,10 @@ export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: F
           {parts.length > 0 && <>
             <h2 className="fc-h">Read it in {plural(parts.length, 'part')}</h2>
             <div className="fc-parts">
-              {parts.map((p) => (
-                <button key={p.n} className="fc-part" onClick={() => onPart(p)}>
-                  <span className="fc-part-n">{p.n}</span>
-                  <span className="fc-part-t">{p.title ?? `Part ${p.n}`}</span>
+              {parts.map((p, i) => (
+                <button key={p.n} className="fc-part" onClick={() => onPart(p, i + 1)}>
+                  <span className="fc-part-n">{i + 1}</span>
+                  <span className="fc-part-t">{p.title ?? `Part ${i + 1}`}{stepOf(p) !== null && <span className="fc-part-step">step {stepOf(p)}</span>}</span>
                   <span className="fc-part-l">{plural(p.lines, 'line')}</span>
                 </button>
               ))}
@@ -88,18 +91,18 @@ export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: F
           </>}
           <div className="fc-trace">
             <button className="fc-details" onClick={onDetails}>Details</button>
-            <button onClick={() => onTrace('forward')} aria-label="Trace forward">Trace →</button>
-            <button onClick={() => onTrace('backward')} aria-label="Trace backward">← Trace</button>
+            <button onClick={() => onTrace('forward')} aria-label="Trace → forward">Trace →</button>
+            <button onClick={() => onTrace('backward')} aria-label="← Trace backward">← Trace</button>
           </div>
         </div>
         <Arrow />
-        <Column title="Calls" cards={screen.callees} more={screen.moreCallees} ai={ai} lit={lit} onOpen={onOpen} />
+        <Column title="Calls" cards={screen.callees} more={screen.moreCallees} ai={ai} onOpen={onOpen} />
       </div>
       {screen.siblings.length > 0 && (
         <div className="fc-also">
           <h2 className="fc-h">Also in {file.slice(file.lastIndexOf('/') + 1)}</h2>
           <div className="fc-sibs">
-            {screen.siblings.map((c) => <button key={c.id} className="fc-sib" onClick={() => onOpen(c.id)}>{c.label}</button>)}
+            {screen.siblings.map((c) => <button key={c.id} className="fc-sib" style={{ opacity: lit === null || lit.has(c.id) ? 1 : FADED }} onClick={() => onOpen(c.id)}>{c.label}</button>)}
             {screen.moreSiblings > 0 && <span className="fc-more">+{screen.moreSiblings} more</span>}
           </div>
         </div>

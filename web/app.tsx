@@ -16,7 +16,7 @@ import { parentOf, useRoute } from './router.ts';
 import { Drawer } from './shell/Drawer.tsx';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
 import { RailDrawer, stepTitle } from './shell/RailDrawer.tsx';
-import { move, startNav, type StepNav } from './steps/step-nav.ts';
+import { move, startNav, stepTarget, type StepNav } from './steps/step-nav.ts';
 import { orderSteps, readSeen, stepsInView, writeSeen } from './steps/step-state.ts';
 import { TopBar } from './shell/TopBar.tsx';
 
@@ -37,6 +37,8 @@ export function App() {
   const [nav, setNav] = useState<StepNav | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [groups, setGroups] = useState<GroupsDto | null>(null);
+  const [groupsFor, setGroupsFor] = useState<string | null>(null); // the layers `groups` was fetched for
+  const restart = useRef(false); // a layer change in step mode waits for the new step list
   const [reading, setReading] = useState<ReadingDto | null>(null);
   const [seen, setSeen] = useState<Set<string>>(new Set());
   const [lit, setLit] = useState<Set<string> | null>(null);
@@ -89,11 +91,11 @@ export function App() {
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
   useEffect(() => {
     let alive = true;
-    getGroups(layers).then((g) => { if (alive) setGroups(g); }, () => { /* the step list stays as it was */ });
+    getGroups(layers).then((g) => { if (alive) { setGroups(g); setGroupsFor(layers); } }, () => { /* the step list stays as it was */ });
     return () => { alive = false; };
   }, [layers, refresh]);
-  // A different layer view is a different step list: the step bar restarts from step 1's position.
-  useEffect(() => { setNav((n) => (n === null ? n : { ...n, index: 0 })); }, [layers]);
+  // A different layer view is a different step list: once it arrives, step mode goes to its step 1, or ends.
+  useEffect(() => { if (nav !== null) restart.current = true; }, [layers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (order === 'steps') { setReading(null); return; }
     let alive = true;
@@ -117,8 +119,9 @@ export function App() {
   const goStep = useCallback((i: number) => {
     const st = viewSteps[i];
     if (!st) return;
-    go(st.at, st.page);
-    setLit(st.lit.length > 0 ? new Set(st.lit) : null);
+    const t = stepTarget(st);
+    go(t.at, t.page);
+    setLit(t.lit);
   }, [viewSteps, go]);
   const start = (): void => {
     const n = startNav(viewSteps);
@@ -136,6 +139,11 @@ export function App() {
     goStep(i);
   };
   const exitSteps = (): void => { setNav(null); setLit(null); };
+  useEffect(() => {
+    if (!restart.current || groupsFor !== layers) return;
+    restart.current = false;
+    if (viewSteps.length > 0) { setNav({ index: 0, total: viewSteps.length }); goStep(0); } else exitSteps();
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleSeen = (key: string): void => {
     if (!stack) return;
     const next = new Set(seen);
@@ -156,6 +164,7 @@ export function App() {
         if (act === 'drawer') setDetail(null);
         else if (act === 'rail') setRail(null);
         else if (act === 'up') { clearHighlight(); go(k.up!); }
+        else clearHighlight();
       } else if (k.nav) {
         if (e.key === 'ArrowRight') k.walk(1); else if (e.key === 'ArrowLeft') k.walk(-1);
       }
@@ -177,9 +186,9 @@ export function App() {
 
   const focus = shown?.screen.kind === 'focus' ? shown.screen.focus : null;
   const focusId = focus?.id ?? '';
-  const openPart = (p: Part): void => {
+  const openPart = (p: Part, number: number): void => {
     if (focus === null) return;
-    setDetail({ id: focus.id, title: p.title ?? focus.label, tag: p.n, ...(p.range ? { range: { startLine: p.range.start, endLine: p.range.end } } : {}) });
+    setDetail({ id: focus.id, title: p.title ?? focus.label, tag: String(number), ...(p.range ? { range: { startLine: p.range.start, endLine: p.range.end } } : {}) });
   };
   return (
     <div className="app">

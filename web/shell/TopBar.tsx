@@ -27,8 +27,17 @@ const Chevron = ({ dir = 'right' }: { dir?: 'left' | 'right' }) => (
   </svg>
 );
 
+/** With more PRs than this, the layer control is a select. */
+const COMPACT_AFTER = 4;
+
 export function TopBar(p: TopBarProps) {
   const last = p.crumbs.length - 1;
+  const pickLayer = (v: string): void => {
+    if (v === 'stack') { p.onLayers('stack'); return; }
+    const n = v.slice(v.indexOf(':') + 1);
+    p.onLayers(`one:${n}` as LayersParam);
+    p.onEarlier(v.startsWith('upto:'));
+  };
   return (
     <header className="topbar">
       <div className="logo" aria-hidden="true">
@@ -40,12 +49,19 @@ export function TopBar(p: TopBarProps) {
           <span key={c.id} className="crumb-item">
             {i > 0 && <span className="crumb-sep" aria-hidden="true">{p.stepBar === null ? <Chevron /> : '/'}</span>}
             {i === last
-              ? <span className="crumb-cur" aria-current="page">{c.label}</span>
-              : <button className="crumb" onClick={() => p.onCrumb(c.id)}>{c.label}</button>}
+              ? <span className="crumb-cur" aria-current="page" title={c.label}>{c.label}</span>
+              : <button className={`crumb${i > 0 ? ' mid' : ''}`} title={c.label} onClick={() => p.onCrumb(c.id)}>{c.label}</button>}
           </span>
         ))}
       </nav>
-      {p.stepBar === null && p.prs.length > 0 && (
+      {p.stepBar === null && p.prs.length > COMPACT_AFTER && (
+        <select className="pr-select" aria-label="Stack layer" value={p.layers} onChange={(e) => pickLayer(e.target.value)}>
+          <option value="stack">Whole stack</option>
+          {p.prs.map((index, i) => <option key={`o${index}`} value={`one:${index}`}>PR {i + 1}</option>)}
+          {p.prs.slice(1).map((index, i) => <option key={`u${index}`} value={`upto:${index}`}>Up to PR {i + 2}</option>)}
+        </select>
+      )}
+      {p.stepBar === null && p.prs.length > 0 && p.prs.length <= COMPACT_AFTER && (
         <div className="seg" role="group" aria-label="Stack layer">
           {p.prs.map((index, i) => {
             const id: LayersParam = `one:${index}`;
@@ -54,7 +70,7 @@ export function TopBar(p: TopBarProps) {
           <button aria-pressed={p.layers === 'stack'} onClick={() => p.onLayers('stack')}>Whole stack</button>
         </div>
       )}
-      {p.stepBar === null && p.layers !== 'stack' && p.layers !== `one:${p.prs[0]}` && p.layers !== `upto:${p.prs[0]}` && (
+      {p.stepBar === null && p.prs.length <= COMPACT_AFTER && p.layers !== 'stack' && p.layers !== `one:${p.prs[0]}` && p.layers !== `upto:${p.prs[0]}` && (
         <label className="earlier"><input type="checkbox" checked={p.earlier} onChange={(e) => p.onEarlier(e.target.checked)} /> include earlier PRs</label>
       )}
       <div className="grow" />
