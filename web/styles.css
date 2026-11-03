@@ -1,0 +1,91 @@
+:root {
+  --bg: #fafafa; --panel: #fff; --fg: #1d1d1f; --muted: #6b6b73; --line: #dcdce2; --accent: #2f6fed;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #16171a; --panel: #1e2024; --fg: #e8e8ec; --muted: #9a9aa3; --line: #34363c; --accent: #6b9bff; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+.app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.topbar .title { font-weight: 600; }
+.topbar label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+.body { display: grid; grid-template-columns: 300px 1fr 360px; min-height: 0; }
+.panel { background: var(--panel); overflow: auto; border-right: 1px solid var(--line); }
+.panel.right { border-right: 0; border-left: 1px solid var(--line); }
+.tabs { display: flex; border-bottom: 1px solid var(--line); }
+.tabs button { flex: 1; padding: 6px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.placeholder { padding: 12px; color: var(--muted); }
+.canvas { position: relative; min-width: 0; min-height: 0; }
+.error { padding: 24px; font-weight: 600; }
+
+/* Canvas */
+.canvas .react-flow { background: var(--bg); color: var(--fg); }
+.rc-node { position: relative; width: 100%; height: 100%; padding: 4px 8px 4px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font-size: 12px; overflow: hidden; }
+.rc-node.rc-compound { background: transparent; border-style: dashed; }
+.rc-node.rc-changed { border-color: var(--fg); }
+.rc-node.rc-selected { outline: 2px solid var(--accent); }
+.rc-band { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; }
+.rc-head { display: flex; align-items: center; gap: 6px; }
+.rc-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.rc-kind { color: var(--muted); font-size: 11px; }
+.rc-risk { width: 8px; height: 8px; border-radius: 50%; background: #d55e00; flex: none; }
+.rc-collapse { font-size: 11px; padding: 0 4px; cursor: pointer; }
+.rc-desc { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-desc.rc-missing { font-style: italic; }
+.rc-edge-label { position: absolute; pointer-events: none; font-size: 10px; padding: 0 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
+.rc-edge-label.rc-ai { color: var(--fg); border-style: dotted; }
+.rc-truncated { position: absolute; z-index: 5; top: 8px; left: 8px; padding: 4px 8px; background: var(--panel); border: 1px solid var(--line); }
+.react-flow__node { padding: 0; }
+.react-flow__handle { opacity: 0; }
+.rc-node-panel, .rc-spec { padding: 8px 12px; }
+.rc-node-panel h2 { margin: 0 0 4px; font-size: 16px; overflow-wrap: anywhere; }
+.rc-node-panel h3, .rc-spec h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.rc-meta { color: var(--muted); font-size: 12px; }
+.rc-missing { font-style: italic; color: var(--muted); }
+.rc-badge { font-size: 10px; font-weight: 700; padding: 0 4px; border: 1px dotted var(--fg); border-radius: 3px; }
+.rc-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.rc-chip { font-size: 11px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; }
+.rc-status-covered { border-color: #009e73; }
+.rc-status-not-touched { color: var(--muted); }
+.rc-status-possibly-contradicted { border-color: #d55e00; }
+.rc-question { margin-bottom: 6px; }
+.rc-node-panel textarea { width: 100%; min-height: 48px; margin-top: 6px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); }
+.rc-spec-list { list-style: none; margin: 0; padding: 0; }
+.rc-item { display: flex; gap: 6px; justify-content: space-between; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); cursor: pointer; padding: 2px 0; }
+.rc-item[aria-pressed="true"] { font-weight: 600; }
+.rc-hl { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.rc-ailink { font-size: 12px; padding-left: 8px; }
+.rc-link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 4px 0; }
+.rc-diff { font: 12px/1.4 ui-monospace, monospace; overflow-x: auto; }
+.rc-dl { display: flex; white-space: pre; }
+.rc-ln { width: 3.5ch; text-align: right; color: var(--muted); padding-right: 4px; flex: none; user-select: none; }
+.rc-sign { width: 2ch; flex: none; }
+.rc-add { background: rgba(0, 158, 115, 0.18); }
+.rc-del { background: rgba(213, 94, 0, 0.18); }
+.hljs-keyword, .hljs-built_in, .hljs-type { color: #7a3fb5; }
+.hljs-string, .hljs-regexp { color: #0a7d4e; }
+.hljs-comment { color: var(--muted); font-style: italic; }
+.hljs-number, .hljs-literal { color: #b25a00; }
+.hljs-title, .hljs-function { color: var(--accent); }
+
+.rc-flow, .rc-paths { padding: 8px 12px; }
+.rc-flow h3, .rc-paths h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.rc-flow-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rc-flow-buttons button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.rc-gaps { padding-left: 16px; }
+.rc-gap-link { color: #cf222e; }
+.rc-path { text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.rc-ov-removed .rc-node { border: 1px dashed #cf222e; }
+.rc-ov-added .rc-node { border: 1px solid #1a7f37; }
+.rc-ov-same .rc-node { border-color: var(--line); }
+.rc-ov-removed-key { color: #cf222e; }
+.rc-ov-added-key { color: #1a7f37; }
+.rc-live { font-size: 12px; color: var(--muted); }
+.rc-live.on { color: #2a9d4b; }
+.rc-stepbar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }
+.rc-steps, .rc-groups, .rc-reading { padding: 8px 12px; }
+.rc-group.rc-picked, .rc-link.rc-picked { outline: 2px solid var(--accent); }

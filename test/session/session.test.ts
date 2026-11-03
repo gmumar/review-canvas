@@ -74,7 +74,9 @@ test('a contradicts spec-link marks the item possibly-contradicted', async () =>
   const view = s.specView()!;
   expect(view.status[item.id]).toBe('possibly-contradicted');
   const link = view.links.find(l => 'annotationId' in l)!;
-  expect(link).toMatchObject({ trust: 'ai', via: 'symbol', relation: 'contradicts', item: item.id });
+  expect(link).toMatchObject({ trust: 'ai', via: 'symbol', relation: 'contradicts', item: item.id, status: 'active' });
+  await s.review((link as { annotationId: number }).annotationId, 'accepted');
+  expect(s.specView()!.links.find(l => 'annotationId' in l)).toMatchObject({ status: 'accepted' });
 }, 60000);
 
 test('an implements spec-link removes the node from notInSpec', async () => {
@@ -139,4 +141,26 @@ test('the store is keyed on the git toplevel, not the given subfolder', async ()
   const b = await openSession({ repoDir: r.dir, top: 'feat-3', fetch: false, gh: offlineGh });
   cleanups.push(async () => { a.close(); b.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
   expect(await fs.readdir(path.join(tmp, 'home'))).toHaveLength(1);
+}, 60000);
+
+test('select emits selection; review emits annotation; annotationsFor reports stale', async () => {
+  const session = await setup();
+  const seen: string[] = [];
+  session.events.on('selection', () => seen.push('selection'));
+  session.events.on('annotation', () => seen.push('annotation'));
+  session.select([TWO]);
+  expect(session.selection).toEqual({ nodes: [TWO] });
+  expect(seen).toEqual(['selection']);
+  const v = await session.write({
+    kind: 'description', target: TWO, text: 'adds two', data: {}, citations: [{ node: TWO }],
+  } as never);
+  expect(v.ok).toBe(true);
+  const id = v.annotation!.id;
+  seen.length = 0;
+  session.review(id, 'accepted');
+  expect(seen).toEqual(['annotation']);
+  const list = session.annotationsFor(TWO);
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({ kind: 'description', text: 'adds two', stale: false, status: 'accepted' });
+  expect(session.events.getMaxListeners()).toBe(100);
 }, 60000);

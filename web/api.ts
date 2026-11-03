@@ -1,0 +1,104 @@
+import type { AnnotationKind, Annotation, Question } from '../src/annotations/store.ts';
+import type { ChangeGroup } from '../src/analysis/groups.ts';
+import type { ReadingStep } from '../src/analysis/reading.ts';
+import type { ReviewStep } from '../src/analysis/steps.ts';
+import type { RiskSignal } from '../src/analysis/risk.ts';
+import type { EntryPath } from '../src/analysis/entries.ts';
+import type { FlowDiff } from '../src/flow/compare.ts';
+import type { FlowPath, Gap } from '../src/flow/trace.ts';
+import type { Trust } from '../src/graph/types.ts';
+import type { SpecItem } from '../src/spec/parse.ts';
+import type { SpecLink } from '../src/spec/link.ts';
+import type { AiSpecLink, SpecStatus } from '../src/session/session.ts';
+import type { SymbolDiff } from '../src/view/diff.ts';
+import type { GraphView, ViewEdge, ViewNode } from '../src/view/graph-view.ts';
+
+export type { Annotation, AnnotationKind, Question, GraphView, ViewNode, ViewEdge, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
+
+export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
+/** `layers` query value: the whole stack, one layer, or layers up to and including one. */
+export type LayersParam = 'stack' | `one:${number}` | `upto:${number}`;
+
+export interface StackDto {
+  base: { branch: string; sha: string };
+  head: string;
+  source: string;
+  notes: string[];
+  layers: { index: number; branch: string; pr: { number: number; title: string; url: string } | null; changes: Record<string, number> }[];
+  steps: number;
+}
+export interface NodeDto {
+  id: string;
+  at: 'head' | 'base';
+  tone: 'changed' | 'neighbour' | 'faded';
+  facts: { kind: string; name?: string; qualifiedName?: string; path?: string; startLine?: number; endLine?: number };
+  descriptions: (Annotation & { stale: boolean })[];
+  risks: RiskSignal[];
+  testedBy: string[];
+  spec: (SpecLink | AiSpecLink)[];
+  groups: { key: string; id: string; title: string | null }[];
+  steps: { key: string; id: string; title: string | null }[];
+  questions: (Question & { answer: Annotation | null })[];
+}
+export type SpecViewDto =
+  | { items: SpecItem[]; links: (SpecLink | AiSpecLink)[]; status: Record<string, SpecStatus>; notInSpec: string[] }
+  | { spec: null };
+export type GroupDto = ChangeGroup & { key: string; title: string | null; stale: boolean };
+export type StepDto = ReviewStep & { key: string; title: string | null; after: string | null };
+export interface GroupsDto { groups: GroupDto[]; steps: StepDto[] }
+export type ReadingStepDto = ReadingStep & { narration: Annotation | null };
+export interface ReadingDto { order: ReadingOrder; steps: ReadingStepDto[] }
+export type FlowPathDto = Omit<FlowPath, 'gaps'> & { gaps: (Gap & { key: string; filled: { to: string; annotationId: number } | null })[] };
+export interface TraceCompareDto { before: FlowPathDto; after: FlowPathDto; diff: FlowDiff }
+export interface PathsDto { id: string; paths: EntryPath[] }
+export interface TestsDto { id: string; tests: string[]; trust: Trust }
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+/** The bearer token, injected by the server as <meta name="rc-token">. */
+export function token(): string {
+  return document.querySelector('meta[name="rc-token"]')?.getAttribute('content') ?? '';
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${token()}`);
+  if (init.body !== undefined && !headers.has('content-type')) headers.set('content-type', 'application/json');
+  const res = await fetch(path, { ...init, headers });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = ((await res.json()) as { error?: string }).error ?? msg; } catch { /* keep statusText */ }
+    throw new ApiError(res.status, msg);
+  }
+  return (await res.json()) as T;
+}
+
+const enc = encodeURIComponent;
+const post = <T>(path: string, body: unknown): Promise<T> => api<T>(path, { method: 'POST', body: JSON.stringify(body) });
+
+export const getStack = (): Promise<StackDto> => api('/api/stack');
+export const getView = (opts: { expand?: string[]; layers?: LayersParam } = {}): Promise<GraphView> => {
+  const q = new URLSearchParams();
+  if (opts.expand?.length) q.set('expand', opts.expand.join(','));
+  if (opts.layers && opts.layers !== 'stack') q.set('layers', opts.layers);
+  const s = q.toString();
+  return api(`/api/view${s ? `?${s}` : ''}`);
+};
+export const getNode = (id: string): Promise<NodeDto> => api(`/api/node/${enc(id)}`);
+export const getDiff = (id: string): Promise<SymbolDiff> => api(`/api/diff/${enc(id)}`);
+export const getSpec = (): Promise<SpecViewDto> => api('/api/spec');
+export const getGroups = (): Promise<GroupsDto> => api('/api/groups');
+export const getReading = (order: ReadingOrder = 'steps'): Promise<ReadingDto> => api(`/api/reading?order=${enc(order)}`);
+export function getTrace(id: string, dir: 'forward' | 'backward', before: true): Promise<TraceCompareDto>;
+export function getTrace(id: string, dir: 'forward' | 'backward', before?: false): Promise<FlowPathDto>;
+export function getTrace(id: string, dir: 'forward' | 'backward', before = false): Promise<FlowPathDto | TraceCompareDto> {
+  return api(`/api/trace?id=${enc(id)}&dir=${dir}${before ? '&before=1' : ''}`);
+}
+export const getPaths = (id: string): Promise<PathsDto> => api(`/api/paths/${enc(id)}`);
+export const getTests = (id: string): Promise<TestsDto> => api(`/api/tests/${enc(id)}`);
+export const postSelect = (nodes: string[]): Promise<{ ok: true }> => post('/api/select', { nodes });
+export const postReview = (id: number, status: 'accepted' | 'rejected'): Promise<Annotation> => post('/api/review', { id, status });
+export const postQuestion = (target: string, text: string): Promise<Question> => post('/api/questions', { target, text });

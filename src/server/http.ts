@@ -1,43 +1,55 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createMcpServer } from '../mcp/server.ts';
 import type { ReviewSession } from '../session/session.ts';
+import { authorized, BodyTooLargeError, readJson, sendJson } from './util.ts';
 
 export interface RunningServer { url: string; token: string; port: number; address: string; close(): Promise<void> }
 
-export interface RouteContext { session: ReviewSession; token: string; port: number }
+export interface RouteContext { session: ReviewSession; token: string; port: number; params: { rest?: string }; url: URL }
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: RouteContext) => Promise<void> | void;
 
-/** Extra routes registered by other modules. Every server copies them when it starts; built-ins are per server. */
-const extraRoutes = new Map<string, RouteHandler>();
-const routeKey = (method: string, path: string): string => `${method.toUpperCase()} ${path}`;
+interface Route { handler: RouteHandler; auth: boolean }
 
-/** Registers a handler for an exact method and path on servers started afterwards. Plan 4 extends the server through this. */
-export function addRoute(method: string, path: string, handler: RouteHandler): void {
-  extraRoutes.set(routeKey(method, path), handler);
+/** Routes registered by other modules. Looked up live on every request, so late additions work. */
+const extraExact = new Map<string, Route>();
+const extraPrefix = new Map<string, Map<string, Route>>(); // method -> prefix (without '/*') -> route
+let staticHandler: RouteHandler | null = null;
+
+/**
+ * Registers a handler for a method and path. A pattern ending in `/*` matches everything below it (the rest is
+ * ctx.params.rest). Exact matches win over prefixes, and the longest prefix wins. `auth` defaults to true.
+ */
+export function addRoute(method: string, pattern: string, handler: RouteHandler, opts: { auth?: boolean } = {}): void {
+  const route: Route = { handler, auth: opts.auth ?? true };
+  const m = method.toUpperCase();
+  if (pattern.endsWith('/*')) {
+    const byMethod = extraPrefix.get(m) ?? new Map<string, Route>();
+    byMethod.set(pattern.slice(0, -2), route);
+    extraPrefix.set(m, byMethod);
+  } else extraExact.set(`${m} ${pattern}`, route);
 }
 
-function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(body));
+/** Fallback for GET requests no route matches (the web app's static files). */
+export function addStatic(handler: RouteHandler): void {
+  staticHandler = handler;
 }
 
-function tokenOk(header: string | undefined, token: string): boolean {
-  const m = /^Bearer (.+)$/.exec(header ?? '');
-  if (!m) return false;
-  const a = Buffer.from(m[1]!);
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+const send = sendJson;
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
-  if (chunks.length === 0) return undefined;
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+function lookup(local: Map<string, Route>, method: string, path: string): { route: Route; rest?: string } | null {
+  const exact = local.get(`${method} ${path}`) ?? extraExact.get(`${method} ${path}`);
+  if (exact) return { route: exact };
+  const prefixes = extraPrefix.get(method);
+  if (!prefixes) return null;
+  let best: string | null = null;
+  for (const prefix of prefixes.keys()) {
+    if (path.startsWith(`${prefix}/`) && (best === null || prefix.length > best.length)) best = prefix;
+  }
+  return best === null ? null : { route: prefixes.get(best)!, rest: path.slice(best.length + 1) };
 }
 
 export async function startServer(s: ReviewSession, opts: { port?: number; token?: string } = {}): Promise<RunningServer> {
@@ -46,10 +58,10 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
   let port = 0;
 
   const mcp = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!tokenOk(req.headers.authorization, token)) return send(res, 401, { error: 'missing or invalid bearer token' });
+    if (!authorized(req, token)) return send(res, 401, { error: 'missing or invalid bearer token' });
     let body: unknown;
     if (req.method === 'POST') {
-      try { body = await readJson(req); } catch { return send(res, 400, { error: 'invalid JSON body' }); }
+      try { body = await readJson(req); } catch (err) { return err instanceof BodyTooLargeError ? send(res, 413, { error: 'body too large' }) : send(res, 400, { error: 'invalid JSON body' }); }
     }
     const sid = req.headers['mcp-session-id'];
     if (typeof sid === 'string') {
@@ -67,9 +79,10 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
     await transport.handleRequest(req, res, body);
   };
 
-  const routes = new Map<string, RouteHandler>(extraRoutes);
-  routes.set(routeKey('GET', '/health'), (_req, res) => send(res, 200, { ok: true }));
-  for (const m of ['POST', 'GET', 'DELETE']) routes.set(routeKey(m, '/mcp'), mcp);
+  // Built-ins are per server. /mcp checks the token itself.
+  const routes = new Map<string, Route>();
+  routes.set('GET /health', { handler: (_req, res) => send(res, 200, { ok: true }), auth: false });
+  for (const m of ['POST', 'GET', 'DELETE']) routes.set(`${m} /mcp`, { handler: mcp, auth: false });
 
   const http = createServer((req, res) => {
     void (async () => {
@@ -79,10 +92,15 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
       if (origin !== undefined && origin !== `http://127.0.0.1:${port}` && origin !== `http://localhost:${port}`) {
         return send(res, 403, { error: 'bad Origin header' });
       }
-      const path = new URL(req.url ?? '/', 'http://localhost').pathname;
-      const handler = routes.get(routeKey(req.method ?? 'GET', path));
-      if (!handler) return send(res, 404, { error: 'not found' });
-      await handler(req, res, { session: s, token, port });
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const method = (req.method ?? 'GET').toUpperCase();
+      const found = lookup(routes, method, url.pathname);
+      if (!found) {
+        if (method === 'GET' && staticHandler) return void (await staticHandler(req, res, { session: s, token, port, params: {}, url }));
+        return send(res, 404, { error: 'not found' });
+      }
+      if (found.route.auth && !authorized(req, token)) return send(res, 401, { error: 'unauthorised' });
+      await found.route.handler(req, res, { session: s, token, port, params: found.rest === undefined ? {} : { rest: found.rest }, url });
     })().catch(err => {
       if (!res.headersSent) send(res, 500, { error: err instanceof Error ? err.message : String(err) });
       else res.end();

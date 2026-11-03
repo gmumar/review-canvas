@@ -156,3 +156,12 @@ test('list_pending caps each list at 50 by default', async () => {
   expect(p.questions).toHaveLength(50);
   expect(p.truncated).toBe(true);
 }, 60000);
+
+test('tool descriptions show the real limits', async () => {
+  const { client } = await setup();
+  const tools = (await client.listTools()).tools;
+  expect(tools.find(t => t.name === 'get_change_groups')!.description).toContain('50');
+  expect(tools.find(t => t.name === 'get_change_groups')!.description).not.toContain('${');
+  const pending = tools.find(t => t.name === 'list_pending')!;
+  expect(JSON.stringify(pending.inputSchema)).toContain('default 50');
+}, 60000);

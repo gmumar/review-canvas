@@ -6,15 +6,15 @@ import { addClues, traceFlow } from '../flow/trace.ts';
 import { readLocalFlow } from '../flow/local.ts';
 import { neighbours, type CommitGraph } from '../graph/load.ts';
 import { gapKey, type ReviewSession } from '../session/session.ts';
-import { descriptionScope, listPending } from '../session/pending.ts';
+import { listPending } from '../session/pending.ts';
 import { capList, errorResult, jsonResult, notFound, type ToolResult } from './format.ts';
 
 const LIMIT = 200;
 const PENDING_LIMIT = 50;
 const GROUP_LIMIT = 50;
-const limitArg = z.number().int().positive().optional().describe(`max items, default ${LIMIT}`);
+const limitArg = (dflt: number = LIMIT) => z.number().int().positive().optional().describe(`max items, default ${dflt}`);
 
-async function readLines(s: ReviewSession, path: string, g: CommitGraph = s.head): Promise<string[] | null> {
+export async function readLines(s: ReviewSession, path: string, g: CommitGraph = s.head): Promise<string[] | null> {
   const f = g.files.find(x => x.path === path);
   if (!f) return null;
   for await (const b of s.repo.readBlobs([f.blobSha])) {
@@ -26,12 +26,33 @@ async function readLines(s: ReviewSession, path: string, g: CommitGraph = s.head
   return null;
 }
 
-function known(s: ReviewSession, id: string): boolean {
+export function known(s: ReviewSession, id: string): boolean {
   return s.head.symbols.has(id)
     || s.base.symbols.has(id)
     || (id.startsWith('file:') && s.head.files.some(f => f.path === id.slice(5)))
     || s.analysis.areas.some(a => a.id === id)
     || s.analysis.report.layers.some(l => `layer:${l.index}` === id);
+}
+
+/** The tone the canvas shows for a node: symbols by their own state, files and areas rolled up from their head symbols. */
+export function nodeTone(s: ReviewSession, id: string): 'changed' | 'neighbour' | 'faded' {
+  const own = (sid: string): 'changed' | 'neighbour' | 'faded' =>
+    s.analysis.changed.includes(sid) ? 'changed' : sid in s.analysis.neighbours ? 'neighbour' : 'faded';
+  let paths: Set<string> | null = null;
+  if (id.startsWith('file:')) paths = new Set([id.slice(5)]);
+  else {
+    const area = s.analysis.areas.find(a => a.id === id);
+    if (area) paths = new Set(area.files);
+  }
+  if (paths === null) return own(id);
+  let best: 'changed' | 'neighbour' | 'faded' = 'faded';
+  for (const sym of s.head.symbols.values()) {
+    if (!paths.has(sym.path)) continue;
+    const t = own(sym.id);
+    if (t === 'changed') return 'changed';
+    if (t === 'neighbour') best = 'neighbour';
+  }
+  return best;
 }
 
 export function registerReadTools(server: McpServer, s: ReviewSession): void {
@@ -56,7 +77,7 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
     steps: s.stepsView().map(st => ({ key: st.key, title: st.title, items: st.items.length, lines: st.lines })),
   }));
 
-  tool('get_overview', 'Areas of the repo with descriptions, area-to-area edges and the changed-symbol count.', { limit: limitArg }, ({ limit }) => {
+  tool('get_overview', 'Areas of the repo with descriptions, area-to-area edges and the changed-symbol count.', { limit: limitArg() }, ({ limit }) => {
     const areas = capList(s.analysis.areas.map((a) => {
       const d = s.describe(a.id);
       return { id: a.id, dir: a.dir, files: a.files.length, description: d?.text ?? null, stale: d?.stale ?? false };
@@ -68,10 +89,7 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
     if (!known(s, id)) return notFound(id);
     const headSym = s.head.symbols.get(id);
     const sym = headSym ?? s.base.symbols.get(id);
-    const inScope = id.startsWith('file:') && descriptionScope(s).includes(id);
-    const holdsChanged = inScope && s.analysis.changed.some(c => s.head.symbols.get(c)?.path === id.slice(5));
-    const tone = s.analysis.changed.includes(id) || holdsChanged ? 'changed'
-      : id in s.analysis.neighbours || inScope ? 'neighbour' : 'faded';
+    const tone = nodeTone(s, id);
     return {
       id, tone, ...(sym && !headSym ? { at: 'base' } : {}),
       facts: sym
@@ -108,7 +126,7 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
   });
 
   tool('get_neighbors', 'Nodes within `hops` of a node over calls and references, with hop and edge kinds.', {
-    id: z.string(), hops: z.number().int().positive().max(5).optional(), limit: limitArg,
+    id: z.string(), hops: z.number().int().positive().max(5).optional(), limit: limitArg(),
   }, ({ id, hops, limit }) => {
     if (!s.head.symbols.has(id)) return notFound(id);
     const near = neighbours(s.head, [id], hops ?? 1);
@@ -124,7 +142,7 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
   });
 
   tool('search_symbols', 'Symbols whose name or qualified name contains the query (case-insensitive); exact name matches first.', {
-    query: z.string().min(1), limit: limitArg,
+    query: z.string().min(1), limit: limitArg(),
   }, ({ query, limit }) => {
     const q = query.toLowerCase();
     const hits = [...s.head.symbols.values()]
@@ -150,10 +168,10 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
   tool('get_selection', 'The nodes the reviewer currently has selected in the UI, or null.', {}, () => s.selection);
 
   tool('list_pending', 'Work the agent can still do: undescribed or stale nodes, gaps, questions, unlinked spec items, untitled groups and steps.', {
-    limit: limitArg,
+    limit: limitArg(PENDING_LIMIT),
   }, ({ limit }) => listPending(s, limit ?? PENDING_LIMIT));
 
-  tool('get_change_groups', 'Change groups (item ids only) and review steps, with titles where written; filter by key, default ${GROUP_LIMIT} groups.', {
+  tool('get_change_groups', `Change groups (item ids only) and review steps, with titles where written; filter by key, default ${GROUP_LIMIT} groups.`, {
     limit: z.number().int().positive().optional().describe(`max groups and steps, default ${GROUP_LIMIT}`),
     key: z.string().optional().describe('only the group or step with this key'),
   }, ({ limit, key }) => {

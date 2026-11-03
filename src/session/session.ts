@@ -20,7 +20,7 @@ import { gapKey, groupKey, stepKey } from './keys.ts';
 export { gapKey, groupKey, stepKey };
 
 export type SpecStatus = 'covered' | 'not-touched' | 'possibly-contradicted';
-export type AiSpecLink = Omit<SpecLink, 'trust'> & { trust: 'ai'; annotationId: number; relation: 'implements' | 'contradicts'; stale: boolean };
+export type AiSpecLink = Omit<SpecLink, 'trust'> & { trust: 'ai'; annotationId: number; status: 'active' | 'accepted'; relation: 'implements' | 'contradicts'; stale: boolean };
 
 export interface ReviewSession {
   repo: Repo; store: Store; cfg: Config; analysis: StackAnalysis; head: CommitGraph; base: CommitGraph;
@@ -33,6 +33,10 @@ export interface ReviewSession {
   write(w: WriteRequest, author?: 'agent' | 'reviewer'): Promise<Verdict & { annotation?: Annotation }>;
   ask(target: string, text: string): Question;
   review(id: number, status: 'accepted' | 'rejected'): Annotation;
+  /** Sets the reviewer's selection and emits 'selection'. */
+  select(nodes: string[]): void;
+  /** Active and accepted annotations of any kind on a target, with staleness. */
+  annotationsFor(target: string): (Annotation & { stale: boolean })[];
   groupsView(): (ChangeGroup & { key: string; title: string | null; stale: boolean })[];
   stepsView(): (ReviewStep & { key: string; title: string | null; after: string | null })[];
   specView(): {
@@ -95,6 +99,7 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
   const base = loadGraph(store, analysis.report.base.sha);
   const annotations = openAnnotations(store.db);
   const events = new EventEmitter();
+  events.setMaxListeners(100);
   const lineCounts = new Map<string, number>();
   const specItems = new Set((analysis.spec?.items ?? []).map(i => i.id));
 
@@ -164,7 +169,18 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
     },
 
     review(id, status) {
-      return annotations.setStatus(id, status);
+      const updated = annotations.setStatus(id, status);
+      events.emit('annotation', updated);
+      return updated;
+    },
+
+    select(nodes) {
+      this.selection = { nodes };
+      events.emit('selection', this.selection);
+    },
+
+    annotationsFor(target) {
+      return annotations.list({ target }).filter(x => x.status !== 'rejected').map(x => ({ ...x, stale: isStale(head, x) }));
     },
 
     groupsView() {
@@ -193,7 +209,7 @@ function buildSession(a: { repo: Repo; store: Store; cfg: Config; analysis: Stac
         const item = typeof x.data.item === 'string' ? x.data.item : null;
         if (item === null || !specItems.has(item) || contentHash(head, x.target) === null) continue;
         const relation = relationOf(x);
-        links.push({ item, target: x.target, via: 'symbol', trust: 'ai', evidence: x.text, annotationId: x.id, relation, stale: isStale(head, x) });
+        links.push({ item, target: x.target, via: 'symbol', trust: 'ai', evidence: x.text, annotationId: x.id, status: x.status as 'active' | 'accepted', relation, stale: isStale(head, x) });
         if (relation === 'contradicts') status[item] = 'possibly-contradicted';
         else reached.add(x.target);
       }

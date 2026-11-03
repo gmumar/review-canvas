@@ -92,3 +92,27 @@ test('two servers in one process answer only their own token', async () => {
   expect(await raw(a.port, '/mcp', h(a, a))).not.toBe(401);
   expect(await raw(b.port, '/mcp', h(b, b))).not.toBe(401);
 }, 60000);
+
+test('wildcard routes get params.rest, late routes work, auth:false skips the token', async () => {
+  const { server } = await setup();
+  const { addRoute } = await import('../../src/server/http.ts');
+  const { sendJson } = await import('../../src/server/util.ts');
+  addRoute('GET', '/t-wild/*', (_req, res, ctx) => sendJson(res, 200, { rest: ctx.params.rest }));
+  addRoute('GET', '/t-wild/exact', (_req, res) => sendJson(res, 200, { exact: true }));
+  addRoute('GET', '/t-open', (_req, res) => sendJson(res, 200, { open: true }), { auth: false });
+  const auth = { Authorization: `Bearer ${server.token}` };
+  const r1 = await fetch(`${server.url}/t-wild/a/b`, { headers: auth });
+  expect(await r1.json()).toEqual({ rest: 'a/b' });
+  expect(await (await fetch(`${server.url}/t-wild/exact`, { headers: auth })).json()).toEqual({ exact: true });
+  const r2 = await fetch(`${server.url}/t-wild/a`);
+  expect(r2.status).toBe(401);
+  expect(await r2.json()).toEqual({ error: 'unauthorised' });
+  expect(await (await fetch(`${server.url}/t-open`)).json()).toEqual({ open: true });
+});
+
+test('readJson throws body too large over the limit', async () => {
+  const { readJson } = await import('../../src/server/util.ts');
+  const { Readable } = await import('node:stream');
+  const req = Readable.from([Buffer.alloc(20, 'a')]) as never;
+  await expect(readJson(req, 10)).rejects.toThrow('body too large');
+});
