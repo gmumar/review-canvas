@@ -67,10 +67,15 @@ function Inner({ layers, onSelect, selected = null, onPaneClick, focus = NO_FOCU
   );
 
   // Path nodes that are not in the view: expand their area and file, which re-fetches the view.
+  // A few passes per reveal at most: a reveal wider than the expand cap would otherwise prune and re-add forever.
+  const revealPasses = useRef<{ key: string; n: number }>({ key: '', n: 0 });
   useEffect(() => {
     if (!laid || !reveal || reveal.length === 0) return;
+    const key = reveal.join('\n');
+    if (revealPasses.current.key !== key) revealPasses.current = { key, n: 0 };
+    if (revealPasses.current.n >= 3) return;
     const need = expansionFor(laid.view, reveal, { fileOf: pathOfSymbol, areaOf: (p) => areaOfPath(laid.view, p) }).filter((id) => !expand.has(id));
-    if (need.length > 0) setExpand((s) => addExpand(s, need));
+    if (need.length > 0) { revealPasses.current.n++; setExpand((s) => addExpand(s, need)); }
   }, [laid, reveal, expand]);
 
   // Open fitted to the changed nodes (§8.2), once per load and on a layer change; refetches keep the viewport.
