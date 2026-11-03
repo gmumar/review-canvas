@@ -9,6 +9,8 @@ export interface FocusViewProps {
   lit: Set<string> | null;
   onOpen: (id: string) => void;
   onPart: (part: Part) => void;
+  /** Opens the detail drawer for the whole function. */
+  onDetails: () => void;
   onTrace: (dir: 'forward' | 'backward') => void;
 }
 
@@ -44,7 +46,7 @@ function Column({ title, cards, more, ai, lit, onOpen }: { title: string; cards:
   );
 }
 
-export function FocusView({ screen, lit, onOpen, onPart, onTrace }: FocusViewProps) {
+export function FocusView({ screen, lit, onOpen, onPart, onDetails, onTrace }: FocusViewProps) {
   const { focus } = screen;
   // A neighbour is "inferred by AI" when its only link to the focus is an AI one.
   const aiOnly = new Set<string>();
@@ -85,6 +87,7 @@ export function FocusView({ screen, lit, onOpen, onPart, onTrace }: FocusViewPro
             </div>
           </>}
           <div className="fc-trace">
+            <button onClick={onDetails}>Details</button>
             <button onClick={() => onTrace('forward')}>Trace forward</button>
             <button onClick={() => onTrace('backward')}>Trace backward</button>
           </div>

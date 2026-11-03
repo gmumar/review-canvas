@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, getScreen, getStack, postSelect, type Crumb, type LayersParam, type ReadingOrder, type Screen, type StackDto } from './api.ts';
+import { ApiError, getGroups, getReading, getScreen, getStack, postSelect, type Crumb, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type Screen, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
-import { GroupsPanel } from './panels/GroupsPanel.tsx';
-import { ReadingPanel } from './panels/ReadingPanel.tsx';
-import { SpecPanel } from './panels/SpecPanel.tsx';
+import { NodePanel } from './panels/NodePanel.tsx';
+import type { Part } from '../src/view/screen.ts';
 import { effectiveLayers } from './layers.ts';
 import { CardsView, labelOf, parseMore } from './screens/CardsView.tsx';
 import { FocusView } from './screens/FocusView.tsx';
@@ -12,13 +11,21 @@ import { FlowView } from './screens/FlowView.tsx';
 import { flowId, labelOfSymbol } from './screens/flow-chain.ts';
 import { layoutCards, type CardsLayout } from './screens/cards-layout.ts';
 import { createScreenCache, screenKey, type CachedScreen } from './screens/screen-cache.ts';
-import { useRoute } from './router.ts';
+import { parentOf, useRoute } from './router.ts';
+import { Drawer } from './shell/Drawer.tsx';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
+import { RailDrawer, stepTitle } from './shell/RailDrawer.tsx';
+import { move, startNav, type StepNav } from './steps/step-nav.ts';
+import { orderSteps, readSeen, stepsInView, writeSeen } from './steps/step-state.ts';
 import { TopBar } from './shell/TopBar.tsx';
 
-const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
 export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
-const noPart = (): void => undefined; // Task 5 opens the detail drawer here
+/** What the detail drawer shows: a node, and the part of it to open the diff at. */
+interface Detail { id: string; title: string; tag?: string; range?: { startLine: number; endLine: number } }
+const isTyping = (t: EventTarget | null): boolean => {
+  const el = t as HTMLElement | null;
+  return el !== null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+};
 const ROOT_CRUMBS: Crumb[] = [{ id: 'root', label: 'All changes' }];
 
 export function App() {
@@ -30,12 +37,15 @@ export function App() {
   const [route, setRoute] = useRoute();
   const [rail, setRail] = useState<RailPanel | null>(null);
   const [order, setOrder] = useState<ReadingOrder>('steps');
-  const [stepThrough, setStepThrough] = useState(false);
+  const [nav, setNav] = useState<StepNav | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [groups, setGroups] = useState<GroupsDto | null>(null);
+  const [reading, setReading] = useState<ReadingDto | null>(null);
+  const [seen, setSeen] = useState<Set<string>>(new Set());
   const [lit, setLit] = useState<Set<string> | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [live, setLive] = useState(emptyLive);
   const [connected, setConnected] = useState(false);
-  const [stepLit, setStepLit] = useState<Set<string> | null>(null);
   const [clearRev, setClearRev] = useState(0); // bumped to reset the panels' own pick state
   const cache = useRef(createScreenCache());
   const [cur, setCur] = useState<{ key: string; value: CachedScreen } | null>(null);
@@ -82,17 +92,72 @@ export function App() {
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
   // Refetch the screen and panels only after annotation events, coalescing bursts.
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
-  useEffect(() => { setLit(null); if (stepThrough) setRail('steps'); }, [stepThrough]);
+  useEffect(() => { getGroups(layers).then(setGroups, () => { /* the step list stays as it was */ }); }, [layers, refresh]);
+  useEffect(() => {
+    if (order === 'steps') { setReading(null); return; }
+    let alive = true;
+    getReading(order).then((r) => { if (alive) setReading(r); }, () => { /* keep the last order */ });
+    return () => { alive = false; };
+  }, [order, refresh]);
+  useEffect(() => { if (stack) setSeen(readSeen(stack.head)); }, [stack]);
+  useEffect(() => { setDetail(null); }, [route.at]);
+
+  const names = useMemo(() => new Map((groups?.groups ?? []).flatMap((g) => g.items.map((i) => [i.id, i.name] as const))), [groups]);
+  // Only the steps in the current layer view are counted, listed and walked.
+  const viewSteps = useMemo(() => {
+    const layersOf = new Map((groups?.groups ?? []).flatMap((g) => g.items.map((i) => [i.id, i.layers] as const)));
+    return orderSteps(stepsInView(groups?.steps ?? [], layersOf, layers), order === 'steps' ? null : reading?.steps ?? null);
+  }, [groups, layers, order, reading]);
+  const navNow: StepNav | null = nav !== null && viewSteps.length > 0 ? { index: Math.min(nav.index, viewSteps.length - 1), total: viewSteps.length } : null;
+  const step = navNow !== null ? viewSteps[navNow.index] : undefined;
 
   const clearHighlight = useCallback(() => { setLit(null); setClearRev((n) => n + 1); }, []);
+  const go = useCallback((at: string, page = 0) => setRoute({ at, page }), [setRoute]);
+  const goStep = useCallback((i: number) => {
+    const st = viewSteps[i];
+    if (!st) return;
+    go(st.at, st.page);
+    setLit(new Set(st.lit));
+  }, [viewSteps, go]);
+  const start = (): void => {
+    const n = startNav(viewSteps);
+    if (n === null) return;
+    setNav(n); goStep(0);
+  };
+  const walk = (delta: 1 | -1): void => {
+    if (navNow === null) return;
+    const n = move(navNow, delta);
+    if (n.index === navNow.index) return;
+    setNav(n); goStep(n.index);
+  };
+  const pickStep = (i: number): void => {
+    if (navNow !== null) setNav({ index: i, total: navNow.total });
+    goStep(i);
+  };
+  const exitSteps = (): void => { setNav(null); setLit(null); };
+  const toggleSeen = (key: string): void => {
+    if (!stack) return;
+    const next = new Set(seen);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    setSeen(next); writeSeen(stack.head, next);
+  };
+
+  // Esc: an open drawer closes first, then an open rail drawer, then the screen goes up a level.
+  // Arrow keys walk the steps while the step bar is on.
   useEffect(() => {
-    if (stepThrough) return;
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') clearHighlight(); };
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        if (detail !== null) setDetail(null);
+        else if (rail !== null) setRail(null);
+        else { clearHighlight(); const up = parentOf(crumbs, route.at); if (up !== null) go(up); }
+      } else if (navNow !== null && !isTyping(e.target)) {
+        if (e.key === 'ArrowRight') walk(1); else if (e.key === 'ArrowLeft') walk(-1);
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stepThrough, clearHighlight]);
+  });
 
-  const go = useCallback((at: string, page = 0) => setRoute({ at, page }), [setRoute]);
   const trace = useCallback((start: string, dir: 'forward' | 'backward') => setRoute({ at: `flow:${start}`, page: 0, dir }), [setRoute]);
   const open = useCallback((id: string) => {
     const more = parseMore(id);
@@ -104,50 +169,44 @@ export function App() {
   if (error !== null) return <div className="error" role="alert">{error}</div>;
   if (stack === null) return <div className="placeholder">Loading…</div>;
 
-  const activeLit = stepThrough ? stepLit : lit;
-  const focusId = shown?.screen.kind === 'focus' ? shown.screen.focus.id : '';
+  const focus = shown?.screen.kind === 'focus' ? shown.screen.focus : null;
+  const focusId = focus?.id ?? '';
+  const openPart = (p: Part): void => {
+    if (focus === null) return;
+    setDetail({ id: focus.id, title: p.title ?? focus.label, tag: p.n, ...(p.range ? { range: { startLine: p.range.start, endLine: p.range.end } } : {}) });
+  };
   return (
     <div className="app">
       <TopBar crumbs={crumbs} onCrumb={(at) => go(at)} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
         onLayers={(l) => { if (l !== layer) { setLayer(l); setEarlier(false); } }} onEarlier={setEarlier}
-        stepBar={null} steps={stack.steps} onStart={() => setStepThrough(true)} onPrev={() => undefined} onNext={() => undefined} onExitSteps={() => setStepThrough(false)} />
+        stepBar={navNow !== null && step ? { index: navNow.index, total: navNow.total, title: stepTitle(step, names) } : null}
+        steps={viewSteps.length} onStart={start} onPrev={() => walk(-1)} onNext={() => walk(1)} onExitSteps={exitSteps} />
       <div className="shell">
         <Rail open={rail} onOpen={setRail} />
-        {rail !== null && (
-          <nav className="drawer-plain" aria-label={rail === 'steps' ? 'Steps' : rail === 'spec' ? 'Spec' : 'Flows and paths'}>
-            {rail === 'steps' && <>
-              <div className="legacy-bar">
-                <label>Reading order
-                  <select value={order} onChange={e => setOrder(e.target.value as ReadingOrder)}>
-                    {ORDERS.map(o => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                </label>
-                <label><input type="checkbox" checked={stepThrough} onChange={e => setStepThrough(e.target.checked)} /> Step through</label>
-                {lit !== null && !stepThrough && <button onClick={clearHighlight}>Clear highlight</button>}
-              </div>
-              <GroupsPanel resetKey={clearRev} onOpen={open} rev={refresh} headSha={stack.head} view={null} stepThrough={stepThrough} onLit={stepThrough ? setStepLit : setLit} onFit={() => undefined} />
-              <ReadingPanel order={order} rev={refresh} resetKey={clearRev} onPick={(id, items) => {
-                if (id === null) { setLit(null); return; }
-                setLit(new Set(items)); open(id);
-              }} />
-            </>}
-            {rail === 'spec' && <SpecPanel resetKey={clearRev} onPick={setLit} highlight={[]} />}
-            {rail === 'flows' && <div className="placeholder">Flows and paths return on the focus screen.</div>}
-          </nav>
-        )}
         <div className="main"><div className="main-panel">
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
+          {step?.after != null && <p className="after-step"><strong>After this step:</strong> {step.after}</p>}
           {flow !== null
             ? <FlowView start={flow} dir={route.dir ?? 'forward'} onOpen={open} />
             : shown?.screen.kind === 'cards' && shown.layout
-            ? <CardsView screen={shown.screen} layout={shown.layout} lit={activeLit} onOpen={open} onStub={go} layersKey={layers} />
+            ? <CardsView screen={shown.screen} layout={shown.layout} lit={lit} onOpen={open} onStub={go} layersKey={layers} />
             : shown?.screen.kind === 'focus'
-              ? <FocusView screen={shown.screen} lit={activeLit} onOpen={open} onPart={noPart} onTrace={(d) => trace(focusId, d)} />
+              ? <FocusView screen={shown.screen} lit={lit} onOpen={open} onPart={openPart} onDetails={() => { if (focus) setDetail({ id: focus.id, title: focus.label }); }} onTrace={(d) => trace(focusId, d)} />
               : fail?.key === key
                 ? <div className="screen-error" role="alert"><strong>Could not load this screen.</strong><p>{fail.message}</p><div className="err-actions"><button className="retry" onClick={() => { setFail(null); setAttempt((n) => n + 1); }}>Retry</button>{route.at !== 'root' && <button className="retry" onClick={() => go('root')}>Back to all changes</button>}</div></div>
                 : <div className="placeholder">Loading…</div>}
         </div></div>
       </div>
+      {rail !== null && (
+        <RailDrawer panel={rail} steps={viewSteps} groups={groups?.groups ?? []} current={navNow?.index ?? -1} seen={seen} order={order} onOrder={setOrder}
+          onToggleSeen={toggleSeen} onPick={pickStep} focusId={focusId} clearRev={clearRev} onLit={setLit}
+          onFlow={(start) => trace(start, 'forward')} onClose={() => setRail(null)} />
+      )}
+      {detail !== null && (
+        <Drawer title={detail.title} {...(detail.tag !== undefined ? { tag: detail.tag } : {})} onClose={() => setDetail(null)}>
+          <NodePanel id={detail.id} {...(detail.range ? { range: detail.range } : {})} />
+        </Drawer>
+      )}
     </div>
   );
 }

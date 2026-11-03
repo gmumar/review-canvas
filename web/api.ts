@@ -46,7 +46,8 @@ export type SpecViewDto =
   | { items: SpecItem[]; links: (SpecLink | AiSpecLink)[]; status: Record<string, SpecStatus>; notInSpec: string[] }
   | { spec: null };
 export type GroupDto = ChangeGroup & { key: string; title: string | null; stale: boolean };
-export type StepDto = ReviewStep & { key: string; title: string | null; after: string | null };
+/** `at`, `page` and `lit` say where the step is shown: the screen, its page and the items to light there. */
+export type StepDto = ReviewStep & { key: string; title: string | null; after: string | null; at: string; page: number; lit: string[] };
 export interface GroupsDto { groups: GroupDto[]; steps: StepDto[] }
 export type ReadingStepDto = ReadingStep & { narration: Annotation | null };
 export interface ReadingDto { order: ReadingOrder; steps: ReadingStepDto[] }
@@ -104,7 +105,7 @@ export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0): 
 export const getNode = (id: string): Promise<NodeDto> => api(`/api/node/${enc(id)}`);
 export const getDiff = (id: string): Promise<SymbolDiff> => api(`/api/diff/${enc(id)}`);
 export const getSpec = (): Promise<SpecViewDto> => api('/api/spec');
-export const getGroups = (): Promise<GroupsDto> => api('/api/groups');
+export const getGroups = (layers: LayersParam = 'stack'): Promise<GroupsDto> => api(`/api/groups${layers !== 'stack' ? `?layers=${enc(layers)}` : ''}`);
 export const getReading = (order: ReadingOrder = 'steps'): Promise<ReadingDto> => api(`/api/reading?order=${enc(order)}`);
 export function getTrace(id: string, dir: 'forward' | 'backward', before: true): Promise<TraceCompareDto>;
 export function getTrace(id: string, dir: 'forward' | 'backward', before?: false): Promise<FlowPathDto>;

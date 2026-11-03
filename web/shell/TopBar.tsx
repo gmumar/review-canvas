@@ -1,4 +1,5 @@
 import type { LayersParam } from '../api.ts';
+import { dots } from '../steps/step-nav.ts';
 
 export interface StepBar { index: number; total: number; title: string | null }
 export interface TopBarProps {
@@ -66,7 +67,7 @@ export function TopBar(p: TopBarProps) {
             <span className="stepbar-n">Step <strong>{p.stepBar.index + 1} of {p.stepBar.total}</strong></span>
             {p.stepBar.title !== null && <span className="stepbar-title">{p.stepBar.title}</span>}
             <span className="dots" aria-hidden="true">
-              {Array.from({ length: p.stepBar.total }, (_, i) => <span key={i} className={`dot${i < p.stepBar!.index ? ' done' : i === p.stepBar!.index ? ' cur' : ''}`} />)}
+              {dots(p.stepBar).map((d, i) => <span key={i} className={`dot${d === 'done' ? ' done' : d === 'current' ? ' cur' : ''}`} />)}
             </span>
             <button className="sb-prev" aria-label="Previous step" onClick={p.onPrev} disabled={p.stepBar.index === 0}><Chevron dir="left" /></button>
             <button className="sb-next" onClick={p.onNext} disabled={p.stepBar.index >= p.stepBar.total - 1}>Next step <Chevron /></button>
