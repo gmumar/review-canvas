@@ -26,6 +26,7 @@ const elk = new (ElkModule as unknown as new () => ELK)();
 const GAP = 20;
 const LAYER_GAP = 240; // room for a 180 px edge label plus the arrow
 const ASPECT = 16 / 9;
+const ORIGIN = 24;
 
 const LAYERED = {
   'elk.algorithm': 'layered',
@@ -35,6 +36,9 @@ const LAYERED = {
   'elk.spacing.nodeNode': String(GAP),
   'elk.spacing.componentComponent': '24',
   'elk.padding': '[top=0,left=0,bottom=0,right=0]',
+  'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+  'elk.edgeRouting': 'ORTHOGONAL',
+  'elk.json.edgeCoords': 'ROOT',
 };
 
 interface Size { w: number; h: number }
@@ -68,68 +72,126 @@ export function gridLayout(sizes: Size[]): { at: { x: number; y: number }[]; w: 
   return best;
 }
 
+export interface Pt { x: number; y: number }
+export interface Layout {
+  boxes: Map<string, Box>;
+  /** Each drawn link's route (start, bends, end; absolute), keyed by `linkKey`. The route runs from `dst` (what is used) to `src` (its user). */
+  routes: Map<string, Pt[]>;
+}
+export const linkKey = (l: LayoutLink): string => `${l.src}>${l.dst}`;
+
 /**
- * Positions every box, children inside their parent's box, as absolute coordinates.
+ * Positions every box, children inside their parent's box, and routes every link, as absolute coordinates.
  * The root node is not a box: its children are the top level.
- * Each container is laid out on its own, bottom up: children with links among them in ELK layers (links between
- * deeper boxes count as links between the children that hold them), the rest in a wrapped grid.
- * Pure and deterministic for the same input.
+ * One ELK layered layout covers every box that has a link anywhere inside it (compound boxes, links between any depths).
+ * Boxes with no link touching anything inside them are fixed-size blocks, laid out as wrapped grids; unlinked siblings
+ * are packed into one grid block so they do not form a tall column.
+ * Links between a box and its own descendant have no route. Pure and deterministic for the same input.
  */
-export async function layoutTree(nodes: LayoutNode[], links: LayoutLink[]): Promise<Map<string, Box>> {
+export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): Promise<Layout> {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kids = new Map<string, LayoutNode[]>();
   for (const n of nodes) if (n.parent !== null) (kids.get(n.parent) ?? kids.set(n.parent, []).get(n.parent)!).push(n);
   /** `id` and its ancestors, nearest first. */
   const chain = (id: string): string[] => { const out: string[] = []; for (let c: string | null | undefined = id; c != null; c = byId.get(c)?.parent) out.push(c); return out; };
 
-  const rel = new Map<string, Placed>(); // position inside the parent, and size
-  const place = async (container: string): Promise<Size> => {
-    const inside = kids.get(container) ?? [];
-    const sizes = new Map<string, Size>();
-    for (const c of inside) {
-      const sub = kids.get(c.id) ?? [];
-      sizes.set(c.id, c.open && sub.length > 0 ? await place(c.id) : c.open ? { w: Math.max(closedSize(c.label).w, headerWidth(c.label)), h: HEADER + PAD } : closedSize(c.label));
-    }
-    // Links between two different children, by the child that holds each end.
-    const childOf = (id: string): string | null => { const ch = chain(id); const i = ch.indexOf(container); return i > 0 ? ch[i - 1]! : null; };
-    const pairs = new Set<string>();
-    const edges: ElkExtendedEdge[] = [];
-    for (const l of links) {
-      const a = childOf(l.src); const b = childOf(l.dst);
-      if (a === null || b === null || a === b || pairs.has(`${a}>${b}`)) continue;
-      pairs.add(`${a}>${b}`);
-      // Laid out from what is used to its user, the way the arrows are drawn.
-      edges.push({ id: `e${edges.length}`, sources: [b], targets: [a] });
-    }
-    let w: number; let h: number;
-    if (edges.length === 0) {
-      const g = gridLayout(inside.map((c) => sizes.get(c.id)!));
-      inside.forEach((c, i) => rel.set(c.id, { ...g.at[i]!, ...sizes.get(c.id)! }));
-      w = g.w; h = g.h;
-    } else {
-      const laid: ElkNode = await elk.layout({ id: container, layoutOptions: LAYERED, children: inside.map((c) => ({ id: c.id, width: sizes.get(c.id)!.w, height: sizes.get(c.id)!.h })), edges });
-      for (const c of laid.children ?? []) rel.set(c.id, { x: c.x ?? 0, y: c.y ?? 0, w: c.width ?? 0, h: c.height ?? 0 });
-      w = laid.width ?? 0; h = laid.height ?? 0;
-    }
-    if (container === 'root') return { w, h };
-    const me = byId.get(container)!;
-    // Shift the children by the padding; the box wraps them.
-    for (const c of inside) { const r = rel.get(c.id)!; rel.set(c.id, { ...r, x: r.x + PAD, y: r.y + HEADER }); }
-    return { w: Math.max(w + 2 * PAD, headerWidth(me.label)), h: h + HEADER + PAD };
-  };
-  await place('root');
+  // The links that get a route: both ends drawn, different, and neither inside the other.
+  const seen = new Set<string>();
+  const links: { l: LayoutLink; lca: string }[] = [];
+  for (const l of allLinks) {
+    if (!byId.has(l.src) || !byId.has(l.dst) || l.src === l.dst || seen.has(linkKey(l))) continue;
+    const a = chain(l.src); const b = chain(l.dst);
+    if (a.includes(l.dst) || b.includes(l.src)) continue;
+    seen.add(linkKey(l));
+    links.push({ l, lca: a.find((x) => b.includes(x))! });
+  }
+  const touched = new Set<string>(); // an end of a link, or holds one
+  const holds = new Set<string>(); // holds an end of a link inside it
+  for (const { l } of links) for (const id of [l.src, l.dst]) {
+    touched.add(id);
+    for (const p of chain(id).slice(1)) { touched.add(p); holds.add(p); }
+  }
 
-  const out = new Map<string, Box>();
-  const walk = (parent: string, ox: number, oy: number): void => {
-    for (const c of kids.get(parent) ?? []) {
+  const rel = new Map<string, Placed>(); // grid-laid boxes: position inside the parent, and size
+  /** A box with nothing linked inside it: a fixed size, its children in a grid (recursively). */
+  const block = (c: LayoutNode): Size => {
+    const sub = kids.get(c.id) ?? [];
+    if (!c.open) return closedSize(c.label);
+    if (sub.length === 0) return { w: Math.max(closedSize(c.label).w, headerWidth(c.label)), h: HEADER + PAD };
+    const sizes = sub.map(block);
+    const g = gridLayout(sizes);
+    sub.forEach((s, i) => rel.set(s.id, { x: g.at[i]!.x + PAD, y: g.at[i]!.y + HEADER, ...sizes[i]! }));
+    return { w: Math.max(g.w + 2 * PAD, headerWidth(c.label)), h: g.h + HEADER + PAD };
+  };
+
+  const packs = new Map<string, { members: LayoutNode[]; at: Pt[]; sizes: Size[] }>();
+  const elkNodes = new Map<string, ElkNode>();
+  const children = (container: string): ElkNode[] => {
+    const inside = kids.get(container) ?? [];
+    const loose = inside.filter((c) => !touched.has(c.id));
+    const out: ElkNode[] = [];
+    if (loose.length >= 2) {
+      const sizes = loose.map(block);
+      const g = gridLayout(sizes);
+      const id = `pack:${container}`;
+      packs.set(id, { members: loose, at: g.at, sizes });
+      out.push({ id, width: g.w, height: g.h });
+    }
+    for (const c of inside) {
+      if (loose.length >= 2 && !touched.has(c.id)) continue;
+      let n: ElkNode;
+      if (holds.has(c.id)) {
+        const mw = headerWidth(c.label);
+        n = {
+          id: c.id, layoutOptions: { 'elk.padding': `[top=${HEADER},left=${PAD},bottom=${PAD},right=${PAD}]`, 'elk.nodeSize.constraints': 'MINIMUM_SIZE', 'elk.nodeSize.minimum': `(${mw},${HEADER + PAD})` },
+          children: children(c.id), edges: [],
+        };
+      } else { const s = block(c); n = { id: c.id, width: s.w, height: s.h }; }
+      elkNodes.set(c.id, n);
+      out.push(n);
+    }
+    return out;
+  };
+  const root: ElkNode = { id: 'root', layoutOptions: LAYERED, children: children('root'), edges: [] };
+  elkNodes.set('root', root);
+  const keys: string[] = [];
+  links.forEach(({ l, lca }, i) => {
+    // Laid out from what is used to its user, the way the arrows are drawn.
+    (elkNodes.get(lca)!.edges ??= []).push({ id: `e${i}`, sources: [l.dst], targets: [l.src] });
+    keys.push(linkKey(l));
+  });
+  const laid: ElkNode = await elk.layout(root);
+
+  const boxes = new Map<string, Box>();
+  const emit = (id: string, box: Box): void => {
+    boxes.set(id, box);
+    for (const c of kids.get(id) ?? []) {
       const r = rel.get(c.id);
-      if (r === undefined) continue;
-      out.set(c.id, { x: ox + r.x, y: oy + r.y, w: r.w, h: r.h });
-      walk(c.id, ox + r.x, oy + r.y);
+      if (r !== undefined) emit(c.id, { x: box.x + r.x, y: box.y + r.y, w: r.w, h: r.h });
     }
   };
-  walk('root', 24, 24);
-  return out;
+  const walk = (n: ElkNode, ox: number, oy: number): void => {
+    for (const c of n.children ?? []) {
+      const box = { x: ox + (c.x ?? 0), y: oy + (c.y ?? 0), w: c.width ?? 0, h: c.height ?? 0 };
+      const pack = packs.get(c.id);
+      if (pack !== undefined) pack.members.forEach((m, i) => emit(m.id, { x: box.x + pack.at[i]!.x, y: box.y + pack.at[i]!.y, w: pack.sizes[i]!.w, h: pack.sizes[i]!.h }));
+      else if (holds.has(c.id)) { boxes.set(c.id, box); walk(c, box.x, box.y); }
+      else emit(c.id, box);
+    }
+  };
+  walk(laid, ORIGIN, ORIGIN);
+
+  const routes = new Map<string, Pt[]>();
+  const collect = (n: ElkNode): void => {
+    for (const e of n.edges ?? []) {
+      const sec = (e as ElkExtendedEdge).sections?.[0];
+      if (sec === undefined) continue;
+      routes.set(keys[Number(e.id.slice(1))]!, [sec.startPoint, ...(sec.bendPoints ?? []), sec.endPoint].map((p) => ({ x: p.x + ORIGIN, y: p.y + ORIGIN })));
+    }
+    for (const c of n.children ?? []) collect(c);
+  };
+  collect(laid);
+  return { boxes, routes };
 }
 
 /** The smallest box holding all of `boxes`, or null when there are none. */

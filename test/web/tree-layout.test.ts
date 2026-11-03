@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { closedSize, gridLayout, layoutTree, union, type Box, type LayoutNode } from '../../web/canvas2/tree-layout.ts';
+import { closedSize, gridLayout, layoutTree, linkKey, union, type Box, type LayoutNode, type Pt } from '../../web/canvas2/tree-layout.ts';
+import { labelPoint, routePath } from '../../web/canvas2/route.ts';
 import { linkLabel, linkTitle } from '../../web/canvas2/link-label.ts';
 
 const node = (id: string, parent: string | null, open = false): LayoutNode => ({ id, parent, label: id, open });
@@ -14,7 +15,7 @@ const overlap = (p: Box, q: Box): boolean => p.x < q.x + q.w && q.x < p.x + p.w 
 
 describe('layoutTree', () => {
   it('puts children inside their parent, with room for the header, and siblings do not overlap', async () => {
-    const out = await layoutTree(nodes, links);
+    const { boxes: out } = await layoutTree(nodes, links);
     expect(out.has('root')).toBe(false);
     for (const n of nodes) {
       if (n.parent === null || n.parent === 'root') continue;
@@ -28,7 +29,8 @@ describe('layoutTree', () => {
   it('is deterministic', async () => {
     const one = await layoutTree(nodes, links);
     const two = await layoutTree(nodes, links);
-    expect([...two]).toEqual([...one]);
+    expect([...two.boxes]).toEqual([...one.boxes]);
+    expect([...two.routes]).toEqual([...one.routes]);
   });
   it('sizes a closed box from its name, about 160×44', () => {
     expect(closedSize('x')).toEqual({ w: 150, h: 44 });
@@ -57,7 +59,7 @@ describe('grid for link-free children', () => {
   });
   it('lays out the root level as a grid when nothing links the top boxes', async () => {
     const flat = [node('root', null, true), ...Array.from({ length: 20 }, (_, i) => node(`d${i}`, 'root'))];
-    const out = await layoutTree(flat, []);
+    const { boxes: out } = await layoutTree(flat, []);
     const u = union([...out.values()])!;
     expect(u.w / u.h).toBeLessThan(3.5);
     expect(u.h).toBeLessThan(20 * 64 / 2);
@@ -83,5 +85,67 @@ describe('link labels', () => {
   it('the hover text lists all names and the trust', () => {
     expect(linkTitle({ kinds: k(1, 0, 0), names: ['a', 'b', 'c'], count: 7, trust: 'ai' })).toBe('calls a, b, c and 4 more (inferred by AI)');
     expect(linkTitle({ kinds: k(1, 0, 0), names: ['a'], count: 1, trust: 'certain' })).toBe('calls a');
+  });
+});
+
+const touches = (p: Pt, b: Box, eps = 1.5): boolean => p.x >= b.x - eps && p.x <= b.x + b.w + eps && p.y >= b.y - eps && p.y <= b.y + b.h + eps
+  && (Math.abs(p.x - b.x) <= eps || Math.abs(p.x - (b.x + b.w)) <= eps || Math.abs(p.y - b.y) <= eps || Math.abs(p.y - (b.y + b.h)) <= eps);
+/** Does the (axis-aligned) segment cross the inside of the box? */
+const crosses = (a: Pt, b: Pt, box: Box): boolean => {
+  const x0 = Math.min(a.x, b.x); const x1 = Math.max(a.x, b.x); const y0 = Math.min(a.y, b.y); const y1 = Math.max(a.y, b.y);
+  const m = 1;
+  return x0 < box.x + box.w - m && x1 > box.x + m && y0 < box.y + box.h - m && y1 > box.y + m;
+};
+
+describe('routes', () => {
+  // Two columns of boxes inside areas, one box in the middle in the way of a straight line, and unlinked boxes.
+  const fx = [
+    node('root', null, true), node('A', 'root', true), node('B', 'root', true), node('M', 'root'), node('U1', 'root'), node('U2', 'root'),
+    node('a1', 'A'), node('a2', 'A'), node('b1', 'B'), node('b2', 'B'), node('m', 'M'),
+  ];
+  const fl = [{ src: 'b1', dst: 'a1' }, { src: 'b2', dst: 'a2' }, { src: 'M', dst: 'a1' }, { src: 'b1', dst: 'M' }, { src: 'B', dst: 'a2' }];
+  const ancestors = (id: string): string[] => { const out: string[] = []; for (let c: string | null | undefined = id; c != null; c = fx.find((n) => n.id === c)?.parent) out.push(c); return out; };
+
+  it('routes every link, from the used box to its user, touching both', async () => {
+    const { boxes, routes } = await layoutTree(fx, fl);
+    expect(routes.size).toBe(fl.length);
+    for (const l of fl) {
+      const r = routes.get(linkKey(l))!;
+      expect(r.length, linkKey(l)).toBeGreaterThanOrEqual(2);
+      expect(touches(r[0]!, boxes.get(l.dst)!), `start of ${linkKey(l)}`).toBe(true);
+      expect(touches(r[r.length - 1]!, boxes.get(l.src)!), `end of ${linkKey(l)}`).toBe(true);
+    }
+  });
+  it('no segment passes through a box that is not an end or holds one', async () => {
+    const { boxes, routes } = await layoutTree(fx, fl);
+    for (const l of fl) {
+      const r = routes.get(linkKey(l))!;
+      const allowed = new Set([...ancestors(l.src), ...ancestors(l.dst)]);
+      for (let i = 1; i < r.length; i++) {
+        for (const [id, box] of boxes) if (!allowed.has(id)) expect(crosses(r[i - 1]!, r[i]!, box), `${linkKey(l)} through ${id}`).toBe(false);
+      }
+    }
+  });
+  it('keeps children inside open boxes that hold links, and leaves unlinked boxes in a block', async () => {
+    const { boxes } = await layoutTree(fx, fl);
+    expect(inside(boxes.get('a1')!, boxes.get('A')!)).toBe(true);
+    expect(overlap(boxes.get('U1')!, boxes.get('U2')!)).toBe(false);
+  });
+  it('gives no route to a link between a box and something inside it', async () => {
+    const { routes } = await layoutTree(fx, [{ src: 'A', dst: 'a1' }, { src: 'b1', dst: 'a1' }]);
+    expect(routes.has('A>a1')).toBe(false);
+    expect(routes.has('b1>a1')).toBe(true);
+  });
+});
+
+describe('route drawing', () => {
+  it('puts the label at the middle of the longest segment', () => {
+    expect(labelPoint([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 100 }, { x: 40, y: 100 }])).toEqual({ x: 10, y: 50 });
+    expect(labelPoint([])).toEqual({ x: 0, y: 0 });
+  });
+  it('rounds corners and clamps the radius to half the short segment', () => {
+    expect(routePath([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }])).toBe('M0 0L92 0Q100 0 100 8L100 50');
+    expect(routePath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 50 }])).toBe('M0 0L5 0Q10 0 10 5L10 50');
+    expect(routePath([{ x: 0, y: 0 }, { x: 5, y: 0 }])).toBe('M0 0L5 0');
   });
 });
