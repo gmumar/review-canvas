@@ -10,6 +10,7 @@ import { gapKey } from '../session/session.ts';
 import { buildView, type LayerMode } from '../view/graph-view.ts';
 import { symbolDiff } from '../view/diff.ts';
 import { buildScreen, screensForSteps, type Scope } from '../view/screen.ts';
+import { buildTree } from '../view/tree.ts';
 import { addRoute, type RouteContext } from './http.ts';
 import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
@@ -199,6 +200,10 @@ export function registerApi(): void {
       throw err;
     }
   });
+  json('GET', '/api/tree', (_req, _res, ctx) => {
+    const list = (name: string): string[] => (ctx.url.searchParams.get(name) ?? '').split(',').filter((id) => id).slice(0, MAX_TREE_IDS);
+    return buildTree(ctx.session, { open: list('open'), keep: list('keep'), layers: parseLayers(ctx.url.searchParams.get('layers')) });
+  });
   json('GET', '/api/groups', (_req, _res, ctx) => {
     const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')), parseScope(ctx.url.searchParams.get('scope')));
     return {
@@ -246,6 +251,9 @@ export function registerApi(): void {
   });
   addRoute('GET', '/api/events', events);
 }
+
+/** Ids accepted in each of the tree route's lists. */
+const MAX_TREE_IDS = 50;
 
 function parseScope(v: string | null): Scope {
   if (v === null || v === 'changes') return 'changes';

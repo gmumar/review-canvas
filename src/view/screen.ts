@@ -1,6 +1,6 @@
 import { isCollapsed } from '../config/config.ts';
 import type { CommitGraph } from '../graph/load.ts';
-import type { Trust } from '../graph/types.ts';
+import type { Edge, Trust } from '../graph/types.ts';
 import type { ReviewSession } from '../session/session.ts';
 import { symbolDiff } from './diff.ts';
 import { byText, rollup, strongest, TRUST_RANK, type LayerMode, type Tone } from './graph-view.ts';
@@ -84,7 +84,7 @@ export function orderStepIndices<T extends { id: string }>(items: T[], order: st
   return [...items].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
 }
 
-function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | null = null, scope: Scope = 'changes') {
+export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | null = null, scope: Scope = 'changes') {
   const cap = scope === 'all' ? MAX_CARDS_ALL : MAX_CARDS;
   const { head, base, cfg, analysis } = s;
   const R = rollup(s, layers);
@@ -426,6 +426,22 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
     };
   };
 
+  /** Calls every calls, references or imports edge of `graphs`; with `withRemoved`, also the base edges that touch a removed symbol. */
+  const walkEdges = (graphs: CommitGraph[], withRemoved: boolean, fn: (e: Edge & { kind: EdgeKind }) => void): void => {
+    // Removed symbols only exist in base: take the base edges that touch one.
+    const sources: [CommitGraph, (src: string, dst: string) => boolean][] = graphs.map((g) => [g, () => true]);
+    if (withRemoved && removed.size > 0) sources.push([base, (a, b) => removed.has(a) || removed.has(b)]);
+    for (const [g, keep] of sources) {
+      for (const edges of g.out.values()) {
+        for (const e of edges) {
+          if (e.kind !== 'calls' && e.kind !== 'references' && e.kind !== 'imports') continue;
+          if (!keep(e.src, e.dst)) continue;
+          fn(e as Edge & { kind: EdgeKind });
+        }
+      }
+    }
+  };
+
   /** Aggregated graph edges between the subtrees of `ents` (weakest trust, majority kind). */
   const linksAmong = (ents: Ent[], graphs: CommitGraph[], withRemoved = false): ScreenLink[] => {
     const symIdx = new Map<string, number>();
@@ -440,25 +456,16 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
     };
     interface Acc { i: number; j: number; counts: Record<EdgeKind, number>; trust: Trust }
     const acc = new Map<string, Acc>();
-    // Removed symbols only exist in base: take the base edges that touch one.
-    const sources: [CommitGraph, (src: string, dst: string) => boolean][] = graphs.map((g) => [g, () => true]);
-    if (withRemoved && removed.size > 0) sources.push([base, (a, b) => removed.has(a) || removed.has(b)]);
-    for (const [g, keep] of sources) {
-      for (const edges of g.out.values()) {
-        for (const e of edges) {
-          if (e.kind !== 'calls' && e.kind !== 'references' && e.kind !== 'imports') continue;
-          if (!keep(e.src, e.dst)) continue;
-          const i = idxOf(e.src);
-          const j = idxOf(e.dst);
-          if (i === undefined || j === undefined || i === j) continue;
-          const k = `${i}\0${j}`;
-          let a = acc.get(k);
-          if (!a) acc.set(k, a = { i, j, counts: { calls: 0, references: 0, imports: 0 }, trust: e.trust });
-          a.counts[e.kind]++;
-          if (TRUST_RANK[e.trust] < TRUST_RANK[a.trust]) a.trust = e.trust;
-        }
-      }
-    }
+    walkEdges(graphs, withRemoved, (e) => {
+      const i = idxOf(e.src);
+      const j = idxOf(e.dst);
+      if (i === undefined || j === undefined || i === j) return;
+      const k = `${i}\0${j}`;
+      let a = acc.get(k);
+      if (!a) acc.set(k, a = { i, j, counts: { calls: 0, references: 0, imports: 0 }, trust: e.trust });
+      a.counts[e.kind]++;
+      if (TRUST_RANK[e.trust] < TRUST_RANK[a.trust]) a.trust = e.trust;
+    });
     return [...acc.values()].map((a) => ({
       src: ents[a.i]!.id, dst: ents[a.j]!.id, count: a.counts.calls + a.counts.references + a.counts.imports, trust: a.trust,
       kind: KINDS.reduce((best, k) => (a.counts[k] > a.counts[best] ? k : best), 'calls' as EdgeKind),
@@ -674,8 +681,14 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
     }
   };
 
+  /** A short name for the graph id `id` (qualified name of a symbol, file name of a file). */
+  const nameOf = (id: string): string => {
+    const x = head.symbols.get(id) ?? base.symbols.get(id);
+    return x ? x.qualifiedName : id.startsWith('file:') ? basename(id.slice(5)) : id;
+  };
+
   return {
-    parse, descend,
+    parse, descend, layout, cardOf, chainOf, loc, idOf, walkEdges, nameOf, viewSteps,
     cardsScreen, focusScreen,
     stepTarget: (stepId: string): StepTarget => {
       const id = stepByKey.get(stepId) ?? stepId;
