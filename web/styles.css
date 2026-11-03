@@ -178,7 +178,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .headline p { margin: 8px 0 0; font-size: 15px; line-height: 1.5; color: var(--muted); }
 .cards-canvas { flex: 1; min-height: 240px; margin-top: 12px; }
 .cards-canvas .react-flow { background: transparent; --xy-background-color: transparent; }
-.cards-canvas .react-flow__node { padding: 0; }
+/* React Flow sets pointer-events:none on nodes that are neither selectable nor draggable; the cards are buttons. */
+.cards-canvas .react-flow__node { padding: 0; pointer-events: all !important; }
 .cards-canvas .react-flow__handle { opacity: 0; pointer-events: none; }
 .cards-canvas .react-flow__edge-textbg { fill: var(--panel); }
 .cd { width: 232px; height: 100%; text-align: left; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow-card); padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 10px; color: var(--text); cursor: pointer; overflow: hidden; }
