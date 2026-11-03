@@ -3,6 +3,7 @@ import { ApiError, getGroups, getReading, getScreen, getStack, getTrace, getTree
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
 import { NodePanel } from './panels/NodePanel.tsx';
+import { TraceRow, type Hop } from './panels/TraceRow.tsx';
 import { effectiveLayers } from './layers.ts';
 import { clickBox, collapseTo, escape, keepFunction, setKeep } from './canvas2/open-state.ts';
 import { TreeCanvas } from './canvas2/TreeCanvas.tsx';
@@ -19,7 +20,11 @@ export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
 const ROOT_LABEL = 'All changes';
 
 /** What the detail drawer shows: a function. */
-interface Detail { id: string; title: string }
+interface Detail {
+  id: string; title: string;
+  /** The code that uses it and what it uses; null until loaded. */
+  users: Hop[] | null; uses: Hop[] | null; moreUsers: number; moreUses: number;
+}
 
 /** The open path of `at`, root first, for the breadcrumb. */
 function crumbsOf(tree: TreeDto | null, at: string | null): { id: string; label: string }[] {
@@ -168,12 +173,17 @@ export function App() {
     setRoute(clickBox(current(), nodes, id));
   }, [setRoute]);
   // A function opens the drawer and keeps itself with its direct callers and callees expanded.
-  const onSymbol = useCallback((n: TreeNode) => {
-    setDetail({ id: n.id, title: n.label });
-    postSelect([n.id]).catch(() => { /* selection is advisory */ });
-    getScreen(n.id, layers).then((s) => (s.kind === 'focus' ? [...s.callers, ...s.callees].map((c) => c.id) : []), () => [] as string[])
-      .then((nb) => setRoute(keepFunction(current(), n.id, nb)));
+  const openFunction = useCallback((id: string, title: string) => {
+    setDetail({ id, title, users: null, uses: null, moreUsers: 0, moreUses: 0 });
+    postSelect([id]).catch(() => { /* selection is advisory */ });
+    const hop = (c: { id: string; label: string }): Hop => ({ id: c.id, label: c.label });
+    getScreen(id, layers).then((s) => {
+      const f = s.kind === 'focus' ? s : null;
+      setDetail((d) => (d?.id !== id ? d : { ...d, users: f?.callers.map(hop) ?? [], uses: f?.callees.map(hop) ?? [], moreUsers: f?.moreCallers ?? 0, moreUses: f?.moreCallees ?? 0 }));
+      setRoute(keepFunction(current(), id, f === null ? [] : [...f.callers, ...f.callees].map((c) => c.id)));
+    }, () => setDetail((d) => (d?.id !== id ? d : { ...d, users: [], uses: [] })));
   }, [layers, setRoute]);
+  const onSymbol = useCallback((n: TreeNode) => openFunction(n.id, n.label), [openFunction]);
   // Trace: the nodes on the path join the keep set and their links animate.
   const trace = useCallback((id: string, dir: 'forward' | 'backward') => {
     getTrace(id, dir).then((p) => setRoute(setKeep(current(), p.nodes.slice(0, MAX_IDS))), () => { /* the canvas stays as it was */ });
@@ -215,10 +225,10 @@ export function App() {
       )}
       {detail !== null && (
         <Drawer title={detail.title} onClose={() => setDetail(null)}>
-          <div className="trace-row">
-            <button onClick={() => trace(detail.id, 'forward')}>Trace forward →</button>
-            <button onClick={() => trace(detail.id, 'backward')}>← Trace backward</button>
-          </div>
+          <TraceRow users={detail.users} uses={detail.uses} moreUsers={detail.moreUsers} moreUses={detail.moreUses}
+            onJump={(h) => openFunction(h.id, h.label)}
+            // The server traces 'forward' along calls (what it uses) and 'backward' to callers (what uses it).
+            onWhole={(towards) => trace(detail.id, towards === 'uses' ? 'forward' : 'backward')} />
           <NodePanel id={detail.id} stepIndex={(key) => viewSteps.findIndex((x) => x.key === key)} onStep={pickStep} />
         </Drawer>
       )}

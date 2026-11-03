@@ -222,7 +222,13 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .lk-label.flow { color: var(--accent); border-color: rgba(147, 162, 255, 0.45); }
 .trace-row { display: flex; gap: 8px; padding: 10px 18px 0; }
 .trace-row button { flex: 1; min-height: 44px; border-radius: var(--r-small); border: 0; background: var(--card-2); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
-.trace-row button:hover { background: var(--accent-soft); }
+.trace-row button:hover:not(:disabled) { background: var(--accent-soft); }
+.trace-row button:disabled { opacity: 0.4; cursor: default; }
+.trace-side { flex: 1; position: relative; display: flex; }
+.trace-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: var(--r-small); background: var(--panel); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.trace-row .trace-menu button { flex: none; min-height: 32px; padding: 6px 10px; text-align: left; background: transparent; font: 500 12px/16px var(--mono); overflow-wrap: anywhere; }
+.trace-row .trace-menu button.trace-whole { font-family: var(--font); color: var(--accent); border-top: 1px solid var(--border); border-radius: 0; }
+.trace-more { padding: 4px 10px; font-size: 11px; color: var(--muted); }
 .canvas-warn { position: absolute; top: 12px; left: 18px; z-index: 5; padding: 6px 12px; border-radius: var(--r-small); background: var(--risk-bg); color: var(--risk-fg); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .react-flow__edge.animated path { animation: none !important; } }
 .seg { flex: none; }
