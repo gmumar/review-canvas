@@ -614,3 +614,22 @@ test('a removed function lists only neighbours that have a screen of their own',
   expect(x.callees.map((c) => c.id)).toEqual([live.id]);
   await expect(buildScreen(s, ghost.id, { layers: stack })).rejects.toThrow('unknown screen');
 });
+
+test('scope all: every child is a card, changed first, at most 12 per page; scope changes keeps the unchanged list', async () => {
+  const sp = flat(20);
+  const s = fake({ ...sp, changed: [sp.syms[3]!.id, sp.syms[7]!.id, sp.syms[15]!.id] });
+  const onlyChanged = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(onlyChanged.cards.map((c) => c.id)).toEqual(['area:a03', 'area:a07', 'area:a15']);
+  expect(onlyChanged.unchanged).toHaveLength(17);
+
+  const all = cards(await buildScreen(s, 'root', { layers: stack, scope: 'all' }));
+  expect(all.unchanged).toEqual([]);
+  expect(all.cards).toHaveLength(12); // 11 cards and a `more` card
+  expect(all.cards.slice(0, 3).map((c) => [c.id, c.tone])).toEqual([['area:a03', 'changed'], ['area:a07', 'changed'], ['area:a15', 'changed']]);
+  expect(all.cards[3]!.tone).not.toBe('changed');
+  expect(all.cards[11]!.kind).toBe('more');
+  expect(all.page).toEqual({ index: 0, total: 2 });
+  const second = cards(await buildScreen(s, 'root', { layers: stack, scope: 'all', page: 1 }));
+  expect(second.cards).toHaveLength(9);
+  expect(new Set([...all.cards, ...second.cards].filter((c) => c.kind !== 'more').map((c) => c.id)).size).toBe(20);
+});

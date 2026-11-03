@@ -6,7 +6,10 @@ import { symbolDiff } from './diff.ts';
 import { byText, rollup, strongest, TRUST_RANK, type LayerMode, type Tone } from './graph-view.ts';
 
 export const MAX_CARDS = 8;
-const PER_PAGE = MAX_CARDS - 1; // room for the `more` card
+/** Cards per screen when the screen shows everything, changed and unchanged. */
+export const MAX_CARDS_ALL = 12;
+/** 'changes': only changed children are cards; 'all': every child is a card, changed ones first. */
+export type Scope = 'changes' | 'all';
 const MAX_UNCHANGED = 40;
 const MAX_STUBS = 6;
 const MAX_NEIGHBOURS = 6; // callers and callees on a focus screen, each
@@ -66,8 +69,9 @@ const rel = (path: string, base: string): string | null =>
   base === '' ? path : path === base ? '' : path.startsWith(`${base}/`) ? path.slice(base.length + 1) : null;
 const unknown = (): Error => new Error('unknown screen');
 const last = (id: string): string => id.slice(id.indexOf(':') + 1).replace(/\/$/, '').split('/').pop() ?? id;
-const pageCount = (n: number): number => { let total = 1; for (let rest = n; rest > MAX_CARDS; rest -= PER_PAGE) total++; return total; };
-const pageOfIndex = (i: number, n: number): number => Math.min(Math.floor(i / PER_PAGE), pageCount(n) - 1);
+// One slot per page is kept for the `more` card.
+const pageCount = (n: number, cap: number): number => { let total = 1; for (let rest = n; rest > cap; rest -= cap - 1) total++; return total; };
+const pageOfIndex = (i: number, n: number, cap: number): number => Math.min(Math.floor(i / (cap - 1)), pageCount(n, cap) - 1);
 const DEBUG = !!process.env.REVIEW_CANVAS_DEBUG;
 
 /** Items sorted by where a reading order first reaches them (`order` is step ids, as the reading path lists them); steps it never reaches go last. Null keeps the given order. */
@@ -78,7 +82,8 @@ export function orderStepIndices<T extends { id: string }>(items: T[], order: st
   return [...items].sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
 }
 
-function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | null = null) {
+function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | null = null, scope: Scope = 'changes') {
+  const cap = scope === 'all' ? MAX_CARDS_ALL : MAX_CARDS;
   const { head, base, cfg, analysis } = s;
   const R = rollup(s, layers);
   const selected = (i: number): boolean => layers.kind === 'stack' || (layers.kind === 'one' ? i === layers.layer : i <= layers.layer);
@@ -311,13 +316,15 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
     } else throw new Error('a symbol has no card layout');
 
     const changed = ents.filter(isChanged);
-    let cards = changed;
     const changedSet = new Set(changed);
-    let unchanged = ents.filter((e) => !changedSet.has(e));
-    if (node.kind !== 'file' && node.kind !== 'files' && changed.length > MAX_CARDS) {
+    // The entities that become cards: the changed ones, or everything when the screen shows all.
+    const pool = scope === 'all' ? ents : changed;
+    let cards = pool;
+    let unchanged = scope === 'all' ? [] : ents.filter((e) => !changedSet.has(e));
+    if (node.kind !== 'file' && node.kind !== 'files' && pool.length > cap) {
       const direct: Ent[] = [];
       const groups = new Map<string, Ent[]>();
-      for (const e of changed) {
+      for (const e of pool) {
         const r = rel(e.path, baseDir) ?? e.path;
         const i = r.indexOf('/');
         if (i < 0) direct.push(e);
@@ -523,12 +530,12 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
   async function cardsScreen(node: Exclude<Node, { kind: 'sym' }>, pageIn: number): Promise<CardsScreen> {
     const L = layout(node);
     const n = L.cards.length;
-    const total = pageCount(n);
+    const total = pageCount(n, cap);
     const index = Math.min(Math.max(0, Math.floor(pageIn) || 0), total - 1);
-    const start = index * PER_PAGE;
+    const start = index * (cap - 1);
     const remaining = n - start;
-    const shown = remaining <= MAX_CARDS ? L.cards.slice(start) : L.cards.slice(start, start + PER_PAGE);
-    const hidden = remaining <= MAX_CARDS ? [] : L.cards.slice(start + PER_PAGE);
+    const shown = remaining <= cap ? L.cards.slice(start) : L.cards.slice(start, start + cap - 1);
+    const hidden = remaining <= cap ? [] : L.cards.slice(start + cap - 1);
 
     const diffs = new Map<string, { plus: number; minus: number }>();
     if (node.kind === 'file') {
@@ -563,7 +570,7 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
     let text = `${plural(changes, 'change', 'changes')} across ${plural(L.changed.length, L.noun[0], L.noun[1])}, in ${plural(stepCount, 'step', 'steps')}.`;
     if (startEnt) {
       const onPage = shown.includes(startEnt);
-      text += ` Start with step ${startStep} in ${startEnt.label}${onPage ? '' : ` on page ${pageOfIndex(L.cards.indexOf(startEnt), n) + 1}`}.`;
+      text += ` Start with step ${startStep} in ${startEnt.label}${onPage ? '' : ` on page ${pageOfIndex(L.cards.indexOf(startEnt), n, cap) + 1}`}.`;
     }
 
     const scope = new Set(L.ents.flatMap((e) => e.paths));
@@ -649,7 +656,7 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
         }
       }
       const first = Math.min(...found.map((h) => cards.indexOf(h)));
-      return { at: idOf(node), page: found.length > 0 ? pageOfIndex(first, cards.length) : 0, lit };
+      return { at: idOf(node), page: found.length > 0 ? pageOfIndex(first, cards.length, cap) : 0, lit };
     }
   };
 
@@ -667,18 +674,18 @@ function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string[] | nu
 }
 
 /** The screen at `at` (`root`, `dir:`, `area:`, `file:` or `sym:` id). Throws Error('unknown screen') for ids that do not exist. */
-export async function buildScreen(s: ReviewSession, at: string, opts: { layers: LayerMode; page?: number; stepOrder?: string[] | null }): Promise<Screen> {
-  const m = makeModel(s, opts.layers, opts.stepOrder ?? null);
+export async function buildScreen(s: ReviewSession, at: string, opts: { layers: LayerMode; page?: number; stepOrder?: string[] | null; scope?: Scope }): Promise<Screen> {
+  const m = makeModel(s, opts.layers, opts.stepOrder ?? null, opts.scope ?? 'changes');
   const node = m.descend(m.parse(at));
   return node.kind === 'sym' ? m.focusScreen(node) : m.cardsScreen(node, opts.page ?? 0);
 }
 
 /** Where to take the reader for a step: the deepest screen holding all of its items, the page showing the first lit card, and the lit cards. */
-export function screenForStep(s: ReviewSession, stepId: string, layers: LayerMode = { kind: 'stack' }): StepTarget {
-  return makeModel(s, layers).stepTarget(stepId);
+export function screenForStep(s: ReviewSession, stepId: string, layers: LayerMode = { kind: 'stack' }, scope: Scope = 'changes'): StepTarget {
+  return makeModel(s, layers, null, scope).stepTarget(stepId);
 }
 
 /** `screenForStep` for every step, sharing one model. Keyed by step id. */
-export function screensForSteps(s: ReviewSession, layers: LayerMode = { kind: 'stack' }): Map<string, StepTarget> {
-  return makeModel(s, layers).allStepTargets();
+export function screensForSteps(s: ReviewSession, layers: LayerMode = { kind: 'stack' }, scope: Scope = 'changes'): Map<string, StepTarget> {
+  return makeModel(s, layers, null, scope).allStepTargets();
 }

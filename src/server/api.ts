@@ -9,7 +9,7 @@ import type { ReviewSession } from '../session/session.ts';
 import { gapKey } from '../session/session.ts';
 import { buildView, type LayerMode } from '../view/graph-view.ts';
 import { symbolDiff } from '../view/diff.ts';
-import { buildScreen, screensForSteps } from '../view/screen.ts';
+import { buildScreen, screensForSteps, type Scope } from '../view/screen.ts';
 import { addRoute, type RouteContext } from './http.ts';
 import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
@@ -193,13 +193,14 @@ export function registerApi(): void {
     const order = ctx.url.searchParams.get('order') ?? 'steps';
     if (!ORDERS.includes(order as ReadingOrder)) throw new HttpError(400, `bad order: ${order}`);
     const stepOrder = order === 'steps' ? null : reading(ctx.session, order as ReadingOrder).map((r) => r.step);
-    try { return await buildScreen(ctx.session, at, { layers: parseLayers(ctx.url.searchParams.get('layers')), page, stepOrder }); } catch (err) {
+    const scope = parseScope(ctx.url.searchParams.get('scope'));
+    try { return await buildScreen(ctx.session, at, { layers: parseLayers(ctx.url.searchParams.get('layers')), page, stepOrder, scope }); } catch (err) {
       if (err instanceof Error && err.message === 'unknown screen') throw notFound(at);
       throw err;
     }
   });
   json('GET', '/api/groups', (_req, _res, ctx) => {
-    const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')));
+    const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')), parseScope(ctx.url.searchParams.get('scope')));
     return {
       groups: ctx.session.groupsView(),
       steps: ctx.session.stepsView().map(st => ({ ...st, ...(targets.get(st.id) ?? { at: 'root', page: 0, lit: [] }) })),
@@ -244,6 +245,12 @@ export function registerApi(): void {
     return ctx.session.review(v.id, v.status);
   });
   addRoute('GET', '/api/events', events);
+}
+
+function parseScope(v: string | null): Scope {
+  if (v === null || v === 'changes') return 'changes';
+  if (v === 'all') return 'all';
+  throw new HttpError(400, `bad scope: ${v}`);
 }
 
 async function body<T>(req: IncomingMessage): Promise<T | undefined> {

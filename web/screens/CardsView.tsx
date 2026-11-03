@@ -66,7 +66,7 @@ function CardNodeImpl({ data }: NodeProps<Node<CardData>>) {
   return (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <button className={`cd nodrag nopan${card.start ? ' is-start' : ''}${card.kind === 'more' ? ' more' : ''}`} style={{ opacity: faded ? FADED : 1 }} onClick={() => onOpen(card.id)}
+      <button className={`cd nodrag nopan${card.start ? ' is-start' : ''}${card.kind === 'more' ? ' more' : card.tone === 'changed' ? ' changed' : ' plain'}`} style={{ opacity: faded ? FADED : 1 }} onClick={() => onOpen(card.id)}
         aria-label={card.kind === 'more' ? `${card.label}, show next page` : undefined}>
         <CardBody card={card} />
       </button>

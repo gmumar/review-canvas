@@ -86,8 +86,10 @@ const enc = encodeURIComponent;
 const post = <T>(path: string, body: unknown): Promise<T> => api<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const getStack = (): Promise<StackDto> => api('/api/stack');
-export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, order: ReadingOrder = 'steps'): Promise<Screen> => {
+export type Scope = 'changes' | 'all';
+export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, order: ReadingOrder = 'steps', scope: Scope = 'changes'): Promise<Screen> => {
   const q = new URLSearchParams({ at });
+  if (scope !== 'changes') q.set('scope', scope);
   if (layers !== 'stack') q.set('layers', layers);
   if (order !== 'steps') q.set('order', order);
   if (page > 0) q.set('page', String(page));
@@ -96,7 +98,13 @@ export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, o
 export const getNode = (id: string): Promise<NodeDto> => api(`/api/node/${enc(id)}`);
 export const getDiff = (id: string): Promise<SymbolDiff> => api(`/api/diff/${enc(id)}`);
 export const getSpec = (): Promise<SpecViewDto> => api('/api/spec');
-export const getGroups = (layers: LayersParam = 'stack'): Promise<GroupsDto> => api(`/api/groups${layers !== 'stack' ? `?layers=${enc(layers)}` : ''}`);
+export const getGroups = (layers: LayersParam = 'stack', scope: Scope = 'changes'): Promise<GroupsDto> => {
+  const q = new URLSearchParams();
+  if (layers !== 'stack') q.set('layers', layers);
+  if (scope !== 'changes') q.set('scope', scope);
+  const qs = q.toString();
+  return api(`/api/groups${qs ? `?${qs}` : ''}`);
+};
 export const getReading = (order: ReadingOrder = 'steps'): Promise<ReadingDto> => api(`/api/reading?order=${enc(order)}`);
 export function getTrace(id: string, dir: 'forward' | 'backward', before: true): Promise<TraceCompareDto>;
 export function getTrace(id: string, dir: 'forward' | 'backward', before?: false): Promise<FlowPathDto>;

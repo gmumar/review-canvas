@@ -13,7 +13,8 @@ export interface ScreenCache {
 }
 
 /** The screens differ by layer view and by reading order (step numbers on them follow it). */
-export const screenKey = (at: string, layers: string, page: number, order = 'steps'): string => `${at}|${layers}|${page}${order === 'steps' ? '' : `|${order}`}`;
+export const screenKey = (at: string, layers: string, page: number, order = 'steps', scope = 'changes'): string =>
+  `${at}|${layers}|${page}${order === 'steps' ? '' : `|${order}`}${scope === 'changes' ? '' : '|all'}`;
 
 /** A small LRU of fetched screens with their layouts. A `get` counts as a use. */
 export function createScreenCache(max = 30): ScreenCache {

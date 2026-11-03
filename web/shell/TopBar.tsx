@@ -1,4 +1,4 @@
-import type { LayersParam } from '../api.ts';
+import type { LayersParam, Scope } from '../api.ts';
 import { dots } from '../steps/step-nav.ts';
 
 export interface StepBar { index: number; total: number; title: string | null }
@@ -12,6 +12,9 @@ export interface TopBarProps {
   /** Whether a selected PR also shows the PRs below it (layers `upto:n`). */
   earlier: boolean;
   onEarlier: (on: boolean) => void;
+  /** Show only changed code, or everything with the changes highlighted. */
+  scope: Scope;
+  onScope: (s: Scope) => void;
   stepBar: StepBar | null;
   /** Number of review steps, shown on the start button. */
   steps: number;
@@ -72,6 +75,12 @@ export function TopBar(p: TopBarProps) {
       )}
       {p.stepBar === null && p.prs.length <= COMPACT_AFTER && p.layers !== 'stack' && p.layers !== `one:${p.prs[0]}` && p.layers !== `upto:${p.prs[0]}` && (
         <label className="earlier"><input type="checkbox" checked={p.earlier} onChange={(e) => p.onEarlier(e.target.checked)} /> include earlier PRs</label>
+      )}
+      {p.stepBar === null && (
+        <div className="seg" role="group" aria-label="Show">
+          <button aria-pressed={p.scope === 'changes'} onClick={() => p.onScope('changes')}>Changes</button>
+          <button aria-pressed={p.scope === 'all'} onClick={() => p.onScope('all')}>Everything</button>
+        </div>
       )}
       <div className="grow" />
       {p.stepBar === null
