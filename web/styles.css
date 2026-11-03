@@ -184,6 +184,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .cards-canvas .react-flow__edge-textbg { fill: var(--panel); }
 .cd { width: 232px; height: 100%; text-align: left; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow-card); padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 8px; color: var(--text); cursor: pointer; }
 .cd.is-start { border-color: var(--accent); }
+/* With everything shown, changed cards carry an accent outline and unchanged ones sit back in plain grey. */
+.cd.changed { border-color: rgba(147, 162, 255, 0.45); }
+.cd.plain { background: #181B24; box-shadow: none; }
+.cd.plain .cd-label { color: #C9CEDA; font-weight: 500; }
 .cd.unchanged { height: auto; min-height: 120px; }
 .cd.static { height: auto; min-height: 120px; cursor: default; }
 .cd:hover:not(.static) { border-color: var(--border-2); background: #212636; }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, getGroups, getReading, getScreen, getStack, postSelect, type Crumb, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type Screen, type StackDto } from './api.ts';
+import { ApiError, getGroups, getReading, getScreen, getStack, postSelect, type Scope, type Crumb, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type Screen, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
 import { NodePanel } from './panels/NodePanel.tsx';
@@ -29,6 +29,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [layer, setLayer] = useState<LayersParam>('stack');
   const [earlier, setEarlier] = useState(false);
+  const [scope, setScopeState] = useState<Scope>(() => { try { return localStorage.getItem('rc-scope') === 'all' ? 'all' : 'changes'; } catch { return 'changes'; } });
+  const setScope = (v: Scope): void => { setScopeState(v); try { localStorage.setItem('rc-scope', v); } catch { /* the choice just isn't remembered */ } };
   const layers = effectiveLayers(layer, earlier);
   const [route, setRoute] = useRoute();
   const [rail, setRail] = useState<RailPanel | null>(null);
@@ -59,12 +61,12 @@ export function App() {
   // (the current screen at once). Declared before the fetch so the flag is set when the fetch effect checks it.
   useEffect(() => { cache.current.markStale(); }, [refresh]);
   // A cache hit renders at once (below); this effect fetches what is missing or stale.
-  const key = screenKey(route.at, layers, route.page, order);
+  const key = screenKey(route.at, layers, route.page, order, scope);
   const flow = flowId(route.at); // a flow route has no screen of its own
   useEffect(() => {
     if (flow !== null || !cache.current.isStale(key)) return;
     let alive = true;
-    getScreen(route.at, layers, route.page, order).then(async (screen: Screen) => {
+    getScreen(route.at, layers, route.page, order, scope).then(async (screen: Screen) => {
       const layout: CardsLayout | null = screen.kind === 'cards' ? await layoutCards(screen) : null;
       if (!alive) return;
       const old = cache.current.get(key);
@@ -77,7 +79,7 @@ export function App() {
       setFail({ key, message: e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e) });
     });
     return () => { alive = false; };
-  }, [key, route.at, route.page, layers, order, refresh, attempt, flow]);
+  }, [key, route.at, route.page, layers, order, scope, refresh, attempt, flow]);
   const shown = useMemo(() => (flow !== null ? null : cache.current.get(key) ?? (cur?.key === key ? cur.value : null)), [key, cur, flow]);
   if (shown) lastCrumbs.current = shown.screen.crumbs;
   const baseCrumbs = flow !== null
@@ -90,9 +92,9 @@ export function App() {
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
   useEffect(() => {
     let alive = true;
-    getGroups(layers).then((g) => { if (alive) { setGroups(g); setGroupsFor(layers); } }, () => { /* the step list stays as it was */ });
+    getGroups(layers, scope).then((g) => { if (alive) { setGroups(g); setGroupsFor(layers); } }, () => { /* the step list stays as it was */ });
     return () => { alive = false; };
-  }, [layers, refresh]);
+  }, [layers, scope, refresh]);
   // A different layer view is a different step list: once it arrives, step mode goes to its step 1, or ends.
   useEffect(() => { if (nav !== null) restart.current = true; }, [layers]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -208,7 +210,7 @@ export function App() {
   return (
     <div className="app">
       <TopBar crumbs={crumbs} onCrumb={(at) => go(at)} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
-        onLayers={(l) => { if (l !== layer) { setLayer(l); setEarlier(false); } }} onEarlier={setEarlier}
+        onLayers={(l) => { if (l !== layer) { setLayer(l); setEarlier(false); } }} onEarlier={setEarlier} scope={scope} onScope={setScope}
         stepBar={navNow !== null && step ? { index: navNow.index, total: navNow.total, title: stepTitle(step, names) } : null}
         steps={viewSteps.length} onStart={start} onPrev={() => walk(-1)} onNext={() => walk(1)} onExitSteps={exitSteps} />
       <div className="shell">
