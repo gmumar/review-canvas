@@ -1,0 +1,71 @@
+import type { LayersParam } from '../api.ts';
+
+export interface StepBar { index: number; total: number; title: string | null }
+export interface TopBarProps {
+  crumbs: { id: string; label: string }[];
+  onCrumb: (id: string) => void;
+  /** The current layer selection; `prs` holds the layer index of each PR in the stack. */
+  layers: LayersParam;
+  prs: number[];
+  onLayers: (l: LayersParam) => void;
+  stepBar: StepBar | null;
+  /** Number of review steps, shown on the start button. */
+  steps: number;
+  onStart: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  onExitSteps: () => void;
+}
+
+const Chevron = ({ dir = 'right' }: { dir?: 'left' | 'right' }) => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <path d={dir === 'right' ? 'M4.5 2.5 8 6l-3.5 3.5' : 'M7.5 2.5 4 6l3.5 3.5'} />
+  </svg>
+);
+
+export function TopBar(p: TopBarProps) {
+  const last = p.crumbs.length - 1;
+  return (
+    <header className="topbar">
+      <div className="logo" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="4" cy="4" r="2" /><circle cx="12" cy="4" r="2" /><circle cx="8" cy="12" r="2" /><path d="M5.2 5.6 7 10.3M10.8 5.6 9 10.3" /></svg>
+      </div>
+      {p.stepBar === null && <span className="brand">review-canvas</span>}
+      <nav className="crumbs" aria-label="Breadcrumb">
+        {p.crumbs.map((c, i) => (
+          <span key={c.id} className="crumb-item">
+            {i > 0 && <span className="crumb-sep" aria-hidden="true">{p.stepBar === null ? <Chevron /> : '/'}</span>}
+            {i === last
+              ? <span className="crumb-cur" aria-current="page">{c.label}</span>
+              : <button className="crumb" onClick={() => p.onCrumb(c.id)}>{c.label}</button>}
+          </span>
+        ))}
+      </nav>
+      {p.stepBar === null && p.prs.length > 0 && (
+        <div className="seg" role="group" aria-label="Stack layer">
+          {p.prs.map((index, i) => {
+            const id: LayersParam = `one:${index}`;
+            return <button key={id} aria-pressed={p.layers === id} onClick={() => p.onLayers(id)}>PR {i + 1}</button>;
+          })}
+          <button aria-pressed={p.layers === 'stack'} onClick={() => p.onLayers('stack')}>Whole stack</button>
+        </div>
+      )}
+      <div className="grow" />
+      {p.stepBar === null
+        ? <button className="start" onClick={p.onStart} disabled={p.steps === 0}>
+            Start review <span className="start-n">{p.steps} {p.steps === 1 ? 'step' : 'steps'}</span>
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M4 2.5v9l7.5-4.5z" /></svg>
+          </button>
+        : <div className="stepbar">
+            <span className="stepbar-n">Step <strong>{p.stepBar.index + 1} of {p.stepBar.total}</strong></span>
+            {p.stepBar.title !== null && <span className="stepbar-title">{p.stepBar.title}</span>}
+            <span className="dots" aria-hidden="true">
+              {Array.from({ length: p.stepBar.total }, (_, i) => <span key={i} className={`dot${i < p.stepBar!.index ? ' done' : i === p.stepBar!.index ? ' cur' : ''}`} />)}
+            </span>
+            <button className="sb-prev" aria-label="Previous step" onClick={p.onPrev} disabled={p.stepBar.index === 0}><Chevron dir="left" /></button>
+            <button className="sb-next" onClick={p.onNext} disabled={p.stepBar.index >= p.stepBar.total - 1}>Next step <Chevron /></button>
+            <button className="sb-exit" onClick={p.onExitSteps}>Exit</button>
+          </div>}
+    </header>
+  );
+}

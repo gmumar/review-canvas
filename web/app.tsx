@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ApiError, getSpec, getStack, postSelect, type GraphView, type SpecViewDto, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
+import { ApiError, getScreen, getSpec, getStack, postSelect, type GraphView, type SpecViewDto, type Crumb, type LayersParam, type ReadingOrder, type StackDto } from './api.ts';
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
 import { GroupsPanel } from './panels/GroupsPanel.tsx';
@@ -10,6 +10,9 @@ import { FlowControls, type FlowView } from './flow/FlowControls.tsx';
 import { PathsPanel } from './panels/PathsPanel.tsx';
 import { SpecPanel } from './panels/SpecPanel.tsx';
 import { itemsForNode } from './panels/spec-state.ts';
+import { useRoute } from './router.ts';
+import { Rail, type RailPanel } from './shell/Rail.tsx';
+import { TopBar } from './shell/TopBar.tsx';
 
 type LeftTab = 'spec' | 'steps' | 'reading';
 const TABS: { id: LeftTab; label: string }[] = [
@@ -21,7 +24,10 @@ export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
 export function App() {
   const [stack, setStack] = useState<StackDto | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [layer, setLayer] = useState('stack');
+  const [layer, setLayer] = useState<LayersParam>('stack');
+  const [route, setRoute] = useRoute();
+  const [crumbs, setCrumbs] = useState<Crumb[]>([{ id: 'root', label: 'All changes' }]);
+  const [rail, setRail] = useState<RailPanel | null>(null);
   const [order, setOrder] = useState<ReadingOrder>('steps');
   const [stepThrough, setStepThrough] = useState(false);
   const [tab, setTab] = useState<LeftTab>('spec');
@@ -43,6 +49,12 @@ export function App() {
   useEffect(() => {
     getStack().then(setStack, (e: unknown) => setError(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : String(e instanceof Error ? e.message : e)));
   }, []);
+  // Task 3 renders the screen itself; for now it only supplies the breadcrumb.
+  useEffect(() => {
+    let live = true;
+    getScreen(route.at, layer, route.page).then((sc) => { if (live) setCrumbs(sc.crumbs); }, () => { if (live) setCrumbs([{ id: 'root', label: 'All changes' }]); });
+    return () => { live = false; };
+  }, [route.at, route.page, layer]);
   useEffect(() => { getSpec().then(setSpec, () => { /* the spec panel reports its own errors */ }); }, []);
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
   // Refetch the view and panels only after annotation events, coalescing bursts.
@@ -78,15 +90,12 @@ export function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
-        <span className="title">{stack.layers.at(-1)?.branch ?? 'stack'} (base {stack.base.branch})</span>
-        <label>Layer
-          <select value={layer} onChange={e => setLayer(e.target.value)}>
-            <option value="stack">Whole stack</option>
-            {stack.layers.map(l => <option key={l.index} value={`one:${l.index}`}>{`Layer ${l.index}: ${l.branch}`}</option>)}
-            {stack.layers.map(l => <option key={`u${l.index}`} value={`upto:${l.index}`}>{`Up to layer ${l.index}`}</option>)}
-          </select>
-        </label>
+      <TopBar crumbs={crumbs} onCrumb={(at) => setRoute({ at, page: 0 })} layers={layer} prs={stack.layers.map((l) => l.index)} onLayers={setLayer}
+        stepBar={null} steps={stack.steps} onStart={() => setStepThrough(true)} onPrev={() => undefined} onNext={() => undefined} onExitSteps={() => setStepThrough(false)} />
+      <div className="shell">
+        <Rail open={rail} onOpen={setRail} />
+        <div className="main"><div className="main-panel">
+      <div className="legacy-bar">
         <label>Reading order
           <select value={order} onChange={e => setOrder(e.target.value as ReadingOrder)}>
             {ORDERS.map(o => <option key={o} value={o}>{o}</option>)}
@@ -95,7 +104,7 @@ export function App() {
         <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
         {hasHighlight && !stepThrough && <button onClick={clearHighlight}>Clear highlight</button>}
         <label><input type="checkbox" checked={stepThrough} onChange={e => setStepThrough(e.target.checked)} /> Step through</label>
-      </header>
+      </div>
       <div className="body">
         <nav className="panel" aria-label="Left panel">
           <div className="tabs" role="tablist">
@@ -118,6 +127,8 @@ export function App() {
             <PathsPanel id={selected} view={view} onPick={(nodes, edges) => { setFlow(null); setFlowReset((n) => n + 1); setPathPick({ nodes, edges }); }} />
           </>}
         </> : <div className="placeholder">Select a node to see its detail and diff.</div>}</aside>
+      </div>
+        </div></div>
       </div>
     </div>
   );

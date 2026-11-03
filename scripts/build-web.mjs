@@ -16,7 +16,7 @@ await build({
   target: 'es2022',
   jsx: 'automatic',
   legalComments: 'none',
-  loader: { '.css': 'css' },
+  loader: { '.css': 'css', '.woff2': 'file', '.woff': 'file' },
   define: { 'process.env.NODE_ENV': '"production"' },
   logLevel: 'warning',
 });

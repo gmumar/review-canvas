@@ -11,8 +11,10 @@ import type { SpecItem } from '../src/spec/parse.ts';
 import type { SpecLink } from '../src/spec/link.ts';
 import type { AiSpecLink, SpecStatus } from '../src/session/session.ts';
 import type { SymbolDiff } from '../src/view/diff.ts';
+import type { Screen } from '../src/view/screen.ts';
 import type { GraphView, ViewEdge, ViewNode } from '../src/view/graph-view.ts';
 
+export type { Screen, CardsScreen, FocusScreen, Card, Crumb } from '../src/view/screen.ts';
 export type { Annotation, AnnotationKind, Question, GraphView, ViewNode, ViewEdge, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
 
 export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
@@ -86,6 +88,12 @@ export const getView = (opts: { expand?: string[]; layers?: LayersParam } = {}):
   if (opts.layers && opts.layers !== 'stack') q.set('layers', opts.layers);
   const s = q.toString();
   return api(`/api/view${s ? `?${s}` : ''}`);
+};
+export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0): Promise<Screen> => {
+  const q = new URLSearchParams({ at });
+  if (layers !== 'stack') q.set('layers', layers);
+  if (page > 0) q.set('page', String(page));
+  return api(`/api/screen?${q.toString()}`);
 };
 export const getNode = (id: string): Promise<NodeDto> => api(`/api/node/${enc(id)}`);
 export const getDiff = (id: string): Promise<SymbolDiff> => api(`/api/diff/${enc(id)}`);
