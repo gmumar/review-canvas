@@ -9,6 +9,7 @@ import type { ReviewSession } from '../session/session.ts';
 import { gapKey } from '../session/session.ts';
 import { buildView, type LayerMode } from '../view/graph-view.ts';
 import { symbolDiff } from '../view/diff.ts';
+import { buildScreen, screensForSteps } from '../view/screen.ts';
 import { addRoute, type RouteContext } from './http.ts';
 import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
@@ -179,7 +180,22 @@ export function registerApi(): void {
     }
   });
   json('GET', '/api/spec', (_req, _res, ctx) => ctx.session.specView() ?? { spec: null });
-  json('GET', '/api/groups', (_req, _res, ctx) => ({ groups: ctx.session.groupsView(), steps: ctx.session.stepsView() }));
+  json('GET', '/api/screen', async (_req, _res, ctx) => {
+    const at = ctx.url.searchParams.get('at') ?? 'root';
+    const page = Number(ctx.url.searchParams.get('page') ?? '0');
+    if (!Number.isInteger(page) || page < 0) throw new HttpError(400, `bad page: ${ctx.url.searchParams.get('page')}`);
+    try { return await buildScreen(ctx.session, at, { layers: parseLayers(ctx.url.searchParams.get('layers')), page }); } catch (err) {
+      if (err instanceof Error && err.message === 'unknown screen') throw notFound(at);
+      throw err;
+    }
+  });
+  json('GET', '/api/groups', (_req, _res, ctx) => {
+    const targets = screensForSteps(ctx.session);
+    return {
+      groups: ctx.session.groupsView(),
+      steps: ctx.session.stepsView().map(st => ({ ...st, ...(targets.get(st.id) ?? { at: 'root', lit: [] }) })),
+    };
+  });
   json('GET', '/api/reading', (_req, _res, ctx) => {
     const order = ctx.url.searchParams.get('order') ?? 'steps';
     if (!ORDERS.includes(order as ReadingOrder)) throw new HttpError(400, `bad order: ${order}`);

@@ -192,6 +192,7 @@ test('citations must name code: question, group, step and gap nodes are not cita
   expect(validateWrite(ctx, { kind: 'answer', target: 'question:1', text: 'x', citations: [{ node: 'question:1' }] }).ok).toBe(false);
   expect(validateWrite(ctx, { ...dsc('x'), citations: [{ node: 'area:m' }] })).toEqual({ ok: true });
   expect(validateWrite(ctx, { ...dsc('x'), citations: [{ node: 'dir:m' }] })).toEqual({ ok: true });
+  expect(validateWrite(ctx, { ...dsc('x'), citations: [{ node: 'dir:.' }] })).toEqual({ ok: true });
 });
 
 test('a {node, path} citation checks the path, range and ownership too', async () => {

@@ -40,7 +40,7 @@ async function setup(extra = '', other: Record<string, string> = {}) {
 
 test('every route needs the token', async () => {
   const { get, server } = await setup();
-  for (const p of ['/api/stack', '/api/view', `/api/node/${encodeURIComponent(KEEP)}`, '/api/spec', '/api/groups', '/api/reading', '/api/events']) {
+  for (const p of ['/api/stack', '/api/view', `/api/node/${encodeURIComponent(KEEP)}`, '/api/spec', '/api/groups', '/api/screen', '/api/reading', '/api/events']) {
     expect((await get(p, null)).status).toBe(401);
   }
   for (const [p, body] of [['/api/select', { nodes: [] }], ['/api/review', { id: 1, status: 'accepted' }]] as const) {
@@ -61,7 +61,15 @@ test('read routes return their top-level keys', async () => {
   expect(node).toMatchObject({ id: KEEP, at: 'head', tone: 'changed' });
   expect(Object.keys(node)).toEqual(expect.arrayContaining(['facts', 'descriptions', 'risks', 'testedBy', 'spec', 'groups', 'steps', 'questions']));
   expect((await json(`/api/node/${encodeURIComponent(GONE)}`)).at).toBe('base');
-  expect(Object.keys(await json('/api/groups'))).toEqual(['groups', 'steps']);
+  const groups = await json('/api/groups');
+  expect(Object.keys(groups)).toEqual(['groups', 'steps']);
+  for (const st of groups.steps) expect(st).toMatchObject({ at: expect.any(String), lit: expect.any(Array) });
+  const root = await json('/api/screen');
+  expect(root).toMatchObject({ kind: 'cards', at: 'root', page: { index: 0, total: 1 } });
+  expect(root.cards.length).toBeGreaterThan(0);
+  const focus = await json(`/api/screen?at=${enc}&layers=stack`);
+  expect(focus).toMatchObject({ kind: 'focus', at: KEEP });
+  expect(focus.callers.map((c: { id: string }) => c.id)).toContain('sym:m.py#caller:function');
   expect(Array.isArray((await json('/api/reading?order=by-pr')).steps)).toBe(true);
   expect(Object.keys(await json(`/api/paths/${enc}`))).toContain('paths');
   expect(await json(`/api/tests/${enc}`)).toMatchObject({ id: KEEP, trust: 'likely' });
@@ -78,6 +86,9 @@ test('unknown ids give 404; bad params give 400', async () => {
   expect((await get(`/api/diff/${encodeURIComponent('sym:x.py#y:function')}`)).status).toBe(404);
   expect((await get('/api/trace?id=sym:nope')).status).toBe(404);
   expect((await get('/api/view?layers=bogus')).status).toBe(400);
+  expect((await get('/api/screen?at=area:nope')).status).toBe(404);
+  expect((await get(`/api/screen?at=${encodeURIComponent('sym:x.py#y:function')}`)).status).toBe(404);
+  expect((await get('/api/screen?page=-1')).status).toBe(400);
   expect((await get('/api/reading?order=bogus')).status).toBe(400);
 }, 60000);
 

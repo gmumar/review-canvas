@@ -22,7 +22,9 @@ function graphNodeExists(g: CommitGraph, id: string): boolean {
   if (id.startsWith('sym:')) return g.symbols.has(id);
   if (id.startsWith('file:')) return g.files.some((f) => f.path === id.slice(5));
   if (id.startsWith('dir:')) {
-    const prefix = `${id.slice(4).replace(/\/$/, '')}/`;
+    const dir = id.slice(4).replace(/\/$/, '');
+    if (dir === '.') return g.files.length > 0;
+    const prefix = `${dir}/`;
     return g.files.some((f) => f.path.startsWith(prefix));
   }
   if (id.startsWith('edge:')) {
