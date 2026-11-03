@@ -539,10 +539,12 @@ function makeModel(s: ReviewSession, layers: LayerMode) {
     };
     const allCallers = neighbours(g.in.get(id) ?? [], 'src');
     const allCallees = neighbours(g.out.get(id) ?? [], 'dst');
-    const allSiblings = layout({ kind: 'file', path: self.paths[0]! }).ents.filter((e) => e.sym !== id)
-      .sort((a, b) => changedFirst(a, b) || byReading(a, b));
     const callers = allCallers.slice(0, MAX_NEIGHBOURS);
     const callees = allCallees.slice(0, MAX_NEIGHBOURS);
+    // A neighbour already shown as a caller or callee is not repeated under "Also in <file>".
+    const shownNeighbours = new Set([...callers, ...callees].map((e) => e.sym));
+    const allSiblings = layout({ kind: 'file', path: self.paths[0]! }).ents.filter((e) => e.sym !== id && !shownNeighbours.has(e.sym))
+      .sort((a, b) => changedFirst(a, b) || byReading(a, b));
     const siblings = allSiblings.slice(0, MAX_SIBLINGS);
 
     const d = changedIds.has(id) ? await diffCounts(id) : null;

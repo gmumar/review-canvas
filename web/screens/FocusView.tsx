@@ -55,7 +55,8 @@ export function FocusView({ screen, lit, onOpen, onPart, onTrace }: FocusViewPro
   }
   const ai = new Set([...aiOnly].filter((id) => !solid.has(id)));
   const file = focus.path ?? pathOfSymbol(focus.id);
-  const parts = focus.parts;
+  // A symbol with no step has one placeholder part with no number: there is nothing to read in parts.
+  const parts = focus.parts.length === 1 && focus.parts[0]!.n === '' ? [] : focus.parts;
   return (
     <section className="fc" aria-label={`Inside ${focus.label}`}>
       {screen.headline.text !== '' && <p className="fc-headline">{screen.headline.title !== null && <strong>{screen.headline.title}: </strong>}{screen.headline.text}</p>}

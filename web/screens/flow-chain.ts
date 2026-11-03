@@ -1,7 +1,8 @@
 import type { FlowPathDto, Trust } from '../api.ts';
 import { pathOfSymbol } from '../flow/flow-state.ts';
 
-export interface ChainNode { id: string; label: string; file: string; changed: boolean; trust: Trust }
+/** `from` is the node this one was reached from (null for the start). */
+export interface ChainNode { id: string; label: string; file: string; changed: boolean; trust: Trust; from: string | null }
 
 const FLOW_PREFIX = 'flow:';
 /** The symbol id of a `flow:<sym id>` route target, or null for any other target. */
@@ -33,19 +34,37 @@ export function chainOf(path: FlowPathDto, changed: ReadonlySet<string> = new Se
     next.set(from, list);
   }
   const trustOf = new Map<string, Trust>([[path.start, 'certain']]);
+  const parent = new Map<string, string>();
   const order: string[] = [];
   const seen = new Set<string>();
-  const take = (id: string, trust: Trust): void => { seen.add(id); order.push(id); trustOf.set(id, trustOf.get(id) ?? trust); };
+  const take = (id: string, trust: Trust, from?: string): void => {
+    seen.add(id); order.push(id); trustOf.set(id, trustOf.get(id) ?? trust);
+    if (from !== undefined) parent.set(id, from);
+  };
 
   take(path.start, 'certain');
   for (let at = path.start, step = next.get(at)?.find((n) => !seen.has(n.to)); step; step = next.get(at)?.find((n) => !seen.has(n.to))) {
-    take(step.to, step.trust);
+    take(step.to, step.trust, at);
     at = step.to;
   }
   for (let i = 0; i < order.length; i++) {
-    for (const n of next.get(order[i]!) ?? []) if (!seen.has(n.to)) take(n.to, n.trust);
+    for (const n of next.get(order[i]!) ?? []) if (!seen.has(n.to)) take(n.to, n.trust, order[i]!);
   }
   for (const id of path.nodes) if (!seen.has(id)) take(id, 'certain');
 
-  return order.map((id) => ({ id, label: labelOfSymbol(id), file: pathOfSymbol(id), changed: changed.has(id), trust: trustOf.get(id) ?? 'certain' }));
+  return order.map((id) => ({ id, label: labelOfSymbol(id), file: pathOfSymbol(id), changed: changed.has(id), trust: trustOf.get(id) ?? 'certain', from: parent.get(id) ?? null }));
+}
+
+/** Which version the flow screen opens on: Before when After has nothing past the start but Before has more (a removed function). */
+export function defaultView(cmp: { before: FlowPathDto; after: FlowPathDto }): 'before' | 'after' {
+  return cmp.after.nodes.length <= 1 && cmp.before.nodes.length > 1 ? 'before' : 'after';
+}
+
+export interface ShownNode extends ChainNode {
+  /** The id to open and to highlight (a head id), or null when the function no longer exists. */
+  head: string | null;
+}
+/** The chain with each node's head id: the Before view holds base ids, which `headIds` maps (renames, moves). */
+export function withHeadIds(chain: ChainNode[], headIds: Record<string, string> | null): ShownNode[] {
+  return chain.map((n) => ({ ...n, head: headIds === null ? n.id : headIds[n.id] ?? null }));
 }

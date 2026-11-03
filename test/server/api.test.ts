@@ -110,8 +110,10 @@ test('spec is null without a spec', async () => {
 test('trace with before=1 returns before, after and diff', async () => {
   const { json } = await setup();
   const t = await json(`/api/trace?id=${encodeURIComponent('sym:m.py#caller:function')}&dir=forward&before=1`);
-  expect(Object.keys(t).sort()).toEqual(['after', 'before', 'diff']);
+  expect(Object.keys(t).sort()).toEqual(['after', 'before', 'changed', 'diff', 'headIds']);
   expect(t.diff.nodes.length).toBeGreaterThan(0);
+  expect(Array.isArray(t.changed)).toBe(true);
+  for (const id of t.changed) expect(t.after.nodes.concat(t.before.nodes)).toContain(id);
 }, 60000);
 
 test('review sets status and returns the annotation', async () => {

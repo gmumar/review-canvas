@@ -51,7 +51,13 @@ export interface GroupsDto { groups: GroupDto[]; steps: StepDto[] }
 export type ReadingStepDto = ReadingStep & { narration: Annotation | null };
 export interface ReadingDto { order: ReadingOrder; steps: ReadingStepDto[] }
 export type FlowPathDto = Omit<FlowPath, 'gaps'> & { gaps: (Gap & { key: string; filled: { to: string; annotationId: number } | null })[] };
-export interface TraceCompareDto { before: FlowPathDto; after: FlowPathDto; diff: FlowDiff }
+export interface TraceCompareDto {
+  before: FlowPathDto; after: FlowPathDto; diff: FlowDiff;
+  /** Ids in either trace whose tone is changed. */
+  changed: string[];
+  /** Before-trace node id -> its id in head; a removed node has no entry. */
+  headIds: Record<string, string>;
+}
 export interface PathsDto { id: string; paths: EntryPath[] }
 export interface TestsDto { id: string; tests: string[]; trust: Trust }
 

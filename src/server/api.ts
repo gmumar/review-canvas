@@ -139,7 +139,13 @@ async function trace(s: ReviewSession, id: string, dir: 'forward' | 'backward', 
   const beforePath: FlowPath = s.base.symbols.has(baseId)
     ? await addClues(s.repo, s.base, traceFlow(s.base, baseId, dir, TRACE_DEPTH))
     : { start: id, direction: dir, nodes: [], edges: [], gaps: [] };
-  return { before: withKeys(beforePath), after: withKeys(after), diff: compareFlows(beforePath, after, idMapFrom(changes)) };
+  const map = idMapFrom(changes);
+  const inTrace = new Set([...beforePath.nodes.map((n) => map.get(n) ?? n), ...after.nodes]);
+  const changed = [...inTrace, ...beforePath.nodes].filter((n) => nodeTone(s, n) === 'changed');
+  // Each before-trace node that still exists in head, by its head id (renames and moves); removed ones are absent.
+  const headIds: Record<string, string> = {};
+  for (const n of beforePath.nodes) { const h = map.get(n) ?? n; if (s.head.symbols.has(h)) headIds[n] = h; }
+  return { before: withKeys(beforePath), after: withKeys(after), diff: compareFlows(beforePath, after, map), changed: [...new Set(changed)], headIds };
 }
 
 /** Streams session events as server-sent events; listeners go away when the client does. */

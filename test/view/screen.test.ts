@@ -165,8 +165,9 @@ test('file shows its symbols; sym is a focus screen with callers and callees', a
   const b = mkSym('m.py', 'b', 5);
   const c = mkSym('m.py', 'c', 10);
   const other = mkSym('n.py', 'z', 1);
+  const d = mkSym('m.py', 'd', 15);
   const s = fake({
-    areas: { '.': ['m.py', 'n.py'] }, syms: [a, b, c, other], changed: [a.id, b.id, c.id],
+    areas: { '.': ['m.py', 'n.py'] }, syms: [a, b, c, other, d], changed: [a.id, b.id, c.id],
     edges: [call(a, b), call(b, c), call(other, b)], descriptions: { [b.id]: 'does b' },
   });
   const f = cards(await buildScreen(s, 'file:m.py', { layers: stack }));
@@ -180,7 +181,9 @@ test('file shows its symbols; sym is a focus screen with callers and callees', a
   expect(x.headline.title).toBe('does b');
   expect(x.callers.map((c2) => c2.id).sort()).toEqual([a.id, other.id].sort());
   expect(x.callees.map((c2) => c2.id)).toEqual([c.id]);
-  expect(x.siblings.map((c2) => c2.id)).toEqual([a.id, c.id]);
+  // a and c are already shown as caller and callee, so only d is left under "Also in".
+  expect(x.siblings.map((c2) => c2.id)).toEqual([d.id]);
+  expect(x.moreSiblings).toBe(0);
   expect(x.focus.parts).toHaveLength(1);
   expect(x.crumbs.map((c2) => c2.id)).toEqual(['root', 'area:.', 'file:m.py', b.id]);
 });
