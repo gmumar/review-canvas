@@ -52,3 +52,4 @@ These come from Plan 4's task reviews and its final whole-branch review (2026-11
 ## Seen at merge
 - **Flaky test.** One test failed once in a full run, then passed in three straight runs. It was not identified. Likely a timing-sensitive serve or SSE test.
 - **Esc key.** Esc in the question box also clears the canvas highlight.
+- **Leaked test servers.** A test run left two `serve feat-3` processes running on temp fixtures, probably the flaky run. The serve tests must kill the child process on failure or timeout.
