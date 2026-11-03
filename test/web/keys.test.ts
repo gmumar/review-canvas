@@ -14,13 +14,12 @@ describe('shouldHandleKey', () => {
 });
 
 describe('escAction', () => {
-  it('closes the drawer, then the rail drawer, then goes back a page, then up', () => {
-    expect(escAction({ detail: true, rail: true, page: 2, canGoUp: true })).toBe('drawer');
-    expect(escAction({ detail: false, rail: true, page: 2, canGoUp: true })).toBe('rail');
-    expect(escAction({ detail: false, rail: false, page: 2, canGoUp: true })).toBe('page');
-    expect(escAction({ detail: false, rail: false, page: 1, canGoUp: false })).toBe('page');
-    expect(escAction({ detail: false, rail: false, page: 0, canGoUp: true })).toBe('up');
-    expect(escAction({ detail: false, rail: false, page: 0, canGoUp: false })).toBeNull();
+  it('closes the drawer, then the rail drawer, then clears the keep set, then closes a box', () => {
+    expect(escAction({ detail: true, rail: true, keep: true, open: true })).toBe('drawer');
+    expect(escAction({ detail: false, rail: true, keep: true, open: true })).toBe('rail');
+    expect(escAction({ detail: false, rail: false, keep: true, open: true })).toBe('keep');
+    expect(escAction({ detail: false, rail: false, keep: false, open: true })).toBe('close');
+    expect(escAction({ detail: false, rail: false, keep: false, open: false })).toBeNull();
   });
 });
 
