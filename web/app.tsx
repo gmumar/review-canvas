@@ -71,7 +71,7 @@ export function App() {
   const keepKey = route.keep.join(',');
   useEffect(() => {
     let alive = true;
-    getTree(route.open, route.keep, layers).then((t) => {
+    getTree(route.open, route.keep, layers, route.trace === true).then((t) => {
       if (!alive) return;
       // Same data as before: keep the object, so nothing re-lays out.
       const ask = { fit: `${layers}|${keepKey}`, focus: route.at, open: route.open, keep: route.keep };
@@ -79,7 +79,7 @@ export function App() {
       setFail(null);
     }, (e: unknown) => { if (alive) setFail(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
-  }, [openKey, keepKey, layers, refresh, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openKey, keepKey, route.trace, layers, refresh, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
   // Refetch the tree and panels only after annotation events, coalescing bursts.
@@ -186,7 +186,7 @@ export function App() {
   const onSymbol = useCallback((n: TreeNode) => openFunction(n.id, n.label), [openFunction]);
   // Trace: the nodes on the path join the keep set and their links animate.
   const trace = useCallback((id: string, dir: 'forward' | 'backward') => {
-    getTrace(id, dir).then((p) => setRoute(setKeep(current(), p.nodes.slice(0, MAX_IDS))), () => { /* the canvas stays as it was */ });
+    getTrace(id, dir).then((p) => setRoute(setKeep(current(), p.nodes.slice(0, MAX_IDS), true)), () => { /* the canvas stays as it was */ });
   }, [setRoute]);
 
   const crumbs = useMemo(() => crumbsOf(tree, route.at), [tree, route.at]);

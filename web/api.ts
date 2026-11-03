@@ -98,10 +98,11 @@ export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, o
   return api(`/api/screen?${q.toString()}`);
 };
 export interface TreeDto { nodes: TreeNode[]; links: TreeLink[] }
-export const getTree = (open: string[], keep: string[], layers: LayersParam = 'stack'): Promise<TreeDto> => {
+export const getTree = (open: string[], keep: string[], layers: LayersParam = 'stack', trace = false): Promise<TreeDto> => {
   const q = new URLSearchParams();
   if (open.length > 0) q.set('open', open.join(','));
   if (keep.length > 0) q.set('keep', keep.join(','));
+  if (trace && keep.length > 0) q.set('flow', '1');
   if (layers !== 'stack') q.set('layers', layers);
   const qs = q.toString();
   return api(`/api/tree${qs ? `?${qs}` : ''}`);

@@ -92,13 +92,15 @@ test('the merged trust is the weakest of the pair', async () => {
   expect(strong).not.toBe('certain');
 });
 
-test('flow is set only between kept endpoints', async () => {
+test('flow is set only for a trace, and only between kept endpoints', async () => {
   const s = small([call(A, B), call(A, B2)]);
-  const t = await buildTree(s, { open: [], keep: [A.id, B.id], layers: stack });
+  const plain = await buildTree(s, { open: [], keep: [A.id, B.id], layers: stack });
+  expect(plain.links.every((l) => !l.flow)).toBe(true);
+  const t = await buildTree(s, { open: [], keep: [A.id, B.id], layers: stack, flow: true });
   const link = (src: string, dst: string) => t.links.find((l) => l.src === src && l.dst === dst);
   expect(link(A.id, B.id)?.flow).toBe(true);
   expect(link(A.id, 'file:b/n.py')?.flow).toBe(false);
-  const only = await buildTree(s, { open: [], keep: [A.id], layers: stack });
+  const only = await buildTree(s, { open: [], keep: [A.id], layers: stack, flow: true });
   expect(only.links.every((l) => !l.flow)).toBe(true);
 });
 

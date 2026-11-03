@@ -40,7 +40,7 @@ export function clickBox(v: Route, nodes: OpenNode[], id: string): Route {
   if (node.open) return close(v, nodes, id, node.parent);
   const by = parents(nodes);
   const sibs = node.id.startsWith('more:') ? new Set<string>() : new Set(nodes.filter((n) => n.parent === node.parent && n.id !== id).flatMap((n) => [...subtree(nodes, n.id)]));
-  return { open: uniq([...v.open.filter((o) => !sibs.has(o)), ...path(by, id)]), keep: v.keep, at: id };
+  return { open: uniq([...v.open.filter((o) => !sibs.has(o)), ...path(by, id)]), keep: v.keep, at: id, ...(v.trace === true ? { trace: true } : {}) };
 }
 
 /** A crumb click: everything below `id` collapses, kept boxes included. The root crumb collapses everything. */
@@ -53,15 +53,15 @@ export function collapseTo(v: Route, nodes: OpenNode[], id: string): Route {
 
 /** A click on a function: it and its direct callers and callees join the keep set (the newest `MAX_IDS` are kept). */
 export function keepFunction(v: Route, id: string, neighbours: string[]): Route {
-  return { ...v, keep: uniq([...v.keep, id, ...neighbours]).slice(-MAX_IDS), at: id };
+  return { ...v, keep: uniq([...v.keep, id, ...neighbours]).slice(-MAX_IDS), at: id, trace: false };
 }
 
-/** Replaces the keep set (a step, a trace). */
-export const setKeep = (v: Route, ids: string[]): Route => ({ ...v, keep: uniq(ids).slice(0, MAX_IDS) });
+/** Replaces the keep set (a step, or with `trace` a trace, whose links then animate). */
+export const setKeep = (v: Route, ids: string[], trace = false): Route => ({ ...v, keep: uniq(ids).slice(0, MAX_IDS), trace });
 
 /** Esc with no drawer open: the keep set clears first, then the deepest open box closes. Null when there is nothing to do. */
 export function escape(v: Route, nodes: OpenNode[]): Route | null {
-  if (v.keep.length > 0) return { ...v, keep: [] };
+  if (v.keep.length > 0) return { ...v, keep: [], trace: false };
   const by = parents(nodes);
   const open = nodes.filter((n) => n.open && n.id !== 'root' && v.open.includes(n.id));
   if (open.length === 0) return null;

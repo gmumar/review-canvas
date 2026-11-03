@@ -3,9 +3,9 @@ import { useCallback, useSyncExternalStore } from 'react';
 /**
  * What the canvas shows, kept in location.hash so browser back and forward work.
  * `open`: boxes the reviewer opened. `keep`: boxes held open (a step, a function and its neighbours, a trace).
- * `at`: the last box clicked, for the breadcrumb.
+ * `at`: the last box clicked, for the breadcrumb. `trace`: the keep set is a trace, so its links animate as a flow.
  */
-export interface Route { open: string[]; keep: string[]; at: string | null }
+export interface Route { open: string[]; keep: string[]; at: string | null; trace?: boolean }
 
 /** The server takes at most this many ids per list. */
 export const MAX_IDS = 50;
@@ -20,7 +20,8 @@ export function parseHash(hash: string): Route {
   if (q < 0) return { ...EMPTY_ROUTE, open: [], keep: [] };
   const params = new URLSearchParams(hash.slice(q + 1));
   const at = params.get('at');
-  return { open: list(params.get('open')), keep: list(params.get('keep')), at: at === null || at === '' ? null : at };
+  const keep = list(params.get('keep'));
+  return { open: list(params.get('open')), keep, at: at === null || at === '' ? null : at, ...(params.get('trace') === '1' && keep.length > 0 ? { trace: true } : {}) };
 }
 
 export function toHash(r: Route): string {
@@ -28,6 +29,7 @@ export function toHash(r: Route): string {
   if (r.open.length > 0) p.set('open', r.open.join(','));
   if (r.keep.length > 0) p.set('keep', r.keep.join(','));
   if (r.at !== null) p.set('at', r.at);
+  if (r.trace === true && r.keep.length > 0) p.set('trace', '1');
   const q = p.toString();
   return q === '' ? '#/' : `#/?${q}`;
 }

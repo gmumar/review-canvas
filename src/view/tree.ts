@@ -25,7 +25,7 @@ export interface TreeLink {
   src: string; dst: string; count: number; kinds: Record<LinkKind, number>; trust: Trust;
   /** Up to 5 labels of the functions or files the link points at. */
   names: string[];
-  /** Both ends of at least one edge are in the keep set. */
+  /** A trace is shown (`flow`) and both ends of at least one edge are in the keep set. */
   flow: boolean;
 }
 export interface Tree { nodes: TreeNode[]; links: TreeLink[] }
@@ -37,7 +37,7 @@ const MORE_ROOM = 100;
  * The visible part of the whole tree: the root's children, plus the children of every open node.
  * A node is open when it is in `open` or is an ancestor of a `keep` id. Ids that do not exist are ignored.
  */
-export async function buildTree(s: ReviewSession, opts: { open: string[]; keep: string[]; layers: LayerMode }): Promise<Tree> {
+export async function buildTree(s: ReviewSession, opts: { open: string[]; keep: string[]; layers: LayerMode; flow?: boolean }): Promise<Tree> {
   const m = makeModel(s, opts.layers, null, 'all');
   const exists = (id: string): boolean => { try { m.parse(id); return true; } catch { return false; } };
 
@@ -164,7 +164,7 @@ export async function buildTree(s: ReviewSession, opts: { open: string[]; keep: 
     a.kinds[e.kind]++;
     if (TRUST_RANK[e.trust] < TRUST_RANK[a.trust]) a.trust = e.trust;
     a.names.add(m.nameOf(e.dst));
-    if (keepSet.has(e.src) && keepSet.has(e.dst)) a.flow = true;
+    if (opts.flow === true && keepSet.has(e.src) && keepSet.has(e.dst)) a.flow = true;
   });
   const byText = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
   const links = [...acc.values()].map((a): TreeLink => ({

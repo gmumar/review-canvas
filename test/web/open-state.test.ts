@@ -72,7 +72,7 @@ describe('escape', () => {
   it('clears the keep set first, then closes the deepest open box, then does nothing', () => {
     const nodes = tree(['a', 'a1']);
     const a = escape(route(['a', 'a1'], ['f1']), nodes)!;
-    expect(a).toEqual(route(['a', 'a1'], []));
+    expect(a).toEqual({ ...route(['a', 'a1'], []), trace: false });
     const b = escape(a, nodes)!;
     expect(b.open).toEqual(['a']);
     expect(b.at).toBe('a');
@@ -80,5 +80,15 @@ describe('escape', () => {
     expect(c.open).toEqual([]);
     expect(c.at).toBeNull();
     expect(escape(c, tree())).toBeNull();
+  });
+});
+
+describe('trace flag', () => {
+  it('is set only by a trace, and a function click or Esc clears it', () => {
+    const t = setKeep(route([], []), ['f', 'g'], true);
+    expect(t.trace).toBe(true);
+    expect(setKeep(route([], []), ['f']).trace).toBe(false);
+    expect(keepFunction(t, 'h', []).trace).toBe(false);
+    expect(escape(t, tree(['a']))?.trace).toBe(false);
   });
 });

@@ -18,3 +18,11 @@ describe('router', () => {
     expect(parseHash('#/?open=a,,a,b').open).toEqual(['a', 'b']);
   });
 });
+
+describe('trace in the hash', () => {
+  it('round-trips trace=1 with a keep set, and drops it without one', () => {
+    const r = { open: [], keep: ['sym:a'], at: null, trace: true };
+    expect(parseHash(toHash(r))).toEqual(r);
+    expect(toHash({ open: [], keep: [], at: null, trace: true })).toBe('#/');
+  });
+});

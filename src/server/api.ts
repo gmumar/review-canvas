@@ -202,7 +202,7 @@ export function registerApi(): void {
   });
   json('GET', '/api/tree', (_req, _res, ctx) => {
     const list = (name: string): string[] => (ctx.url.searchParams.get(name) ?? '').split(',').filter((id) => id).slice(0, MAX_TREE_IDS);
-    return buildTree(ctx.session, { open: list('open'), keep: list('keep'), layers: parseLayers(ctx.url.searchParams.get('layers')) });
+    return buildTree(ctx.session, { open: list('open'), keep: list('keep'), layers: parseLayers(ctx.url.searchParams.get('layers')), flow: ctx.url.searchParams.get('flow') === '1' });
   });
   json('GET', '/api/groups', (_req, _res, ctx) => {
     const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')), parseScope(ctx.url.searchParams.get('scope')));
