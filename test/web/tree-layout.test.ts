@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closedSize, layoutTree, union, type Box, type LayoutNode } from '../../web/canvas2/tree-layout.ts';
+import { closedSize, gridLayout, layoutTree, union, type Box, type LayoutNode } from '../../web/canvas2/tree-layout.ts';
 import { linkLabel, linkTitle } from '../../web/canvas2/link-label.ts';
 
 const node = (id: string, parent: string | null, open = false): LayoutNode => ({ id, parent, label: id, open });
@@ -41,6 +41,27 @@ describe('layoutTree', () => {
   });
 });
 
+describe('grid for link-free children', () => {
+  it('wraps into rows, roughly 16:9, without overlap', () => {
+    const sizes = Array.from({ length: 24 }, () => ({ w: 160, h: 44 }));
+    const g = gridLayout(sizes);
+    expect(g.w / g.h).toBeGreaterThan(1.2);
+    expect(g.w / g.h).toBeLessThan(3);
+    expect(new Set(g.at.map((p) => p.y)).size).toBeGreaterThan(1);
+    sizes.forEach((s, i) => sizes.forEach((t, j) => {
+      if (i < j) expect(overlap({ ...g.at[i]!, ...s }, { ...g.at[j]!, ...t })).toBe(false);
+    }));
+    expect(gridLayout([])).toEqual({ at: [], w: 0, h: 0 });
+  });
+  it('lays out the root level as a grid when nothing links the top boxes', async () => {
+    const flat = [node('root', null, true), ...Array.from({ length: 20 }, (_, i) => node(`d${i}`, 'root'))];
+    const out = await layoutTree(flat, []);
+    const u = union([...out.values()])!;
+    expect(u.w / u.h).toBeLessThan(3.5);
+    expect(u.h).toBeLessThan(20 * 64 / 2);
+  });
+});
+
 describe('link labels', () => {
   const k = (calls: number, references: number, imports: number) => ({ calls, references, imports });
   it('says calls, imports or uses from the kinds', () => {
@@ -50,6 +71,12 @@ describe('link labels', () => {
   });
   it('shows two names and counts the rest', () => {
     expect(linkLabel({ kinds: k(3, 2, 0), names: ['GraphDiscrepancyDetector', 'load_nodes_from_file', 'c', 'd', 'e'], count: 5 })).toBe('uses GraphDiscrepancyDetector, load_nodes_from_file +3');
+  });
+  it('fits the names into about three lines and counts the rest', () => {
+    const long = ['a'.repeat(50), 'b'.repeat(50), 'c'];
+    const t = linkLabel({ kinds: k(3, 0, 0), names: long, count: 3 });
+    expect(t).toBe(`calls ${'a'.repeat(50)} +2`);
+    expect(linkLabel({ kinds: k(1, 0, 0), names: ['x'.repeat(200)], count: 1 }).length).toBeLessThan(90);
   });
   it('the hover text lists all names and the trust', () => {
     expect(linkTitle({ kinds: k(1, 0, 0), names: ['a', 'b', 'c'], count: 7, trust: 'ai' })).toBe('calls a, b, c and 4 more (inferred by AI)');

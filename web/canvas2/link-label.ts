@@ -1,6 +1,8 @@
 import type { TreeLink } from '../api.ts';
 
-const SHOWN = 2;
+/** Names shown add up to about three lines of a 180 px label; the rest count towards "+N". */
+const BUDGET = 80;
+const MAX_NAME = 80;
 
 /** The verb for a link: only calls, only imports, or "uses" for anything else. */
 export function linkVerb(kinds: TreeLink['kinds']): 'calls' | 'imports' | 'uses' {
@@ -9,9 +11,15 @@ export function linkVerb(kinds: TreeLink['kinds']): 'calls' | 'imports' | 'uses'
   return 'uses';
 }
 
-/** "uses GraphDiscrepancyDetector, load_nodes_from_file +3": the verb, the first names, and how many links are left. */
+/** "uses GraphDiscrepancyDetector, load_nodes_from_file +3": the verb, the names that fit, and how many links are left. */
 export function linkLabel(l: Pick<TreeLink, 'kinds' | 'names' | 'count'>): string {
-  const shown = l.names.slice(0, SHOWN);
+  const shown: string[] = [];
+  let used = 0;
+  for (const raw of l.names) {
+    const name = raw.length > MAX_NAME ? `${raw.slice(0, MAX_NAME - 1)}…` : raw;
+    if (shown.length > 0 && (shown.length >= 2 || used + name.length > BUDGET)) break;
+    shown.push(name); used += name.length + 2;
+  }
   const more = l.count - shown.length;
   return [linkVerb(l.kinds), shown.join(', '), more > 0 ? `+${more}` : ''].filter((s) => s !== '').join(' ');
 }

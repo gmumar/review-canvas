@@ -124,3 +124,18 @@ test('unknown ids are ignored', async () => {
   const t = await buildTree(small(), { open: ['area:nope', 'sym:x.py#y:function', 'zzz', 'more:nope'], keep: ['file:nope.py', 'dir:ghost'], layers: stack });
   expect(ids(t)).toEqual(['root', 'area:a', 'area:b']);
 });
+
+test('every link endpoint is a node in the response, also with folded and kept nodes', async () => {
+  const files = Array.from({ length: 8 }, (_, i) => `src/m${i}.py`);
+  const syms = files.flatMap((f) => [mkSym(f, 'a'), mkSym(f, 'b')]);
+  const edges = syms.slice(0, -1).map((s, i) => call(s, syms[i + 1]!));
+  const s = fake({ src: files }, syms, [syms[0]!.id], edges);
+  for (const opts of [{ open: [], keep: [] }, { open: ['area:src'], keep: [] }, { open: ['area:src'], keep: [syms[5]!.id, syms[12]!.id] }]) {
+    const t = await buildTree(s, { ...opts, layers: stack });
+    const ids = new Set(t.nodes.map((n) => n.id));
+    for (const l of t.links) {
+      expect(ids.has(l.src), `src ${l.src}`).toBe(true);
+      expect(ids.has(l.dst), `dst ${l.dst}`).toBe(true);
+    }
+  }
+});
