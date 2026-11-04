@@ -227,12 +227,17 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
     const edges: Edge[] = drawnLinks.map(({ l, route }) => {
       const id = linkKey(l);
       const look = looks.get(id) ?? { bright: false, label: false, force: false };
-      const colour = l.flow ? 'var(--accent)' : look.bright ? '#8A93B2' : 'rgba(75, 83, 112, 0.5)';
+      // A link between two rows of one page runs down the page's left lanes: drawn above the page (whose sheet would
+      // hide it) and never as faint as links across the canvas, so a file's own dependencies stay readable.
+      const sp = live.get(l.src)?.parent ?? null;
+      const inPage = sp !== null && sp === live.get(l.dst)?.parent && lookOf(live.get(sp)!) === 'page';
+      const colour = l.flow ? 'var(--accent)' : look.bright ? '#8A93B2' : inPage ? '#5C6582' : 'rgba(75, 83, 112, 0.5)';
       return {
         // Arrows run from what is used into the code that uses it (a dependency flows into its user).
         id, source: l.dst, target: l.src, type: 'link', animated: l.flow,
+        ...(inPage ? { zIndex: depth(sp) + 1 } : {}),
         data: { link: l, route, settled, label: look.label, force: look.force, onHover: setHoverEdge } satisfies LinkData,
-        style: { stroke: colour, strokeWidth: l.flow ? 2.5 : look.bright ? 2 : 1, opacity: l.flow || look.bright ? 1 : 0.35, ...(l.trust === 'ai' ? { strokeDasharray: '6 5' } : {}) },
+        style: { stroke: colour, strokeWidth: l.flow ? 2.5 : look.bright ? 2 : 1.25, opacity: l.flow || look.bright || inPage ? 1 : 0.35, ...(l.trust === 'ai' ? { strokeDasharray: '6 5' } : {}) },
         markerEnd: { type: MarkerType.ArrowClosed, color: colour, width: 12, height: 12 },
       };
     });

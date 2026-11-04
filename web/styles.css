@@ -228,7 +228,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx.k-folder .bx-label, .bx.k-group .bx-label { font-family: var(--font); font-size: 13.5px; }
 /* File: a page with its top right corner folded over. A group of files is a stack of pages. */
 .bx.k-file, .bx.k-group { border-radius: 6px 0 6px 6px; }
-.bx.k-file::after, .bx.k-group::after { content: ''; position: absolute; top: -1px; right: -1px; width: 13px; height: 13px; background: linear-gradient(225deg, var(--bg) 0 50%, rgba(var(--kc), 0.55) 50% 100%); border-bottom-left-radius: 3px; pointer-events: none; }
+/* The corner is cut off the box (what is behind shows through), and the fold sits in the cut. The clip reaches
+   8 px past the other edges so rings, shadows and the stack behind a group still show. */
+.bx.k-file, .bx.k-group { clip-path: polygon(-8px -8px, calc(100% - 21px) -8px, calc(100% + 8px) 21px, calc(100% + 8px) calc(100% + 8px), -8px calc(100% + 8px)); }
+.bx.k-file::after, .bx.k-group::after { content: ''; position: absolute; top: -1px; right: -1px; width: 14px; height: 14px; background: linear-gradient(225deg, transparent 0 50%, rgba(var(--kc), 0.55) 50% 100%); border-bottom-left-radius: 3px; pointer-events: none; }
 .bx.k-group.closed { box-shadow: 4px 4px 0 -1px var(--bg), 4px 4px 0 0 rgba(var(--kc), 0.35), 8px 8px 0 -1px var(--bg), 8px 8px 0 0 rgba(var(--kc), 0.2); }
 /* Function: a pill, something that runs. */
 .bx.k-function.closed { border-radius: 22px; }
@@ -243,7 +246,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx.page.changed { border-color: rgba(var(--kc), 0.55); }
 .bx.page.kept { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .bx.page .bx-head { height: 44px; border-radius: 6px 0 0 0; background: transparent; }
-.bx.page::after { background: linear-gradient(225deg, var(--bg) 0 50%, rgba(var(--kc), 0.55) 50% 100%); }
 /* A row: no card, just a line of the file. A change is a bar on the left, like a diff gutter. */
 .bx.row { border: 0; border-radius: 5px; background: transparent; box-shadow: none; }
 .bx.row .bx-head { width: 100%; height: 100%; gap: 8px; padding: 0 12px 0 0; border-radius: 5px; }
