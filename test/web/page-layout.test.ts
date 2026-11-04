@@ -15,7 +15,9 @@ describe('pageLayout', () => {
     expect(y('a')).toBeLessThan(y('b'));
     expect(y('b')).toBeLessThan(y('c'));
     expect(y('c')).toBeLessThan(y('m'));
-    expect(new Set([...p.at.values()].map((r) => r.w)).size).toBe(1);
+    const right = (id: string) => p.at.get(id)!.x + p.at.get(id)!.w;
+    expect(new Set(['a', 'b', 'c', 'm'].map(right)).size).toBe(1);
+    expect(p.at.get('c')!.x).toBe(p.at.get('b')!.x + 16);
     expect(p.w).toBeGreaterThanOrEqual(300);
     expect(p.at.get('a')!.h).toBe(ROW_H);
   });

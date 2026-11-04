@@ -52,8 +52,8 @@ export function assignLanes(spans: { key: string; a: number; b: number }[]): { l
 }
 
 /**
- * Rows in source order (by first line, then name; rows with no line last), each the full width of the page,
- * one under another below the header. A long name wraps and its row grows taller. Pure.
+ * Rows in source order (by first line, then name; rows with no line last), one under another below the header.
+ * A top-level row spans the page; a nested row is indented by 16 px per level and ends at the same right edge. A long name wraps and its row grows taller. Pure.
  * Returns each row's box relative to the page, and the page's size (at least `minW` wide).
  */
 export function pageLayout(rows: Row[], lanes: number, minW: number): { at: Map<string, RowBox>; w: number; h: number } {
@@ -65,9 +65,12 @@ export function pageLayout(rows: Row[], lanes: number, minW: number): { at: Map<
   const at = new Map<string, RowBox>();
   let y = PAGE_HEADER + TOP;
   for (const r of order) {
-    const perLine = Math.max(8, Math.floor((rowW - fixed(r)) / CHAR_W));
+    // A nested row is indented as a whole: it starts further in and is narrower; its text is not padded.
+    const indent = (r.nest ?? 0) * INDENT;
+    const w = rowW - indent;
+    const perLine = Math.max(8, Math.floor((w - FIXED_W) / CHAR_W));
     const h = ROW_H + (Math.ceil(rowName(r).length / perLine) - 1) * ROW_WRAP_H;
-    at.set(r.id, { x: left, y, w: rowW, h });
+    at.set(r.id, { x: left + indent, y, w, h });
     y += h + ROW_GAP;
   }
   return { at, w: Math.round(left + rowW + INSET), h: y - ROW_GAP + INSET };
