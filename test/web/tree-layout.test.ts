@@ -149,3 +149,32 @@ describe('route drawing', () => {
     expect(routePath([{ x: 0, y: 0 }, { x: 5, y: 0 }])).toBe('M0 0L5 0');
   });
 });
+
+describe('an open file is a page of rows', () => {
+  const nodes = [
+    { id: 'root', parent: null, label: 'root', open: true },
+    { id: 'file:a', parent: 'root', label: 'a.py', open: true, kind: 'file' },
+    { id: 's:a1', parent: 'file:a', label: 'helper()', open: false, kind: 'symbol', line: 30 },
+    { id: 's:a2', parent: 'file:a', label: 'main()', open: false, kind: 'symbol', line: 3 },
+    { id: 'file:b', parent: 'root', label: 'b.py', open: true, kind: 'file' },
+    { id: 's:b1', parent: 'file:b', label: 'run()', open: false, kind: 'symbol', line: 1 },
+  ];
+  it('lists rows in source order inside the page, and links enter and leave at the row', async () => {
+    const out = await layoutTree(nodes, [{ src: 's:a2', dst: 's:a1' }, { src: 's:b1', dst: 's:a2' }]);
+    const box = (id: string) => out.boxes.get(id)!;
+    expect(box('s:a2').y).toBeLessThan(box('s:a1').y);
+    for (const r of ['s:a1', 's:a2']) {
+      expect(box(r).x).toBeGreaterThanOrEqual(box('file:a').x);
+      expect(box(r).x + box(r).w).toBeLessThanOrEqual(box('file:a').x + box('file:a').w);
+    }
+    // Across pages: from main()'s row on the right of a.py into run()'s row on the left of b.py.
+    const across = out.routes.get('s:b1>s:a2')!;
+    expect(across[0]!.y).toBeCloseTo(box('s:a2').y + box('s:a2').h / 2, 0);
+    expect(across[across.length - 1]!.y).toBeCloseTo(box('s:b1').y + box('s:b1').h / 2, 0);
+    // Inside a page: a lane on the left, from helper()'s row up into main()'s row.
+    const inside = out.routes.get('s:a2>s:a1')!;
+    expect(inside).toHaveLength(4);
+    expect(inside[1]!.x).toBeLessThan(box('s:a1').x);
+    expect(inside[3]!.y).toBeCloseTo(box('s:a2').y + box('s:a2').h / 2, 0);
+  });
+});

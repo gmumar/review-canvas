@@ -19,6 +19,8 @@ export interface TreeNode {
   lines?: number; risk?: string; desc?: { text: string; stale: boolean };
   /** How many children it has, shown or not. */
   childCount: number;
+  /** A symbol: its first line in the file (head side, or base for a removed one), and how deeply it is nested (`A.b` is 1). */
+  line?: number; nest?: number;
 }
 export type LinkKind = 'calls' | 'references' | 'imports';
 export interface TreeLink {
@@ -77,6 +79,10 @@ export async function buildTree(s: ReviewSession, opts: { open: string[]; keep: 
     return m.layout(node).cards.map((ent) => ({ id: ent.id, ent }));
   };
 
+  const symbolPlace = (id: string): { line?: number; nest?: number } => {
+    const x = id.startsWith('sym:') ? s.head.symbols.get(id) ?? s.base.symbols.get(id) : undefined;
+    return x === undefined ? {} : { line: x.startLine, nest: x.qualifiedName.split('.').length - 1 };
+  };
   const nodes: TreeNode[] = [];
   const add = (n: TreeNode): void => { nodes.push(n); };
   const fromCard = (c: Card, parent: string, kids: number): TreeNode => ({
@@ -84,7 +90,7 @@ export async function buildTree(s: ReviewSession, opts: { open: string[]; keep: 
     open: c.kind !== 'symbol' && openSet.has(c.id), kept: keepSet.has(c.id),
     tone: c.tone, changes: c.changes, steps: c.steps, layers: c.layers,
     ...(c.lines !== undefined ? { lines: c.lines } : {}), ...(c.risk !== undefined ? { risk: c.risk } : {}),
-    ...(c.desc !== undefined ? { desc: c.desc } : {}), childCount: kids,
+    ...(c.desc !== undefined ? { desc: c.desc } : {}), childCount: kids, ...symbolPlace(c.id),
   });
 
   const rootKids = childrenOf('root');

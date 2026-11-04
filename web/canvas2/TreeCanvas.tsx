@@ -8,6 +8,7 @@ import { linkLabel, linkTitle } from './link-label.ts';
 import { compactPrs } from './pills.ts';
 import { boxKind, KIND_NAME } from './box-kind.ts';
 import { KindIcon } from './KindIcon.tsx';
+import { rowName } from './page-layout.ts';
 import { contains, pickView, readableUnion } from './view-pick.ts';
 import { labelPoint, routePath } from './route.ts';
 import { layoutTree, linkKey, union, type Box, type Layout } from './tree-layout.ts';
@@ -40,13 +41,31 @@ export const riskBadge = (risk: string): string => risk.split(' · ')[0]!;
 
 const FADED = 0.45;
 
-interface BoxData extends Record<string, unknown> { n: TreeNode; opacity: number; leaving: boolean; onClick: (n: TreeNode) => void; onHover: (id: string | null) => void }
+/** `look`: a box, an open file drawn as a page, or a row on a page (a symbol in an open file). */
+interface BoxData extends Record<string, unknown> { n: TreeNode; look: 'box' | 'page' | 'row'; opacity: number; leaving: boolean; onClick: (n: TreeNode) => void; onHover: (id: string | null) => void }
 
 function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
-  const { n, opacity, leaving, onClick, onHover } = data;
+  const { n, look, opacity, leaving, onClick, onHover } = data;
   const changed = n.tone === 'changed';
   const kind = boxKind(n);
-  const cls = `bx k-${kind} ${n.open ? 'open' : 'closed'}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
+  if (look === 'row') {
+    const rcls = `bx row k-${kind}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
+    return (
+      <div className={rcls} style={{ opacity }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)}>
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+        <button className="bx-head nodrag nopan" onClick={() => onClick(n)} title={`${KIND_NAME[kind]} ${n.label}${n.line !== undefined ? `, line ${n.line}` : ''}${n.desc !== undefined ? ` — ${n.desc.text}` : ''}`} tabIndex={leaving ? -1 : 0}>
+          <span className="row-ln">{n.line ?? ''}</span>
+          {(n.nest ?? 0) > 0 && <span className="row-indent" style={{ width: (n.nest ?? 0) * 16 }} />}
+          <KindIcon kind={kind} />
+          <span className="bx-label">{rowName(n)}</span>
+          {n.risk !== undefined && <span className="cd-badge icon-only" title={n.risk}><Warn /></span>}
+          {n.lines !== undefined && <span className="bx-lines" title={`${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed`}>±{n.lines.toLocaleString('en')}</span>}
+        </button>
+        <Handle type="source" position={Position.Right} isConnectable={false} />
+      </div>
+    );
+  }
+  const cls = `bx k-${kind}${look === 'page' ? ' page' : ''} ${n.open ? 'open' : 'closed'}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
   return (
     <div className={cls} style={{ opacity }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
@@ -54,9 +73,9 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
         <span className={`cd-dot${changed ? '' : ' off'}`} />
         <KindIcon kind={kind} />
         <span className="bx-label">{n.label}</span>
-        {n.open && n.risk !== undefined && <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>}
-        {n.open && n.steps > 0 && <span className="pill pill-steps">{plural(n.steps, 'step')}</span>}
-        {n.open && compactPrs(n.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
+        {n.open && n.risk !== undefined && (look === 'page' ? <span className="cd-badge icon-only" title={n.risk}><Warn /></span> : <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>)}
+        {n.open && look !== 'page' && n.steps > 0 && <span className="pill pill-steps">{plural(n.steps, 'step')}</span>}
+        {n.open && look !== 'page' && compactPrs(n.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
         {n.lines !== undefined && <span className="bx-lines" title={`${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed`}>{n.open ? `${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed` : `±${n.lines.toLocaleString('en')}`}</span>}
       </button>
       <Handle type="source" position={Position.Right} isConnectable={false} />
@@ -180,6 +199,9 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
     const mine = new Set(openIds);
     const faded = new Set(tree.nodes.filter((n) => n.parent !== null && n.parent !== 'root' && !n.kept && !n.open && (live.get(n.parent)?.open ?? false) && !mine.has(n.parent)).map((n) => n.id));
     const onClick = (n: TreeNode): void => (n.kind === 'symbol' ? onSymbol(n) : onBox(n.id));
+    const hasKids = new Set(tree.nodes.map((c) => c.parent));
+    const isPage = (n: TreeNode | undefined): boolean => n !== undefined && n.kind === 'file' && n.open && hasKids.has(n.id);
+    const lookOf = (n: TreeNode): BoxData['look'] => (isPage(n) ? 'page' : n.parent !== null && isPage(live.get(n.parent) ?? known.current.get(n.parent)) ? 'row' : 'box');
     const nodes: Node[] = [];
     for (const [id, placed] of frame) {
       const n = live.get(id) ?? known.current.get(id);
@@ -187,7 +209,7 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
       nodes.push({
         id, type: 'box', position: { x: placed.box.x, y: placed.box.y }, width: placed.box.w, height: placed.box.h,
         zIndex: depth(id), focusable: false, selectable: false, draggable: false,
-        data: { n, opacity: placed.opacity * (faded.has(id) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox } satisfies BoxData,
+        data: { n, look: lookOf(n), opacity: placed.opacity * (faded.has(id) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox } satisfies BoxData,
       } as Node);
     }
     const shown = new Set(nodes.map((n) => n.id));

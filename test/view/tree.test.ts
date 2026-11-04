@@ -141,3 +141,11 @@ test('every link endpoint is a node in the response, also with folded and kept n
     }
   }
 });
+
+test('a symbol carries its first line and nesting depth, so a file can list it in source order', async () => {
+  const t = await buildTree(small(), { open: [], keep: [B.id], layers: stack });
+  const b = t.nodes.find((n) => n.id === B.id)!;
+  expect(b.line).toBe(B.startLine);
+  expect(b.nest).toBe(B.qualifiedName.split('.').length - 1);
+  expect(t.nodes.find((n) => n.id === 'file:b/m.py')?.line).toBeUndefined();
+});

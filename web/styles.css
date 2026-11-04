@@ -238,6 +238,25 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx.k-class.k-class.kept { box-shadow: 0 0 0 3px var(--accent-ring), inset 0 0 0 3px var(--bg), inset 0 0 0 4px rgba(var(--kc), 0.3); }
 .bx.k-type { border-radius: 3px; }
 .bx.k-value { border-radius: 3px; }
+/* An open file is a page, like an editor: a darker sheet with the name as its tab, and its symbols as rows. */
+.bx.page.page { background: #0F1118; border-color: rgba(var(--kc), 0.3); box-shadow: none; }
+.bx.page.changed { border-color: rgba(var(--kc), 0.55); }
+.bx.page.kept { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.bx.page .bx-head { height: 44px; border-bottom: 1px solid rgba(var(--kc), 0.18); border-radius: 6px 0 0 0; background: rgba(var(--kc), 0.06); }
+.bx.page::after { background: linear-gradient(225deg, var(--bg) 0 50%, rgba(var(--kc), 0.55) 50% 100%); }
+/* A row: no card, just a line of the file. A change is a bar on the left, like a diff gutter. */
+.bx.row { border: 0; border-radius: 4px; background: transparent; box-shadow: none; }
+.bx.row .bx-head { width: 100%; height: 100%; gap: 6px; padding: 0 10px 0 0; border-radius: 4px; }
+.bx.row .bx-label { font: 500 12.5px/16px var(--mono); }
+.bx.row.changed { background: rgba(147, 162, 255, 0.07); box-shadow: inset 3px 0 0 var(--accent); }
+.bx.row.plain .bx-label { color: #AEB4C4; }
+.bx.row:hover { background: rgba(255, 255, 255, 0.05); }
+.bx.row.changed:hover { background: rgba(147, 162, 255, 0.13); }
+.bx.row.kept { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent), 0 0 0 1px var(--accent); }
+.bx.row.more { border: 0; }
+.cd-badge.icon-only { padding: 2px 4px; }
+.row-ln { flex: none; width: 34px; text-align: right; padding-right: 6px; font: 400 10.5px/16px var(--mono); color: #5D6478; font-variant-numeric: tabular-nums; }
+.row-indent { flex: none; align-self: stretch; border-right: 1px solid rgba(255, 255, 255, 0.06); margin-right: 2px; }
 .bx-lines { margin-left: auto; flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bx.open .bx-lines { font-size: 11px; }
 .bx.open .bx-label { flex: none; }

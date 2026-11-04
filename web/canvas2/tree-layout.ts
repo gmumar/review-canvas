@@ -1,8 +1,9 @@
 import ElkModule from 'elkjs/lib/elk.bundled.js';
-import type { ELK, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api.js';
+import type { ELK, ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs/lib/elk-api.js';
+import { laneX, pageLayout } from './page-layout.ts';
 
 export interface Box { x: number; y: number; w: number; h: number }
-export interface LayoutNode { id: string; parent: string | null; label: string; open: boolean }
+export interface LayoutNode { id: string; parent: string | null; label: string; open: boolean; kind?: string; line?: number; nest?: number }
 export interface LayoutLink { src: string; dst: string }
 
 export const PAD = 16;
@@ -20,6 +21,8 @@ export function closedSize(label: string): { w: number; h: number } {
 }
 /** An open box is at least as wide as its header. */
 const headerWidth = (label: string): number => Math.round(Math.max(220, label.length * 8.2 + 400));
+/** A page's header is a tab: icon, name, a risk mark and the line count. */
+const pageHeaderWidth = (label: string): number => Math.round(Math.max(220, label.length * 8.2 + 190));
 
 const elk = new (ElkModule as unknown as new () => ELK)();
 
@@ -86,6 +89,9 @@ export const linkKey = (l: LayoutLink): string => `${l.src}>${l.dst}`;
  * One ELK layered layout covers every box that has a link anywhere inside it (compound boxes, links between any depths).
  * Boxes with no link touching anything inside them are fixed-size blocks, laid out as wrapped grids; unlinked siblings
  * are packed into one grid block so they do not form a tall column.
+ * An open file is a page: its symbols are rows in source order (see page-layout.ts), the page is one block in the
+ * layout, and a link to a row enters or leaves the page at that row's height. Links between rows of one page run
+ * down lanes on the page's left.
  * Links between a box and its own descendant have no route. Pure and deterministic for the same input.
  */
 export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): Promise<Layout> {
@@ -95,28 +101,55 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
   /** `id` and its ancestors, nearest first. */
   const chain = (id: string): string[] => { const out: string[] = []; for (let c: string | null | undefined = id; c != null; c = byId.get(c)?.parent) out.push(c); return out; };
 
+  const isPage = (n: LayoutNode | undefined): boolean => n !== undefined && n.kind === 'file' && n.open && (kids.get(n.id)?.length ?? 0) > 0;
+  /** The page a row sits on, or null for anything that is not a row. */
+  const pageOf = (id: string): string | null => { const p = byId.get(id)?.parent; return p != null && isPage(byId.get(p)) ? p : null; };
+  /** What the layout sees of a link end: a row is its page. */
+  const end = (id: string): string => pageOf(id) ?? id;
+
   // The links that get a route: both ends drawn, different, and neither inside the other.
   const seen = new Set<string>();
   const links: { l: LayoutLink; lca: string }[] = [];
+  const inPage: { l: LayoutLink; page: string }[] = []; // between two rows of one page
   for (const l of allLinks) {
     if (!byId.has(l.src) || !byId.has(l.dst) || l.src === l.dst || seen.has(linkKey(l))) continue;
-    const a = chain(l.src); const b = chain(l.dst);
-    if (a.includes(l.dst) || b.includes(l.src)) continue;
+    const ea = end(l.src); const eb = end(l.dst);
+    if (ea === eb) {
+      if (pageOf(l.src) !== null && pageOf(l.dst) !== null) { seen.add(linkKey(l)); inPage.push({ l, page: ea }); }
+      continue;
+    }
+    const a = chain(ea); const b = chain(eb);
+    if (a.includes(eb) || b.includes(ea)) continue;
     seen.add(linkKey(l));
     links.push({ l, lca: a.find((x) => b.includes(x))! });
   }
+  const lanes = new Map<string, number>();
+  for (const { page } of inPage) lanes.set(page, (lanes.get(page) ?? 0) + 1);
   const touched = new Set<string>(); // an end of a link, or holds one
   const holds = new Set<string>(); // holds an end of a link inside it
-  for (const { l } of links) for (const id of [l.src, l.dst]) {
+  for (const { l } of links) for (const id of [end(l.src), end(l.dst)]) {
     touched.add(id);
     for (const p of chain(id).slice(1)) { touched.add(p); holds.add(p); }
   }
+  // Where links meet a page: a row that uses something is entered from the left, a row that is used leaves on the right.
+  const portId = (row: string, side: 'W' | 'E'): string => `port:${side}:${row}`;
+  const ports = new Map<string, Map<string, { row: string; side: 'W' | 'E' }>>();
+  const addPort = (row: string, side: 'W' | 'E'): string => {
+    const page = pageOf(row)!; const id = portId(row, side);
+    (ports.get(page) ?? ports.set(page, new Map()).get(page)!).set(id, { row, side });
+    return id;
+  };
 
   const rel = new Map<string, Placed>(); // grid-laid boxes: position inside the parent, and size
   /** A box with nothing linked inside it: a fixed size, its children in a grid (recursively). */
   const block = (c: LayoutNode): Size => {
     const sub = kids.get(c.id) ?? [];
     if (!c.open) return closedSize(c.label);
+    if (isPage(c)) {
+      const p = pageLayout(sub, lanes.get(c.id) ?? 0, pageHeaderWidth(c.label));
+      for (const s of sub) rel.set(s.id, p.at.get(s.id)!);
+      return { w: p.w, h: p.h };
+    }
     if (sub.length === 0) return { w: Math.max(closedSize(c.label).w, headerWidth(c.label)), h: HEADER + PAD };
     const sizes = sub.map(block);
     const g = gridLayout(sizes);
@@ -146,18 +179,33 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
           id: c.id, layoutOptions: { 'elk.padding': `[top=${HEADER},left=${PAD},bottom=${PAD},right=${PAD}]`, 'elk.nodeSize.constraints': 'MINIMUM_SIZE', 'elk.nodeSize.minimum': `(${mw},${HEADER + PAD})` },
           children: children(c.id), edges: [],
         };
-      } else { const s = block(c); n = { id: c.id, width: s.w, height: s.h }; }
+      } else {
+        const s = block(c); n = { id: c.id, width: s.w, height: s.h };
+        const mine = ports.get(c.id);
+        if (mine !== undefined) {
+          n.layoutOptions = { 'elk.portConstraints': 'FIXED_POS' };
+          n.ports = [...mine].map(([id, { row, side }]): ElkPort => {
+            const r = rel.get(row)!;
+            return { id, width: 1, height: 1, x: side === 'W' ? -1 : s.w, y: r.y + r.h / 2 - 0.5, layoutOptions: { 'elk.port.side': side === 'W' ? 'WEST' : 'EAST' } };
+          });
+        }
+      }
       elkNodes.set(c.id, n);
       out.push(n);
     }
     return out;
   };
+  // Ports first: a page's ELK node is built with them.
+  const ends = links.map(({ l }) => ({
+    from: pageOf(l.dst) !== null ? addPort(l.dst, 'E') : l.dst,
+    to: pageOf(l.src) !== null ? addPort(l.src, 'W') : l.src,
+  }));
   const root: ElkNode = { id: 'root', layoutOptions: LAYERED, children: children('root'), edges: [] };
   elkNodes.set('root', root);
   const keys: string[] = [];
   links.forEach(({ l, lca }, i) => {
     // Laid out from what is used to its user, the way the arrows are drawn.
-    (elkNodes.get(lca)!.edges ??= []).push({ id: `e${i}`, sources: [l.dst], targets: [l.src] });
+    (elkNodes.get(lca)!.edges ??= []).push({ id: `e${i}`, sources: [ends[i]!.from], targets: [ends[i]!.to] });
     keys.push(linkKey(l));
   });
   const laid: ElkNode = await elk.layout(root);
@@ -191,6 +239,15 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     for (const c of n.children ?? []) collect(c);
   };
   collect(laid);
+  // Links inside a page: out of the used row's left edge, down (or up) a lane, and into the user's row.
+  const used = new Map<string, number>();
+  for (const { l, page } of inPage) {
+    const pb = boxes.get(page); const from = boxes.get(l.dst); const to = boxes.get(l.src);
+    if (pb === undefined || from === undefined || to === undefined) continue;
+    const lane = used.get(page) ?? 0; used.set(page, lane + 1);
+    const x = pb.x + laneX(lane); const y0 = from.y + from.h / 2; const y1 = to.y + to.h / 2;
+    routes.set(linkKey(l), [{ x: from.x, y: y0 }, { x, y: y0 }, { x, y: y1 }, { x: to.x, y: y1 }]);
+  }
   return { boxes, routes };
 }
 
