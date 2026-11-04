@@ -17,6 +17,8 @@ export interface TreeNode {
   kept: boolean;
   tone: Tone; changes: number; steps: number; layers: number[];
   lines?: number; risk?: string; desc?: { text: string; stale: boolean };
+  /** Lines added and removed inside it (see Card). */
+  added?: number; removed?: number;
   /** How many children it has, shown or not. */
   childCount: number;
   /** A symbol: its first line in the file (head side, or base for a removed one), and how deeply it is nested (`A.b` is 1). */
@@ -89,7 +91,8 @@ export async function buildTree(s: ReviewSession, opts: { open: string[]; keep: 
     id: c.id, kind: c.kind === 'symbol' ? 'symbol' : c.kind, label: c.label, parent,
     open: c.kind !== 'symbol' && openSet.has(c.id), kept: keepSet.has(c.id),
     tone: c.tone, changes: c.changes, steps: c.steps, layers: c.layers,
-    ...(c.lines !== undefined ? { lines: c.lines } : {}), ...(c.risk !== undefined ? { risk: c.risk } : {}),
+    ...(c.lines !== undefined ? { lines: c.lines } : {}), ...(c.added !== undefined ? { added: c.added, removed: c.removed ?? 0 } : {}),
+    ...(c.risk !== undefined ? { risk: c.risk } : {}),
     ...(c.desc !== undefined ? { desc: c.desc } : {}), childCount: kids, ...symbolPlace(c.id),
   });
 

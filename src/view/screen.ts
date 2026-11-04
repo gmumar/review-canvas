@@ -23,6 +23,8 @@ export interface Card {
   risk?: string;
   /** Lines the stack changed inside the card (head side; a removed function counts its old length). */
   lines?: number;
+  /** Lines added or changed (new side) and removed or changed (old side) inside the card; set when either is above 0. */
+  added?: number; removed?: number;
   drill: boolean;
   start?: boolean;
   path?: string;
@@ -401,6 +403,19 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
   };
 
   const lineNos: Record<string, number[]> = analysis.changedLineNos ?? {};
+  const goneNos: Record<string, number[]> = analysis.removedLineNos ?? {};
+  const countIn = (nos: number[] | undefined, from: number, to: number): number => (nos ?? []).filter((n) => n >= from && n <= to).length;
+  /** Added (new side) and removed (old side) lines inside an entity: a symbol counts its own range on each side. */
+  const addRemoveOf = (e: Ent): { added: number; removed: number } => {
+    if (e.sym !== undefined) {
+      const h = head.symbols.get(e.sym); const b = base.symbols.get(e.sym);
+      return {
+        added: h ? countIn(lineNos[h.path], h.startLine, h.endLine) : 0,
+        removed: b ? (h ? countIn(goneNos[b.path], b.startLine, b.endLine) : b.endLine - b.startLine + 1) : 0,
+      };
+    }
+    return { added: e.paths.reduce((n, p) => n + (lineNos[p]?.length ?? 0), 0), removed: e.paths.reduce((n, p) => n + (goneNos[p]?.length ?? 0), 0) };
+  };
   const linesOf = (e: Ent): number => {
     if (e.sym !== undefined) {
       const h = head.symbols.get(e.sym);
@@ -414,13 +429,14 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
   const cardOf = (e: Ent, extra: Partial<Card> = {}): Card => {
     const st = stats(e);
     const lines = linesOf(e);
+    const ar = addRemoveOf(e);
     const d = s.describe(e.id);
     const risk = e.sym !== undefined ? symRisk.get(e.sym) : e.paths.map((p) => firstRisk.get(p)).find((x) => x !== undefined);
     return {
       id: e.id, kind: e.kind, label: e.label,
       ...(e.kind === 'files' ? { desc: { text: `in ${e.path === '' ? '.' : e.path}/`, stale: false } } : d ? { desc: { text: d.text, stale: d.stale } } : {}),
       tone: st.tone, changes: st.changes, steps: st.steps.size, layers: st.layers,
-      ...(risk !== undefined ? { risk } : {}), ...(lines > 0 ? { lines } : {}), drill: true,
+      ...(risk !== undefined ? { risk } : {}), ...(lines > 0 ? { lines } : {}), ...(ar.added + ar.removed > 0 ? ar : {}), drill: true,
       // Where the card sits (the folder, area folder or file; '' = loose top-level files), so highlighting can match by path.
       path: e.sym !== undefined ? e.paths[0]! : e.path, ...extra,
     };

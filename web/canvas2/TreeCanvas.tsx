@@ -42,6 +42,19 @@ export const riskBadge = (risk: string): string => risk.split(' · ')[0]!;
 const FADED = 0.45;
 
 /** `look`: a box, an open file drawn as a page, or a row on a page (a symbol in an open file). */
+const num = (n: number): string => n.toLocaleString('en');
+/** Lines added over lines removed, stacked (green +N above red −N); nothing when neither changed. */
+function LineCounts({ n }: { n: TreeNode }): React.JSX.Element | null {
+  const added = n.added ?? 0; const removed = n.removed ?? 0;
+  if (added + removed === 0) return null;
+  return (
+    <span className="bx-ar" title={`${num(added)} ${added === 1 ? 'line' : 'lines'} added, ${num(removed)} removed`}>
+      <span className={`ar-add${added === 0 ? ' zero' : ''}`}>+{num(added)}</span>
+      <span className={`ar-del${removed === 0 ? ' zero' : ''}`}>−{num(removed)}</span>
+    </span>
+  );
+}
+
 interface BoxData extends Record<string, unknown> { n: TreeNode; look: 'box' | 'page' | 'row'; opacity: number; leaving: boolean; onClick: (n: TreeNode) => void; onHover: (id: string | null) => void }
 
 function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
@@ -58,7 +71,7 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
           <KindIcon kind={kind} />
           <span className="bx-label">{rowName(n)}</span>
           {n.risk !== undefined && <span className="cd-badge icon-only" title={n.risk}><Warn /></span>}
-          {n.lines !== undefined && <span className="bx-lines" title={`${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed`}>±{n.lines.toLocaleString('en')}</span>}
+          <LineCounts n={n} />
         </button>
         <Handle type="source" position={Position.Right} isConnectable={false} />
       </div>
@@ -75,7 +88,7 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
         {n.open && n.risk !== undefined && (look === 'page' ? <span className="cd-badge icon-only" title={n.risk}><Warn /></span> : <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>)}
         {n.open && look !== 'page' && n.steps > 0 && <span className="pill pill-steps">{plural(n.steps, 'step')}</span>}
         {n.open && look !== 'page' && compactPrs(n.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
-        {n.lines !== undefined && <span className="bx-lines" title={`${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed`}>{n.open ? `${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed` : `±${n.lines.toLocaleString('en')}`}</span>}
+        {n.open ? n.lines !== undefined && <span className="bx-lines" title={`${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed`}>{n.lines.toLocaleString('en')} {n.lines === 1 ? 'line' : 'lines'} changed</span> : <LineCounts n={n} />}
       </button>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>

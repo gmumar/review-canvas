@@ -126,5 +126,9 @@ test('changedLines returns new-side added/changed line numbers per path', async 
     expect(got.get('a.txt')).toEqual([2, 7, 8]);
     expect(got.get('n.txt')).toEqual([1, 2]);
     expect(got.has('b.txt')).toBe(false);
+    const gone = await repo.removedLines(c1, c2, ['a.txt', 'b.txt', 'n.txt']);
+    expect(gone.get('a.txt')).toEqual([2]);
+    expect(gone.has('n.txt')).toBe(false);
+    expect(gone.has('b.txt')).toBe(false);
   } finally { await r.cleanup(); }
 });
