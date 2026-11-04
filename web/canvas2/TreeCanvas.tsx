@@ -3,7 +3,9 @@ import { BaseEdge, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, R
 import '@xyflow/react/dist/style.css';
 import type { TreeDto, TreeLink, TreeNode } from '../api.ts';
 import { centre, exitPoint, mergeFar, mostlyIn, placePills, type FarLink, type Rect } from './edge-exit.ts';
-import { edgeFocus, type EdgeInfo } from './edge-focus.ts';
+import { edgeEqual, edgeFocus, type EdgeInfo, type EdgeLook } from './edge-focus.ts';
+import { CanvasEdgeRenderer, type CanvasLinkItem } from './CanvasEdgeRenderer.tsx';
+import { findHitEdge, routeBounds } from './edge-canvas.ts';
 import { linkLabel, linkTitle } from './link-label.ts';
 import { compactPrs } from './pills.ts';
 import { boxKind, KIND_NAME } from './box-kind.ts';
@@ -95,26 +97,23 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
   );
 }
 
-interface LinkData extends Record<string, unknown> { link: TreeLink; route: { x: number; y: number }[]; settled: boolean; label: boolean; force: boolean; onHover: (id: string | null) => void }
+interface LinkData extends Record<string, unknown> { link: TreeLink; route: { x: number; y: number }[]; label: boolean; force: boolean }
 /** Edge labels are hidden when zoomed out this far, and show on hover. */
 const LABEL_MIN_ZOOM = 0.6;
 
 /** A link drawn along its own route (right-angled, corners rounded), faded in once the boxes have settled. */
 function LinkEdgeImpl({ id, data, markerEnd, style }: EdgeProps<Edge<LinkData>>) {
-  const zoom = useStore((st) => st.transform[2]);
-  const [local, setLocal] = useState(false);
-  const { link, route, settled, label, force, onHover } = data!;
+  const labelZoom = useStore((st) => st.transform[2] >= LABEL_MIN_ZOOM);
+  const [hover, setHover] = useState(false);
+  const { link, route, label, force } = data!;
   const path = useMemo(() => routePath(route), [route]);
   const at = useMemo(() => labelPoint(route), [route]);
-  const hover = local;
-  const setHover = (on: boolean): void => { setLocal(on); onHover(on ? id : null); };
-  const fade = { opacity: settled ? 1 : 0, transition: 'opacity 250ms ease' };
   return (
-    <g onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} style={fade}>
+    <g onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} style={hover ? { ...style, opacity: 1, stroke: 'var(--muted)', strokeWidth: 2 } : style} interactionWidth={16} />
-      {(hover || (label && (force || zoom >= LABEL_MIN_ZOOM))) && (
+      {(hover || (label && (force || labelZoom))) && (
         <EdgeLabelRenderer>
-          <div className={`lk-label${link.flow ? ' flow' : ''}${hover ? ' hover' : ''}`} style={{ ...fade, transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }} title={linkTitle(link)}
+          <div className={`lk-label${link.flow ? ' flow' : ''}${hover ? ' hover' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)` }} title={linkTitle(link)}
             onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>{linkLabel(link)}</div>
         </EdgeLabelRenderer>
       )}
@@ -123,7 +122,7 @@ function LinkEdgeImpl({ id, data, markerEnd, style }: EdgeProps<Edge<LinkData>>)
 }
 
 const nodeTypes = { box: memo(BoxImpl) };
-const edgeTypes = { link: memo(LinkEdgeImpl) };
+const edgeTypes = { link: memo(LinkEdgeImpl, edgeEqual) };
 
 const reducedMotion = (): boolean => {
   try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
@@ -131,11 +130,65 @@ const reducedMotion = (): boolean => {
 
 const FIT_MAX_ZOOM = 1.1;
 
-function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }: TreeCanvasProps & { host: React.RefObject<HTMLDivElement | null> }) {
+interface ExitPillsProps {
+  host: React.RefObject<HTMLDivElement | null>;
+  target: Map<string, Box> | null;
+  tree: TreeDto;
+  infos: EdgeInfo[];
+  looks: Map<string, EdgeLook>;
+  inset: () => number;
+  reduced: boolean;
+}
+
+function ExitPills({ host, target, tree, infos, looks, inset, reduced }: ExitPillsProps) {
   const rf = useReactFlow();
+  const view = useStore((st) => ({ x: st.transform[0], y: st.transform[1], k: st.transform[2], w: st.width, h: st.height }), (a, b) => a.x === b.x && a.y === b.y && a.k === b.k && a.w === b.w && a.h === b.h);
+  const byNode = useMemo(() => new Map(tree.nodes.map((n) => [n.id, n])), [tree.nodes]);
+
+  const pills = useMemo(() => {
+    const el = host.current;
+    if (el === null || view.w === 0 || target === null) return [];
+    const width = el.clientWidth - inset(); const height = el.clientHeight;
+    const rect: Rect = { x: -view.x / view.k, y: -view.y / view.k, w: width / view.k, h: height / view.k };
+    const far: FarLink[] = [];
+    for (const e of infos) {
+      if (!looks.get(e.id)?.bright) continue;
+      const a = target.get(e.src); const b = target.get(e.dst);
+      if (a === undefined || b === undefined) continue;
+      const aIn = mostlyIn(a, rect); const bIn = mostlyIn(b, rect);
+      if (aIn === bIn) continue;
+      // Links run from what is used (dst) into its user (src): an off-screen dst is where the arrow comes from.
+      const [near, other, farId, dir] = aIn ? [a, b, e.dst, 'from'] as const : [b, a, e.src, 'to'] as const;
+      far.push({ far: farId, farLabel: byNode.get(farId)?.label ?? farId, dir, near: centre(near), farAt: centre(other) });
+    }
+    const merged = mergeFar(far).slice(0, 12);
+    const px = (p: { x: number; y: number }): { x: number; y: number } => ({ x: p.x * view.k + view.x, y: p.y * view.k + view.y });
+    const placed = placePills(merged.map((m) => ({ key: m.far, text: m.text, want: px(exitPoint(m.near, m.farAt, rect, 90 / view.k)) })), width, height);
+    return placed.map((p) => ({ ...p, far: target.get(p.key)! }));
+  }, [infos, looks, target, byNode, view, host, inset]);
+
+  const goTo = (far: Rect): void => {
+    const el = host.current;
+    if (el === null) return;
+    const { zoom } = rf.getViewport();
+    const vp = getViewportForBounds({ x: far.x, y: far.y, width: far.w, height: far.h }, el.clientWidth - inset(), el.clientHeight, 0.05, Math.min(zoom, FIT_MAX_ZOOM), 0.4);
+    void rf.setViewport(vp, { duration: reduced ? 0 : 300 });
+  };
+
+  return (
+    <>
+      {pills.map((p) => (
+        <button key={p.key} className="exit-pill" style={{ left: p.x, top: p.y, width: p.w, height: p.h }} title={`Go to ${p.text.replace(/^\S+ (from |to )?/, '')}`} onClick={() => goTo(p.far)}>{p.text}</button>
+      ))}
+    </>
+  );
+}
+
+function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep }: TreeCanvasProps) {
+  const rf = useReactFlow();
+  const host = useRef<HTMLDivElement>(null);
   const [hoverBox, setHoverBox] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
-  const view = useStore((st) => ({ x: st.transform[0], y: st.transform[1], k: st.transform[2], w: st.width, h: st.height }), (a, b) => a.x === b.x && a.y === b.y && a.k === b.k && a.w === b.w && a.h === b.h);
   const [target, setTarget] = useState<Map<string, Box> | null>(null);
   const [routes, setRoutes] = useState<Layout['routes']>(new Map());
   const [laidFor, setLaidFor] = useState<TreeDto | null>(null);
@@ -153,7 +206,7 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
   }, [tree]);
 
   const reduced = useMemo(reducedMotion, []);
-  const frame = useTween(target, (id) => parents.current.get(id) ?? null, reduced);
+  const { frame, settled } = useTween(target, (id) => parents.current.get(id) ?? null, reduced);
 
   // How much of the right edge an open drawer covers, so fits leave it clear.
   const inset = (): number => {
@@ -203,7 +256,7 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
     show(pickView(b, b, el.clientWidth - inset(), el.clientHeight, { padding: 0.1, maxZoom: 1.2, anchor: 'topleft' }), false);
   }, [target, laidFor, tree, fitToken, focus, openIds, rf, reduced, host]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { nodes, edges, infos, looks } = useMemo(() => {
+  const nodes = useMemo(() => {
     const live = new Map(tree.nodes.map((n) => [n.id, n]));
     for (const n of tree.nodes) known.current.set(n.id, n);
     const depth = (id: string): number => { let d = 0; for (let p = (live.get(id) ?? known.current.get(id))?.parent; p != null; p = (live.get(p) ?? known.current.get(p))?.parent) d++; return d; };
@@ -224,8 +277,17 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
         data: { n, look: lookOf(n), opacity: placed.opacity * (faded.has(id) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox } satisfies BoxData,
       } as Node);
     }
-    const shown = new Set(nodes.map((n) => n.id));
-    const settled = target !== null && frame.size === target.size && [...target].every(([id, b]) => frame.get(id)?.box === b);
+    return nodes;
+  }, [frame, tree, openIds, onBox, onSymbol]);
+
+  const { canvasItems, edges, infos, looks } = useMemo<{ canvasItems: CanvasLinkItem[]; edges: Edge[]; infos: EdgeInfo[]; looks: Map<string, EdgeLook> }>(() => {
+    if (target === null) return { canvasItems: [], edges: [], infos: [], looks: new Map() };
+    const live = new Map(tree.nodes.map((n) => [n.id, n]));
+    const depth = (id: string): number => { let d = 0; for (let p = (live.get(id) ?? known.current.get(id))?.parent; p != null; p = (live.get(p) ?? known.current.get(p))?.parent) d++; return d; };
+    const hasKids = new Set(tree.nodes.map((c) => c.parent));
+    const isPage = (n: TreeNode | undefined): boolean => n !== undefined && n.kind === 'file' && n.open && hasKids.has(n.id);
+    const lookOf = (n: TreeNode): BoxData['look'] => (isPage(n) ? 'page' : n.parent !== null && isPage(live.get(n.parent) ?? known.current.get(n.parent)) ? 'row' : 'box');
+    const shown = new Set(target.keys());
     // Only links with a route in the current layout are drawn.
     const drawnLinks = tree.links.flatMap((l) => { const route = routes.get(linkKey(l)); return route === undefined || !shown.has(l.src) || !shown.has(l.dst) ? [] : [{ l, route }]; });
     const infos: EdgeInfo[] = drawnLinks.map(({ l, route }) => {
@@ -234,74 +296,95 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, host }:
     });
     const kept = new Set(tree.nodes.filter((n) => n.kept).map((n) => n.id));
     const only = focus !== null && kept.has(focus) && live.get(focus)?.kind === 'symbol' ? focus : null;
-    const blocks = nodes.filter((nd) => !(nd.data as BoxData).n.open).map((nd) => ({ x: nd.position.x, y: nd.position.y, w: nd.width ?? 0, h: nd.height ?? 0 }));
+    const blocks: { x: number; y: number; w: number; h: number }[] = [];
+    for (const [id, box] of target) {
+      const n = live.get(id);
+      if (n !== undefined && !n.open) blocks.push(box);
+    }
     const looks = edgeFocus(infos, { hoverBox, hoverEdge, at: focus, kept, only, blocks });
-    const edges: Edge[] = drawnLinks.map(({ l, route }) => {
+
+    const canvasItems: CanvasLinkItem[] = drawnLinks.map(({ l, route }) => {
       const id = linkKey(l);
       const look = looks.get(id) ?? { bright: false, label: false, force: false };
-      // A link between two rows of one page runs down the page's left lanes: drawn above the page (whose sheet would
-      // hide it) and never as faint as links across the canvas, so a file's own dependencies stay readable.
       const sp = live.get(l.src)?.parent ?? null;
       const inPage = sp !== null && sp === live.get(l.dst)?.parent && lookOf(live.get(sp)!) === 'page';
-      const colour = l.flow ? 'var(--accent)' : look.bright ? '#A7AFCC' : inPage ? '#485069' : 'rgba(75, 83, 112, 0.5)';
       return {
-        // Arrows run from what is used into the code that uses it (a dependency flows into its user).
+        id,
+        route,
+        bounds: routeBounds(route),
+        link: l,
+        bright: look.bright,
+        hover: id === hoverEdge,
+        inPage,
+      };
+    });
+
+    // Only edges that need DOM presence (in-page file lanes, active labels, or hover) are handed to React Flow.
+    // The vast sea of background links is handled exclusively by the GPU hardware-accelerated canvas layer.
+    const activeLinks = drawnLinks.filter(({ l }) => {
+      const id = linkKey(l);
+      const look = looks.get(id);
+      const sp = live.get(l.src)?.parent ?? null;
+      const inPage = sp !== null && sp === live.get(l.dst)?.parent && lookOf(live.get(sp)!) === 'page';
+      return inPage || (look?.label ?? false) || id === hoverEdge;
+    });
+
+    const edges: Edge[] = activeLinks.map(({ l, route }) => {
+      const id = linkKey(l);
+      const look = looks.get(id) ?? { bright: false, label: false, force: false };
+      const sp = live.get(l.src)?.parent ?? null;
+      const inPage = sp !== null && sp === live.get(l.dst)?.parent && lookOf(live.get(sp)!) === 'page';
+      const colour = l.flow ? 'var(--accent)' : (look.bright || id === hoverEdge) ? '#A7AFCC' : inPage ? '#485069' : 'rgba(75, 83, 112, 0.5)';
+      return {
         id, source: l.dst, target: l.src, type: 'link', animated: l.flow,
         ...(inPage ? { zIndex: depth(sp) + 1 } : {}),
-        // Inside a page the rows name both ends, and a label would sit on the lanes: none.
-        data: { link: l, route, settled, label: look.label && !inPage, force: look.force && !inPage, onHover: setHoverEdge } satisfies LinkData,
-        style: { stroke: colour, strokeWidth: l.flow ? 2.5 : look.bright ? 2 : inPage ? 1 : 1.25, opacity: l.flow || look.bright || inPage ? 1 : 0.35, ...(l.trust === 'ai' ? { strokeDasharray: '6 5' } : {}) },
+        data: { link: l, route, label: (look.label || id === hoverEdge) && !inPage, force: (look.force || id === hoverEdge) && !inPage } satisfies LinkData,
+        style: { stroke: colour, strokeWidth: l.flow ? 2.5 : (look.bright || id === hoverEdge) ? 2 : inPage ? 1 : 1.25, opacity: l.flow || look.bright || inPage || id === hoverEdge ? 1 : 0.35, ...(l.trust === 'ai' ? { strokeDasharray: '6 5' } : {}) },
         markerEnd: { type: MarkerType.ArrowClosed, color: colour, width: 12, height: 12 },
       };
     });
-    return { nodes, edges, infos, looks };
-  }, [frame, target, routes, tree, openIds, focus, hoverBox, hoverEdge, onBox, onSymbol]);
+    return { canvasItems, edges, infos, looks };
+  }, [target, routes, tree, focus, hoverBox, hoverEdge]);
 
-  // A bright edge with one end out of sight adds to that far box's pill (one per far box), kept fully inside the view.
-  const pills = useMemo(() => {
-    const el = host.current;
-    if (el === null || view.w === 0) return [];
-    const width = el.clientWidth - inset(); const height = el.clientHeight;
-    const rect: Rect = { x: -view.x / view.k, y: -view.y / view.k, w: width / view.k, h: height / view.k };
-    const boxes = new Map(nodes.map((nd) => [nd.id, { x: nd.position.x, y: nd.position.y, w: nd.width ?? 0, h: nd.height ?? 0 }]));
-    const byNode = new Map(tree.nodes.map((n) => [n.id, n]));
-    const far: FarLink[] = [];
-    for (const e of infos) {
-      if (!looks.get(e.id)?.bright) continue;
-      const a = boxes.get(e.src); const b = boxes.get(e.dst);
-      if (a === undefined || b === undefined) continue;
-      const aIn = mostlyIn(a, rect); const bIn = mostlyIn(b, rect);
-      if (aIn === bIn) continue;
-      // Links run from what is used (dst) into its user (src): an off-screen dst is where the arrow comes from.
-      const [near, other, farId, dir] = aIn ? [a, b, e.dst, 'from'] as const : [b, a, e.src, 'to'] as const;
-      far.push({ far: farId, farLabel: byNode.get(farId)?.label ?? farId, dir, near: centre(near), farAt: centre(other) });
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.buttons !== 0) {
+      if (hoverEdge !== null) setHoverEdge(null);
+      return;
     }
-    const merged = mergeFar(far).slice(0, 12);
-    const px = (p: { x: number; y: number }): { x: number; y: number } => ({ x: p.x * view.k + view.x, y: p.y * view.k + view.y });
-    const placed = placePills(merged.map((m) => ({ key: m.far, text: m.text, want: px(exitPoint(m.near, m.farAt, rect, 90 / view.k)) })), width, height);
-    return placed.map((p) => ({ ...p, far: boxes.get(p.key)! }));
-  }, [infos, looks, nodes, tree, view]); // eslint-disable-line react-hooks/exhaustive-deps
-  const goTo = (far: Rect): void => {
+    if ((e.target as HTMLElement).closest('.bx') !== null) {
+      if (hoverEdge !== null) setHoverEdge(null);
+      return;
+    }
     const el = host.current;
-    if (el === null) return;
-    const vp = getViewportForBounds({ x: far.x, y: far.y, width: far.w, height: far.h }, el.clientWidth - inset(), el.clientHeight, 0.05, Math.min(view.k, FIT_MAX_ZOOM), 0.4);
-    void rf.setViewport(vp, { duration: reduced ? 0 : 300 });
+    if (el === null || canvasItems.length === 0) return;
+    const rect = el.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const vp = rf.getViewport();
+    const gx = (mx - vp.x) / vp.zoom;
+    const gy = (my - vp.y) / vp.zoom;
+    const hit = findHitEdge(canvasItems, gx, gy, Math.max(6, Math.min(20, 10 / vp.zoom)));
+    if (hit !== hoverEdge) {
+      setHoverEdge(hit);
+    }
+  };
+
+  const onPointerLeave = () => {
+    if (hoverEdge !== null) setHoverEdge(null);
   };
 
   return (
-    <>
-    <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.05} maxZoom={1.5}
-      panOnDrag zoomOnScroll nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
-      zoomOnDoubleClick={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }} colorMode="dark" />
-    {pills.map((p) => (
-      <button key={p.key} className="exit-pill" style={{ left: p.x, top: p.y, width: p.w, height: p.h }} title={`Go to ${p.text.replace(/^\S+ (from |to )?/, '')}`} onClick={() => goTo(p.far)}>{p.text}</button>
-    ))}
-    </>
+    <div className={`tree-canvas${settled ? ' settled' : ''}`} ref={host} onPointerMove={onPointerMove} onPointerLeave={onPointerLeave}>
+      <CanvasEdgeRenderer host={host} items={canvasItems} settled={settled} />
+      <ReactFlow<Node, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.05} maxZoom={1.5}
+        panOnDrag zoomOnScroll nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
+        zoomOnDoubleClick={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }} colorMode="dark" />
+      <ExitPills host={host} target={target} tree={tree} infos={infos} looks={looks} inset={inset} reduced={reduced} />
+    </div>
   );
 }
 
 /** The whole repo as nested boxes. Clicking expands in place; layouts glide from one tree to the next. */
 export function TreeCanvas(p: TreeCanvasProps) {
-  const host = useRef<HTMLDivElement>(null);
-  return <div className="tree-canvas" ref={host}><ReactFlowProvider><Canvas {...p} host={host} /></ReactFlowProvider></div>;
+  return <ReactFlowProvider><Canvas {...p} /></ReactFlowProvider>;
 }

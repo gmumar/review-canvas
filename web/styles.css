@@ -186,13 +186,15 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 
 .np-steps { list-style: none; padding-left: 0 !important; }
 
-.tree-canvas { flex: 1; min-height: 0; position: relative; }
-.tree-canvas .react-flow { background: transparent; --xy-background-color: transparent; }
-/* React Flow sets pointer-events:none on nodes that are neither selectable nor draggable; the boxes hold buttons. */
-.tree-canvas .react-flow__node { padding: 0; pointer-events: all !important; }
-.tree-canvas .react-flow__handle { opacity: 0; pointer-events: none; }
-.tree-canvas .react-flow__edge-textbg { fill: var(--panel); }
-/* Every box takes its colour from its kind (--kc, an r,g,b triple): strong when changed, faint when not. */
+.tree-canvas { flex: 1; min-height: 0; position: relative; contain: layout paint; }
+.tree-canvas .react-flow__viewport { will-change: transform; backface-visibility: hidden; }
+.tree-canvas .react-flow__edges {
+  opacity: 0;
+  transition: opacity 250ms ease;
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
 .bx { --kc: 147, 162, 255; width: 100%; height: 100%; border-radius: var(--r-card); border: 1px solid rgba(var(--kc), 0.22); background: rgba(var(--kc), 0.045); position: relative; }
 .bx.closed { box-shadow: var(--shadow-card); }
 .bx.closed.plain { box-shadow: none; }
@@ -288,7 +290,43 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 @media (prefers-reduced-motion: reduce) { .react-flow__edge.animated path { animation: none !important; } }
 .seg { flex: none; }
 .seg button { white-space: nowrap; }
+.tree-canvas .tree-canvas-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+  contain: layout paint;
+  will-change: transform;
+  transform: translateZ(0);
+}
+.tree-canvas .react-flow {
+  z-index: 2;
+}
+.tree-canvas .tree-canvas-edges,
+.tree-canvas .react-flow__edges,
+.tree-canvas .react-flow__edgelabel-renderer {
+  opacity: 0;
+  transition: opacity 250ms ease;
+}
+.tree-canvas.settled .tree-canvas-edges,
+.tree-canvas.settled .react-flow__edges,
+.tree-canvas.settled .react-flow__edgelabel-renderer {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tree-canvas .tree-canvas-edges,
+  .tree-canvas .react-flow__edges,
+  .tree-canvas .react-flow__edgelabel-renderer {
+    transition: none !important;
+  }
+}
 .tree-canvas .react-flow__edge-interaction { pointer-events: stroke !important; }
+/* While dragging/panning the canvas, ignore pointer events on edges so hit-testing and hover triggers don't stutter */
+.tree-canvas:has(.react-flow__pane.dragging) .react-flow__edge { pointer-events: none !important; }
+.tree-canvas:has(.react-flow__pane.dragging) .react-flow__edge-interaction { pointer-events: none !important; }
 /* The top bar never wraps: the crumbs shrink and scroll first. */
 .topbar { min-width: 0; }
 .topbar > * { flex-shrink: 0; }
