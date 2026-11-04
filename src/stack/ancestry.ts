@@ -30,11 +30,14 @@ export async function detectStackFromAncestry(
   const topName = stripOrigin(top);
   const baseName = stripOrigin(base);
   const topRef = await resolveRef(repo, top, opts);
-  const baseRef = await resolveRef(repo, base, opts);
+  // A base with the top's own name means its pushed copy: review what is not pushed yet.
+  const own = topName === baseName && !base.startsWith('origin/') && (await repo.refExists(`origin/${baseName}`));
+  const baseRef = own ? `origin/${baseName}` : await resolveRef(repo, base, opts);
   // Same name is fine when they differ (a local branch reviewed against its own origin copy); same commit is not.
   if ((await repo.revParse(topRef)) === (await repo.revParse(baseRef))) {
     const others = (await repo.listRefs().catch(() => [])).filter((r) => !r.remote && r.name !== baseName).map((r) => r.name);
     const hint = others.length > 0 ? `; try one of: ${others.slice(0, 8).join(', ')}${others.length > 8 ? `, and ${others.length - 8} more` : ''}` : '';
+    if (own) throw new Error(`${topName} is the same as origin/${baseName}: nothing unpushed, so there is nothing to review. Pick another --base (e.g. main)`);
     throw new Error(`top branch is the base branch (${baseName}): there is nothing to review. Name the top branch of the stack, or check it out${hint}`);
   }
 

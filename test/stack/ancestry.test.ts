@@ -48,7 +48,7 @@ test('ignores unrelated branches', async () => {
 test('rejects top equal to base', async () => {
   const { repo: r } = await makeThreeLayerStack();
   try {
-    await expect(detectStackFromAncestry(await openRepo(r.dir), 'main', 'main')).rejects.toThrow('top branch is the base branch');
+    await expect(detectStackFromAncestry(await openRepo(r.dir), 'main', 'main')).rejects.toThrow('nothing to review');
   } finally { await r.cleanup(); }
 });
 
@@ -64,6 +64,8 @@ test('reviews a local branch against its own origin copy (same name, different c
     const layers = await detectStackFromAncestry(await openRepo(r.dir), 'feat', 'origin/feat');
     expect(layers.map(l => l.branch)).toEqual(['feat']);
     expect(layers[0]!.commits).toHaveLength(2);
+    // Naming the branch itself as base means its origin copy.
+    expect((await detectStackFromAncestry(await openRepo(r.dir), 'feat', 'feat'))[0]!.commits).toHaveLength(2);
   } finally { await r.cleanup(); }
 });
 
