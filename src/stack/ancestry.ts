@@ -17,6 +17,12 @@ export async function resolveRef(repo: Repo, branch: string, opts?: RefOptions):
   throw new Error(`branch not found: ${branch}${local.length > 0 ? ` (branches here: ${some}${local.length > 8 ? `, and ${local.length - 8} more` : ''})` : ''}`);
 }
 
+/** A base with the top branch's own name means its pushed copy, `origin/<name>` (review what is not pushed yet). */
+export async function baseFor(repo: Repo, top: string, base: string): Promise<string> {
+  const name = stripOrigin(base);
+  return name === stripOrigin(top) && !base.startsWith('origin/') && (await repo.refExists(`origin/${name}`)) ? `origin/${name}` : base;
+}
+
 export async function defaultBase(repo: Repo): Promise<string> {
   for (const name of ['main', 'master']) {
     if ((await repo.refExists(name)) || (await repo.refExists(`origin/${name}`))) return name;
@@ -30,9 +36,8 @@ export async function detectStackFromAncestry(
   const topName = stripOrigin(top);
   const baseName = stripOrigin(base);
   const topRef = await resolveRef(repo, top, opts);
-  // A base with the top's own name means its pushed copy: review what is not pushed yet.
-  const own = topName === baseName && !base.startsWith('origin/') && (await repo.refExists(`origin/${baseName}`));
-  const baseRef = own ? `origin/${baseName}` : await resolveRef(repo, base, opts);
+  const baseRef = await resolveRef(repo, base, opts);
+  const own = topName === baseName && base.startsWith('origin/');
   // Same name is fine when they differ (a local branch reviewed against its own origin copy); same commit is not.
   if ((await repo.revParse(topRef)) === (await repo.revParse(baseRef))) {
     const others = (await repo.listRefs().catch(() => [])).filter((r) => !r.remote && r.name !== baseName).map((r) => r.name);

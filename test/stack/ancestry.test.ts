@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from 'vitest';
 import { openRepo } from '../../src/git/repo.ts';
-import { defaultBase, detectStackFromAncestry } from '../../src/stack/ancestry.ts';
+import { defaultBase, detectStackFromAncestry, baseFor } from '../../src/stack/ancestry.ts';
 import { makeRepo } from '../helpers/repo.ts';
 import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
 
@@ -65,7 +65,8 @@ test('reviews a local branch against its own origin copy (same name, different c
     expect(layers.map(l => l.branch)).toEqual(['feat']);
     expect(layers[0]!.commits).toHaveLength(2);
     // Naming the branch itself as base means its origin copy.
-    expect((await detectStackFromAncestry(await openRepo(r.dir), 'feat', 'feat'))[0]!.commits).toHaveLength(2);
+    expect(await baseFor(await openRepo(r.dir), 'feat', 'feat')).toBe('origin/feat');
+    expect(await baseFor(await openRepo(r.dir), 'feat', 'main')).toBe('main');
   } finally { await r.cleanup(); }
 });
 

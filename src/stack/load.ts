@@ -3,7 +3,7 @@ import type { Store } from '../store/store.ts';
 import type { PrMeta } from '../graph/types.ts';
 import { getSymbols, indexCommit } from '../index/indexer.ts';
 import { diffSymbols, type SymbolChange } from '../diff/symbols.ts';
-import { defaultBase, detectStackFromAncestry } from './ancestry.ts';
+import { defaultBase, detectStackFromAncestry, baseFor } from './ancestry.ts';
 import { fetchOpenPrs, type GhRunner } from './github.ts';
 import { resolveStack, type Stack, type StackLayer } from './resolve.ts';
 
@@ -35,7 +35,7 @@ export async function loadStack(
   }
 
   let fetched = false;
-  const base = opts.base ?? (await defaultBase(repo));
+  const base = await baseFor(repo, opts.top, opts.base ?? (await defaultBase(repo)));
 
   if (opts.fetch && prs !== null) {
     const prHeads = [...new Set(prs.map(p => p.headRefName))].slice(0, MAX_FETCH_BRANCHES);
@@ -54,7 +54,8 @@ export async function loadStack(
     }
   }
 
-  const refOpts = { preferRemote: fetched };
+  // Reviewing a branch against its own origin copy: the top stays the local branch, even after a fetch.
+  const refOpts = { preferRemote: fetched && base.replace(/^origin\//, '') !== opts.top.replace(/^origin\//, '') };
   const ancestry = await detectStackFromAncestry(repo, opts.top, base, refOpts);
   const stack = await resolveStack(repo, { top: opts.top, base, ancestry, prs, ...refOpts });
   if (fetched) {
