@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { laneSpace, PAGE_HEADER, pageLayout, ROW_H, rowName } from '../../web/canvas2/page-layout.ts';
+import { assignLanes, laneSpace, laneX, PAGE_HEADER, pageLayout, ROW_H, rowName } from '../../web/canvas2/page-layout.ts';
 
 describe('pageLayout', () => {
   const rows = [
@@ -33,5 +33,23 @@ describe('rowName', () => {
   it('shows a nested symbol by its own name only', () => {
     expect(rowName({ label: 'Chunker.split()', nest: 1 })).toBe('split()');
     expect(rowName({ label: 'main()' })).toBe('main()');
+  });
+});
+
+describe('assignLanes', () => {
+  it('puts short links nearest the rows and a link inside another on an inner lane, so they do not cross', () => {
+    const { lane, count } = assignLanes([{ key: 'long', a: 0, b: 9 }, { key: 'in', a: 2, b: 4 }, { key: 'apart', a: 6, b: 8 }]);
+    expect(lane.get('in')).toBe(0);
+    expect(lane.get('apart')).toBe(0);
+    expect(lane.get('long')).toBe(1);
+    expect(count).toBe(2);
+  });
+  it('gives links that share a row different lanes', () => {
+    const { lane } = assignLanes([{ key: 'x', a: 0, b: 2 }, { key: 'y', a: 2, b: 4 }]);
+    expect(lane.get('x')).not.toBe(lane.get('y'));
+  });
+  it('places lane 0 nearest the rows', () => {
+    expect(laneX(0, 3)).toBeGreaterThan(laneX(2, 3));
+    expect(laneX(0, 3)).toBeLessThan(laneSpace(3) + 10);
   });
 });

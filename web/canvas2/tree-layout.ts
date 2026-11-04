@@ -1,6 +1,6 @@
 import ElkModule from 'elkjs/lib/elk.bundled.js';
 import type { ELK, ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs/lib/elk-api.js';
-import { laneX, pageLayout } from './page-layout.ts';
+import { assignLanes, laneX, pageLayout, rowOrder } from './page-layout.ts';
 
 export interface Box { x: number; y: number; w: number; h: number }
 export interface LayoutNode { id: string; parent: string | null; label: string; open: boolean; kind?: string; line?: number; nest?: number }
@@ -123,8 +123,15 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     seen.add(linkKey(l));
     links.push({ l, lca: a.find((x) => b.includes(x))! });
   }
+  // Lanes per page, packed so nested links do not cross (see assignLanes).
   const lanes = new Map<string, number>();
-  for (const { page } of inPage) lanes.set(page, (lanes.get(page) ?? 0) + 1);
+  const laneOf = new Map<string, number>();
+  for (const page of new Set(inPage.map((x) => x.page))) {
+    const at = new Map(rowOrder(kids.get(page) ?? []).map((r, i) => [r.id, i]));
+    const got = assignLanes(inPage.filter((x) => x.page === page).map(({ l }) => ({ key: linkKey(l), a: at.get(l.dst)!, b: at.get(l.src)! })));
+    lanes.set(page, got.count);
+    for (const [k, v] of got.lane) laneOf.set(k, v);
+  }
   const touched = new Set<string>(); // an end of a link, or holds one
   const holds = new Set<string>(); // holds an end of a link inside it
   for (const { l } of links) for (const id of [end(l.src), end(l.dst)]) {
@@ -239,13 +246,11 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     for (const c of n.children ?? []) collect(c);
   };
   collect(laid);
-  // Links inside a page: out of the used row's left edge, down (or up) a lane, and into the user's row.
-  const used = new Map<string, number>();
+  // Links inside a page: out of the used row's left edge, down (or up) its lane, and into the user's row.
   for (const { l, page } of inPage) {
     const pb = boxes.get(page); const from = boxes.get(l.dst); const to = boxes.get(l.src);
     if (pb === undefined || from === undefined || to === undefined) continue;
-    const lane = used.get(page) ?? 0; used.set(page, lane + 1);
-    const x = pb.x + laneX(lane); const y0 = from.y + from.h / 2; const y1 = to.y + to.h / 2;
+    const x = pb.x + laneX(laneOf.get(linkKey(l)) ?? 0, lanes.get(page) ?? 1); const y0 = from.y + from.h / 2; const y1 = to.y + to.h / 2;
     routes.set(linkKey(l), [{ x: from.x, y: y0 }, { x, y: y0 }, { x, y: y1 }, { x: to.x, y: y1 }]);
   }
   return { boxes, routes };
