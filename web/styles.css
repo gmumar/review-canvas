@@ -257,6 +257,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx.row.kept { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent), 0 0 0 1px var(--accent); }
 .bx.row.more { border: 0; }
 .cd-badge.icon-only { padding: 2px 4px; }
+.bx.row.gone { background: var(--del-bg); box-shadow: inset 3px 0 0 var(--del); }
+.bx.row.gone .bx-label { color: #E9B4B4; text-decoration: line-through; text-decoration-color: rgba(255, 156, 156, 0.6); }
+.bx.row.gone .row-ln { color: var(--del); }
 .row-ln { flex: none; width: 34px; text-align: right; padding-right: 6px; font: 400 10.5px/16px var(--mono); color: #5D6478; font-variant-numeric: tabular-nums; }
 .bx-ar { margin-left: auto; flex: none; display: flex; flex-direction: column; align-items: flex-end; font: 500 10px/12px var(--mono); font-variant-numeric: tabular-nums; }
 .ar-add { color: var(--add); }

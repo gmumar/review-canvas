@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignLanes, laneSpace, laneX, PAGE_HEADER, pageLayout, ROW_H, rowName } from '../../web/canvas2/page-layout.ts';
+import { assignLanes, laneSpace, laneX, PAGE_HEADER, pageLayout, ROW_H, rowName, rowOrder } from '../../web/canvas2/page-layout.ts';
 
 describe('pageLayout', () => {
   const rows = [
@@ -53,5 +53,12 @@ describe('assignLanes', () => {
   it('places lane 0 nearest the rows', () => {
     expect(laneX(0, 3)).toBeGreaterThan(laneX(2, 3));
     expect(laneX(0, 3)).toBeLessThan(laneSpace(3) + 10);
+  });
+});
+
+describe('rowOrder', () => {
+  it('sorts by place in the file when given, so a removed row sits where it was', () => {
+    const rows = [{ id: 'cls', label: 'C', line: 92, order: 92 }, { id: 'init', label: 'C.__init__()', line: 93, order: 93 }, { id: 'gone', label: 'C.detect()', line: 33, order: 93.000033 }, { id: 'next', label: 'C.load()', line: 103, order: 103 }];
+    expect(rowOrder(rows).map((r) => r.id)).toEqual(['cls', 'init', 'gone', 'next']);
   });
 });

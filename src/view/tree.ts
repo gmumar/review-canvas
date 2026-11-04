@@ -1,4 +1,4 @@
-import type { Trust } from '../graph/types.ts';
+import type { GraphSymbol, Trust } from '../graph/types.ts';
 import type { ReviewSession } from '../session/session.ts';
 import { strongest, TRUST_RANK, type LayerMode, type Tone } from './graph-view.ts';
 import { makeModel, type Card } from './screen.ts';
@@ -23,6 +23,9 @@ export interface TreeNode {
   childCount: number;
   /** A symbol: its first line in the file (head side, or base for a removed one), and how deeply it is nested (`A.b` is 1). */
   line?: number; nest?: number;
+  /** Where it sits among its file's symbols, in head lines. A removed symbol (`gone`) sits just after the symbol that came
+   *  before it in base and still exists, so it stays inside its old class instead of jumping by its old line number. */
+  order?: number; gone?: boolean;
 }
 export type LinkKind = 'calls' | 'references' | 'imports';
 export interface TreeLink {
@@ -81,9 +84,26 @@ export async function buildTree(s: ReviewSession, opts: { open: string[]; keep: 
     return m.layout(node).cards.map((ent) => ({ id: ent.id, ent }));
   };
 
-  const symbolPlace = (id: string): { line?: number; nest?: number } => {
-    const x = id.startsWith('sym:') ? s.head.symbols.get(id) ?? s.base.symbols.get(id) : undefined;
-    return x === undefined ? {} : { line: x.startLine, nest: x.qualifiedName.split('.').length - 1 };
+  const baseByPath = new Map<string, GraphSymbol[]>();
+  const baseIn = (path: string): GraphSymbol[] => {
+    let list = baseByPath.get(path);
+    if (list === undefined) {
+      list = [...s.base.symbols.values()].filter((x) => x.path === path).sort((a, b) => a.startLine - b.startLine);
+      baseByPath.set(path, list);
+    }
+    return list;
+  };
+  const symbolPlace = (id: string): { line?: number; nest?: number; order?: number; gone?: boolean } => {
+    if (!id.startsWith('sym:')) return {};
+    const h = s.head.symbols.get(id);
+    const nest = (x: GraphSymbol): number => x.qualifiedName.split('.').length - 1;
+    if (h !== undefined) return { line: h.startLine, nest: nest(h), order: h.startLine };
+    const b = s.base.symbols.get(id);
+    if (b === undefined) return {};
+    // The nearest symbol before it in base that is still in head: it goes just after that one.
+    const before = baseIn(b.path).filter((x) => x.startLine <= b.startLine && x.id !== id && s.head.symbols.has(x.id)).at(-1);
+    const order = before === undefined ? 0 : s.head.symbols.get(before.id)!.startLine + b.startLine / 1e6;
+    return { line: b.startLine, nest: nest(b), order, gone: true };
   };
   const nodes: TreeNode[] = [];
   const add = (n: TreeNode): void => { nodes.push(n); };

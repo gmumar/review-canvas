@@ -1,5 +1,5 @@
 /** An open file is drawn as a page: its symbols are rows in source order, not boxes. */
-export interface Row { id: string; label: string; line?: number; nest?: number }
+export interface Row { id: string; label: string; line?: number; nest?: number; order?: number }
 export interface RowBox { x: number; y: number; w: number; h: number }
 
 export const PAGE_HEADER = 44;
@@ -26,9 +26,10 @@ export const laneSpace = (lanes: number): number => (lanes > 0 ? 8 + Math.min(la
 /** The x of lane `i` of `lanes`, relative to the page. Lane 0 is nearest the rows; higher lanes sit further out. */
 export const laneX = (i: number, lanes: number): number => laneSpace(lanes) + INSET - 8 - (Math.min(i, MAX_LANES - 1)) * LANE_W;
 
-/** Rows in the order a page lists them: by first line, then name; rows with no line last. */
+/** Rows in the order a page lists them: by place in the file (`order`, else first line), then name; rows with neither last. */
 export function rowOrder<R extends Row>(rows: R[]): R[] {
-  return [...rows].sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+  const at = (r: Row): number => r.order ?? r.line ?? Infinity;
+  return [...rows].sort((a, b) => at(a) - at(b) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
 }
 
 /**

@@ -62,12 +62,12 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
   const changed = n.tone === 'changed';
   const kind = boxKind(n);
   if (look === 'row') {
-    const rcls = `bx row k-${kind}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
+    const rcls = `bx row k-${kind}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.gone === true ? ' gone' : ''}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
     return (
       <div className={rcls} style={{ opacity }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)}>
         <Handle type="target" position={Position.Left} isConnectable={false} />
-        <button className="bx-head nodrag nopan" onClick={() => onClick(n)} title={`${KIND_NAME[kind]} ${n.label}${n.line !== undefined ? `, line ${n.line}` : ''}${n.desc !== undefined ? ` — ${n.desc.text}` : ''}`} tabIndex={leaving ? -1 : 0}>
-          <span className="row-ln">{n.line ?? ''}</span>
+        <button className="bx-head nodrag nopan" onClick={() => onClick(n)} title={`${KIND_NAME[kind]} ${n.label}${n.gone === true ? `, removed (was line ${n.line ?? '?'})` : n.line !== undefined ? `, line ${n.line}` : ''}${n.desc !== undefined ? ` — ${n.desc.text}` : ''}`} tabIndex={leaving ? -1 : 0}>
+          <span className="row-ln">{n.gone === true ? '−' : n.line ?? ''}</span>
           <KindIcon kind={kind} />
           <span className="bx-label">{rowName(n)}</span>
           {n.risk !== undefined && <span className="cd-badge icon-only" title={n.risk}><Warn /></span>}
