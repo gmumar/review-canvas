@@ -12,7 +12,9 @@ export async function resolveRef(repo: Repo, branch: string, opts?: RefOptions):
   }
   if (await repo.refExists(branch)) return branch;
   if (await repo.refExists(`origin/${branch}`)) return `origin/${branch}`;
-  throw new Error(`branch not found: ${branch}`);
+  const local = (await repo.listRefs().catch(() => [])).filter((r) => !r.remote).map((r) => r.name);
+  const some = local.slice(0, 8).join(', ');
+  throw new Error(`branch not found: ${branch}${local.length > 0 ? ` (branches here: ${some}${local.length > 8 ? `, and ${local.length - 8} more` : ''})` : ''}`);
 }
 
 export async function defaultBase(repo: Repo): Promise<string> {

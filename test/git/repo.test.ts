@@ -132,3 +132,12 @@ test('changedLines returns new-side added/changed line numbers per path', async 
     expect(gone.has('b.txt')).toBe(false);
   } finally { await r.cleanup(); }
 });
+
+test('currentBranch names the checked-out branch', async () => {
+  const r = await makeRepo();
+  try {
+    await r.write('a.txt', '1\n'); await r.commit('c1');
+    const repo = await openRepo(r.dir);
+    expect(await repo.currentBranch()).toMatch(/^(main|master)$/);
+  } finally { await r.cleanup(); }
+});

@@ -25,6 +25,8 @@ export interface Repo {
   readBlobs(shas: string[]): AsyncIterable<{ sha: string; content: Buffer }>;
   firstParentRange(from: string, to: string): Promise<string[]>;
   listRefs(): Promise<RefInfo[]>;
+  /** The checked-out branch, or null on a detached HEAD. */
+  currentBranch(): Promise<string | null>;
   refExists(ref: string): Promise<boolean>;
   fetch(remote: string, branches: string[]): Promise<boolean>;
   /** Fixed-string search of text files in a commit; at most `max` hits. */
@@ -149,6 +151,9 @@ export async function openRepo(startDir: string): Promise<Repo> {
     },
     async firstParentRange(from, to) {
       return lines(await git('rev-list', '--first-parent', '--reverse', `${from}..${to}`));
+    },
+    async currentBranch() {
+      try { return (await git('symbolic-ref', '--short', '-q', 'HEAD')).trim() || null; } catch { return null; }
     },
     async listRefs() {
       const out = await git('for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads', 'refs/remotes');
