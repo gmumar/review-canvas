@@ -55,3 +55,19 @@ export function edgeFocus(edges: EdgeInfo[], ctx: FocusCtx): Map<string, EdgeLoo
   }
   return out;
 }
+
+/** Memo comparison for React Flow edge components: avoids re-rendering edges whose appearance has not changed. */
+export function edgeEqual(
+  prev: { id: string; data?: unknown; style?: { stroke?: string; strokeWidth?: string | number; opacity?: string | number }; markerEnd?: string | { color?: string } },
+  next: { id: string; data?: unknown; style?: { stroke?: string; strokeWidth?: string | number; opacity?: string | number }; markerEnd?: string | { color?: string } },
+): boolean {
+  return (
+    prev.id === next.id &&
+    prev.data === next.data &&
+    prev.style?.stroke === next.style?.stroke &&
+    prev.style?.strokeWidth === next.style?.strokeWidth &&
+    prev.style?.opacity === next.style?.opacity &&
+    (typeof prev.markerEnd === 'string' ? prev.markerEnd : prev.markerEnd?.color) ===
+      (typeof next.markerEnd === 'string' ? next.markerEnd : next.markerEnd?.color)
+  );
+}

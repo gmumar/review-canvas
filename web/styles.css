@@ -297,13 +297,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 1;
-  contain: layout paint;
-  will-change: transform;
-  transform: translateZ(0);
-}
-.tree-canvas .react-flow {
-  z-index: 2;
+  /* Sit behind the ReactFlow layer (zIndex:0 inline) in the same stacking context */
+  z-index: -1;
 }
 .tree-canvas .tree-canvas-edges,
 .tree-canvas .react-flow__edges,

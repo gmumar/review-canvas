@@ -7,13 +7,14 @@ import { drawArrowhead, drawRoutePath, type BoundedRoute } from './edge-canvas.t
 export interface CanvasLinkItem extends BoundedRoute {
   link: TreeLink;
   bright: boolean;
-  hover: boolean;
   inPage: boolean;
 }
 
 interface CanvasEdgeRendererProps {
   host: React.RefObject<HTMLDivElement | null>;
   items: CanvasLinkItem[];
+  /** The id of the currently hovered edge, or null. Maintained by parent via onHoverEdge. */
+  hoverEdge: string | null;
   settled: boolean;
 }
 
@@ -23,11 +24,27 @@ const HOVER_COLOR = '#ECEEF3';
 const FLOW_COLOR = '#93A2FF';
 const IN_PAGE_COLOR = '#485069';
 
-function CanvasEdgeRendererImpl({ host, items, settled }: CanvasEdgeRendererProps) {
+function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled }: CanvasEdgeRendererProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const store = useStoreApi();
   const animRef = useRef<number | null>(null);
   const offsetRef = useRef(0);
+
+  // Keep a ref to the latest items and hoverEdge so the draw closure never goes stale.
+  // This is the key: items/hoverEdge changes do NOT re-run the effect (no teardown/setup
+  // of the store subscription on every hover), they just update the ref and trigger a draw.
+  const itemsRef = useRef(items);
+  const hoverEdgeRef = useRef(hoverEdge);
+
+  useEffect(() => {
+    itemsRef.current = items;
+    hoverEdgeRef.current = hoverEdge;
+    // Trigger a draw synchronously when items or hover changes (no store change needed).
+    drawRef.current?.();
+  }, [items, hoverEdge]);
+
+  // drawRef holds the current draw function so the rAF callback always calls the latest one.
+  const drawRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -55,14 +72,14 @@ function CanvasEdgeRendererImpl({ host, items, settled }: CanvasEdgeRendererProp
     });
     ro.observe(container);
 
-    const hasFlow = items.some((it) => it.link.flow);
-
     const draw = () => {
       const ctx = canvas.getContext('2d');
       if (ctx === null || width === 0 || height === 0) return;
 
       const state = store.getState();
       const [tx, ty, zoom] = state.transform;
+      const currentItems = itemsRef.current;
+      const currentHover = hoverEdgeRef.current;
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -72,7 +89,7 @@ function CanvasEdgeRendererImpl({ host, items, settled }: CanvasEdgeRendererProp
       ctx.translate(tx, ty);
       ctx.scale(zoom, zoom);
 
-      // Compute visible bounding box in graph coordinates for culling
+      // Visible bounding box in graph coordinates for culling
       const minX = -tx / zoom - 50;
       const minY = -ty / zoom - 50;
       const maxX = (-tx + width) / zoom + 50;
@@ -87,16 +104,19 @@ function CanvasEdgeRendererImpl({ host, items, settled }: CanvasEdgeRendererProp
       const flowRoutes: Pt[][] = [];
       const hoverRoutes: Pt[][] = [];
 
-      for (const item of items) {
+      let hasFlow = false;
+
+      for (const item of currentItems) {
         const b = item.bounds;
         // Bounding box culling: skip routes entirely off screen
-        if (b.maxX < minX || b.minX > maxX || b.maxY < minY || b.minY > maxY) {
-          continue;
-        }
+        if (b.maxX < minX || b.minX > maxX || b.maxY < minY || b.minY > maxY) continue;
 
-        if (item.hover) {
+        const isHover = item.id === currentHover;
+
+        if (isHover) {
           hoverRoutes.push(item.route);
         } else if (item.link.flow) {
+          hasFlow = true;
           flowRoutes.push(item.route);
         } else if (item.bright) {
           if (item.link.trust === 'ai') brightAi.push(item.route);
@@ -109,7 +129,7 @@ function CanvasEdgeRendererImpl({ host, items, settled }: CanvasEdgeRendererProp
         }
       }
 
-      // Helper to batch-stroke and batch-arrowhead a collection of routes
+      // Helper: batch-stroke and batch-arrowhead a collection of routes in one GPU call each
       const strokeBatch = (routes: Pt[][], color: string, lineWidth: number, opacity: number, dash?: number[], dashOffset = 0) => {
         if (routes.length === 0) return;
         ctx.save();
@@ -122,73 +142,66 @@ function CanvasEdgeRendererImpl({ host, items, settled }: CanvasEdgeRendererProp
           ctx.lineDashOffset = dashOffset;
         }
 
-        // Draw all paths in one GPU call
+        // All paths in one GPU call
         ctx.beginPath();
-        for (const r of routes) {
-          drawRoutePath(ctx, r);
-        }
+        for (const r of routes) drawRoutePath(ctx, r);
         ctx.stroke();
 
-        // Draw all arrowheads in one GPU call
+        // All arrowheads in one GPU call
         ctx.beginPath();
         for (const r of routes) {
-          if (r.length >= 2) {
-            drawArrowhead(ctx, r[r.length - 2]!, r[r.length - 1]!);
-          }
+          if (r.length >= 2) drawArrowhead(ctx, r[r.length - 2]!, r[r.length - 1]!);
         }
         ctx.fill();
         ctx.restore();
       };
 
-      // 1. Batch draw standard faint solid routes (the vast majority: 1 stroke + 1 fill GPU call)
       strokeBatch(faintSolid, FAINT_COLOR, 1.25, 0.35);
-
-      // 2. Batch draw faint AI dashed routes
       strokeBatch(faintAi, FAINT_COLOR, 1.25, 0.35, [6, 5]);
-
-      // 3. In-page routes (file internal dependencies)
       strokeBatch(inPageRoutes, IN_PAGE_COLOR, 1, 1);
-
-      // 4. Bright solid routes (hovered box / kept / clicked)
       strokeBatch(brightSolid, BRIGHT_COLOR, 2, 1);
-
-      // 5. Bright AI routes
       strokeBatch(brightAi, BRIGHT_COLOR, 2, 1, [6, 5]);
-
-      // 6. Flow routes (animated marching dashes)
       strokeBatch(flowRoutes, FLOW_COLOR, 2.5, 1, [8, 6], -offsetRef.current);
-
-      // 7. Hovered route (drawn strongly on top)
       strokeBatch(hoverRoutes, HOVER_COLOR, 2, 1);
 
       ctx.restore();
+
+      // Start or stop the rAF ticker for flow animation based on current items
+      if (hasFlow && animRef.current === null) {
+        const tick = () => {
+          offsetRef.current = (offsetRef.current + 0.4) % 14;
+          draw();
+          animRef.current = requestAnimationFrame(tick);
+        };
+        animRef.current = requestAnimationFrame(tick);
+      } else if (!hasFlow && animRef.current !== null) {
+        cancelAnimationFrame(animRef.current);
+        animRef.current = null;
+      }
     };
 
-    // Synchronous store subscription: updates alongside React Flow viewport transforms
-    const unsubscribe = store.subscribe(() => {
-      draw();
-    });
+    // Expose draw so the items/hoverEdge effect can call it
+    drawRef.current = draw;
 
+    // Subscribe to store: redraws on every viewport transform update (pan, zoom)
+    const unsubscribe = store.subscribe(() => draw());
+
+    // Initial draw
     draw();
-
-    if (hasFlow) {
-      const tick = () => {
-        offsetRef.current = (offsetRef.current + 0.4) % 14;
-        draw();
-        animRef.current = requestAnimationFrame(tick);
-      };
-      animRef.current = requestAnimationFrame(tick);
-    }
 
     return () => {
       ro.disconnect();
       unsubscribe();
+      drawRef.current = null;
       if (animRef.current !== null) {
         cancelAnimationFrame(animRef.current);
         animRef.current = null;
       }
     };
-  }, [host, items, store]);
+  // Only depends on host and store — both are stable refs. Items/hoverEdge updates
+  // go through itemsRef/hoverEdgeRef and trigger draw() via the separate effect above.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, store]);
 
   return <canvas ref={canvasRef} className={`tree-canvas-edges${settled ? ' settled' : ''}`} />;
 }

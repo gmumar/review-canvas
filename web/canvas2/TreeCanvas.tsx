@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, getViewportForBounds, useReactFlow, useStore, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { TreeDto, TreeLink, TreeNode } from '../api.ts';
@@ -188,8 +188,10 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep }: TreeC
   const rf = useReactFlow();
   const host = useRef<HTMLDivElement>(null);
   const [hoverBox, setHoverBox] = useState<string | null>(null);
+  // hoverEdge drives canvas highlighting (via ref → no React re-render on move)
+  // and the DOM label layer (via state → re-renders only when edge identity changes).
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
-  const [target, setTarget] = useState<Map<string, Box> | null>(null);
+  const hoverEdgeRef = useRef<string | null>(null);  const [target, setTarget] = useState<Map<string, Box> | null>(null);
   const [routes, setRoutes] = useState<Layout['routes']>(new Map());
   const [laidFor, setLaidFor] = useState<TreeDto | null>(null);
   const known = useRef(new Map<string, TreeNode>()); // nodes seen before, for boxes that fade out
@@ -314,7 +316,6 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep }: TreeC
         bounds: routeBounds(route),
         link: l,
         bright: look.bright,
-        hover: id === hoverEdge,
         inPage,
       };
     });
@@ -346,36 +347,42 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep }: TreeC
     return { canvasItems, edges, infos, looks };
   }, [target, routes, tree, focus, hoverBox, hoverEdge]);
 
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  // canvasItemsRef lets the pointer-move handler always see the latest routes
+  // without the handler being recreated on every render.
+  const canvasItemsRef = useRef(canvasItems);
+  useEffect(() => { canvasItemsRef.current = canvasItems; }, [canvasItems]);
+
+  const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.buttons !== 0) {
-      if (hoverEdge !== null) setHoverEdge(null);
+      if (hoverEdgeRef.current !== null) { hoverEdgeRef.current = null; setHoverEdge(null); }
       return;
     }
     if ((e.target as HTMLElement).closest('.bx') !== null) {
-      if (hoverEdge !== null) setHoverEdge(null);
+      if (hoverEdgeRef.current !== null) { hoverEdgeRef.current = null; setHoverEdge(null); }
       return;
     }
     const el = host.current;
-    if (el === null || canvasItems.length === 0) return;
+    if (el === null || canvasItemsRef.current.length === 0) return;
     const rect = el.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
     const vp = rf.getViewport();
     const gx = (mx - vp.x) / vp.zoom;
     const gy = (my - vp.y) / vp.zoom;
-    const hit = findHitEdge(canvasItems, gx, gy, Math.max(6, Math.min(20, 10 / vp.zoom)));
-    if (hit !== hoverEdge) {
-      setHoverEdge(hit);
+    const hit = findHitEdge(canvasItemsRef.current, gx, gy, Math.max(6, Math.min(20, 10 / vp.zoom)));
+    if (hit !== hoverEdgeRef.current) {
+      hoverEdgeRef.current = hit;
+      setHoverEdge(hit);  // Triggers re-render only when edge identity changes
     }
-  };
+  }, [rf]);  // rf is a stable reference from useReactFlow
 
-  const onPointerLeave = () => {
-    if (hoverEdge !== null) setHoverEdge(null);
-  };
+  const onPointerLeave = useCallback(() => {
+    if (hoverEdgeRef.current !== null) { hoverEdgeRef.current = null; setHoverEdge(null); }
+  }, []);
 
   return (
     <div className={`tree-canvas${settled ? ' settled' : ''}`} ref={host} onPointerMove={onPointerMove} onPointerLeave={onPointerLeave}>
-      <CanvasEdgeRenderer host={host} items={canvasItems} settled={settled} />
+      <CanvasEdgeRenderer host={host} items={canvasItems} hoverEdge={hoverEdge} settled={settled} />
       <ReactFlow<Node, Edge> nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.05} maxZoom={1.5}
         panOnDrag zoomOnScroll nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
         zoomOnDoubleClick={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }} colorMode="dark" />

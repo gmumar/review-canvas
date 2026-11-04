@@ -32,8 +32,9 @@ export function tweenFrame(from: Map<string, Box>, to: Map<string, Box>, parentO
 }
 
 /** Plays `tweenFrame` over `DURATION_MS` each time `target` changes, starting from what is on screen now. */
-export function useTween(target: Map<string, Box> | null, parentOf: (id: string) => string | null, reduced: boolean): Frame {
+export function useTween(target: Map<string, Box> | null, parentOf: (id: string) => string | null, reduced: boolean): { frame: Frame; settled: boolean } {
   const [frame, setFrame] = useState<Frame>(new Map());
+  const [settled, setSettled] = useState(true);
   const shown = useRef<Frame>(frame);
   const parentRef = useRef(parentOf);
   parentRef.current = parentOf;
@@ -41,16 +42,26 @@ export function useTween(target: Map<string, Box> | null, parentOf: (id: string)
     if (target === null) return;
     const from = new Map([...shown.current].filter(([, p]) => !p.leaving).map(([id, p]) => [id, p.box] as const));
     const show = (f: Frame): void => { shown.current = f; setFrame(f); };
-    if (reduced || from.size === 0) { show(tweenFrame(from, target, parentRef.current, 1, true)); return; }
+    if (reduced || from.size === 0) {
+      show(tweenFrame(from, target, parentRef.current, 1, true));
+      setSettled(true);
+      return;
+    }
+    setSettled(false);
     const t0 = performance.now();
     let raf = 0;
     const step = (now: number): void => {
       const t = (now - t0) / DURATION_MS;
-      show(tweenFrame(from, target, parentRef.current, t));
-      if (t < 1) raf = requestAnimationFrame(step);
+      if (t >= 1) {
+        show(tweenFrame(from, target, parentRef.current, 1));
+        setSettled(true);
+      } else {
+        show(tweenFrame(from, target, parentRef.current, t));
+        raf = requestAnimationFrame(step);
+      }
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [target, reduced]);
-  return frame;
+  return { frame, settled };
 }
