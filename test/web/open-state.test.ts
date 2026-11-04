@@ -54,14 +54,14 @@ describe('collapseTo', () => {
 });
 
 describe('keepFunction', () => {
-  it('adds the function, its callers and callees to keep', () => {
-    expect(keepFunction(route(['a'], ['x']), 'f', ['c1', 'c2']).keep).toEqual(['x', 'f', 'c1', 'c2']);
+  it('replaces keep with the function, its callers and callees, letting go of earlier clicks', () => {
+    expect(keepFunction(route(['a'], ['x']), 'f', ['c1', 'c2']).keep).toEqual(['f', 'c1', 'c2']);
   });
-  it('keeps no more than 50, newest first to survive', () => {
+  it('keeps no more than 50, the function first', () => {
     const many = Array.from({ length: 60 }, (_, i) => `s${i}`);
     const k = keepFunction(route([]), 'f', many).keep;
     expect(k).toHaveLength(50);
-    expect(k.at(-1)).toBe('s59');
+    expect(k[0]).toBe('f');
   });
   it('setKeep replaces the set', () => {
     expect(setKeep(route(['a'], ['x']), ['y', 'y', 'z']).keep).toEqual(['y', 'z']);

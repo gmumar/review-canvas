@@ -37,7 +37,7 @@
 - **Click:**
   - Clicking a closed box opens it. Its siblings and their subtrees close, except kept ones. The path to the box stays open.
   - Clicking an open box closes it.
-  - Clicking a function opens the detail drawer, and adds the function plus its direct callers and callees to `keep`. They expand wherever they live.
+  - Clicking a function opens the detail drawer, and makes `keep` the function plus its direct callers and callees (replacing what earlier clicks kept). They expand wherever they live.
   - Esc closes the drawer first, then clears the keep set, then closes the deepest open box.
 - **Step-through:** the current step's items replace `keep`, and the canvas fits to the kept boxes. Leaving step mode clears `keep`.
 - **Flows:** "Trace forward" or "Trace backward" in the drawer puts the trace's nodes in `keep`. Their links render with `animated: true` (React Flow's moving dash) in the accent colour.

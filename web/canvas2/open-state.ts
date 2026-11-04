@@ -51,9 +51,12 @@ export function collapseTo(v: Route, nodes: OpenNode[], id: string): Route {
   return { open: v.open.filter((o) => !below.has(o)), keep: v.keep.filter((k) => !below.has(k)), at: id };
 }
 
-/** A click on a function: it and its direct callers and callees join the keep set (the newest `MAX_IDS` are kept). */
+/**
+ * A click on a function: the keep set becomes it and its direct callers and callees (at most `MAX_IDS`, the function
+ * first). What earlier clicks kept is let go, so only the function now in view is lit.
+ */
 export function keepFunction(v: Route, id: string, neighbours: string[]): Route {
-  return { ...v, keep: uniq([...v.keep, id, ...neighbours]).slice(-MAX_IDS), at: id, trace: false };
+  return { ...v, keep: uniq([id, ...neighbours]).slice(0, MAX_IDS), at: id, trace: false };
 }
 
 /** Replaces the keep set (a step, or with `trace` a trace, whose links then animate). */
