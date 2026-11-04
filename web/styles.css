@@ -173,7 +173,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 /* One canvas */
 .main-panel > .rc-live { position: absolute; top: 12px; right: 18px; z-index: 5; }
 .pill { font-size: 11px; font-weight: 500; padding: 3px 9px; border-radius: var(--r-pill); }
-.legend { position: absolute; left: 18px; bottom: 12px; z-index: 5; pointer-events: none; display: flex; align-items: center; gap: 18px; font-size: 11px; color: var(--muted); }
+.legend { position: absolute; left: 18px; bottom: 12px; z-index: 5; pointer-events: none; display: flex; align-items: center; gap: 18px; padding: 6px 12px; border-radius: var(--r-pill); background: rgba(22, 25, 34, 0.92); border: 1px solid var(--border); font-size: 11px; color: var(--muted); }
 .legend span { display: flex; align-items: center; gap: 6px; }
 .legend .bx-icon { margin-right: -1px; }
 .lg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
@@ -242,11 +242,11 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx.page.page { background: #0F1118; border-color: rgba(var(--kc), 0.3); box-shadow: none; }
 .bx.page.changed { border-color: rgba(var(--kc), 0.55); }
 .bx.page.kept { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
-.bx.page .bx-head { height: 44px; border-bottom: 1px solid rgba(var(--kc), 0.18); border-radius: 6px 0 0 0; background: rgba(var(--kc), 0.06); }
+.bx.page .bx-head { height: 44px; border-radius: 6px 0 0 0; background: transparent; }
 .bx.page::after { background: linear-gradient(225deg, var(--bg) 0 50%, rgba(var(--kc), 0.55) 50% 100%); }
 /* A row: no card, just a line of the file. A change is a bar on the left, like a diff gutter. */
-.bx.row { border: 0; border-radius: 4px; background: transparent; box-shadow: none; }
-.bx.row .bx-head { width: 100%; height: 100%; gap: 6px; padding: 0 10px 0 0; border-radius: 4px; }
+.bx.row { border: 0; border-radius: 5px; background: transparent; box-shadow: none; }
+.bx.row .bx-head { width: 100%; height: 100%; gap: 8px; padding: 0 12px 0 0; border-radius: 5px; }
 .bx.row .bx-label { font: 500 12.5px/16px var(--mono); }
 .bx.row.changed { background: rgba(147, 162, 255, 0.07); box-shadow: inset 3px 0 0 var(--accent); }
 .bx.row.plain .bx-label { color: #AEB4C4; }

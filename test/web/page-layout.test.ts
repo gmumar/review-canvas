@@ -11,7 +11,7 @@ describe('pageLayout', () => {
   it('stacks rows in source order under the header, all one width, the fold last', () => {
     const p = pageLayout(rows, 0, 300);
     const y = (id: string) => p.at.get(id)!.y;
-    expect(y('a')).toBe(PAGE_HEADER + 4);
+    expect(y('a')).toBe(PAGE_HEADER + 8);
     expect(y('a')).toBeLessThan(y('b'));
     expect(y('b')).toBeLessThan(y('c'));
     expect(y('c')).toBeLessThan(y('m'));
@@ -20,8 +20,8 @@ describe('pageLayout', () => {
     expect(p.at.get('a')!.h).toBe(ROW_H);
   });
   it('leaves lanes on the left for links inside the page', () => {
-    expect(pageLayout(rows, 3, 300).at.get('a')!.x).toBe(laneSpace(3) + 6);
-    expect(pageLayout(rows, 0, 300).at.get('a')!.x).toBe(6);
+    expect(pageLayout(rows, 3, 300).at.get('a')!.x).toBe(laneSpace(3) + 10);
+    expect(pageLayout(rows, 0, 300).at.get('a')!.x).toBe(10);
   });
   it('wraps a long name and grows its row', () => {
     const p = pageLayout([{ id: 'x', label: `${'x'.repeat(120)}()`, line: 1 }], 0, 300);
