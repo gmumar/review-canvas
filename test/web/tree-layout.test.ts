@@ -142,6 +142,8 @@ describe('route drawing', () => {
   it('puts the label at the middle of the longest segment', () => {
     expect(labelPoint([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 100 }, { x: 40, y: 100 }])).toEqual({ x: 10, y: 50 });
     expect(labelPoint([])).toEqual({ x: 0, y: 0 });
+    // A short last piece ends in the arrowhead: the label goes on an earlier piece, even a shorter one.
+    expect(labelPoint([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 30 }, { x: 100, y: 30 }])).toEqual({ x: 20, y: 0 });
   });
   it('rounds corners and clamps the radius to half the short segment', () => {
     expect(routePath([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }])).toBe('M0 0L92 0Q100 0 100 8L100 50');

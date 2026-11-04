@@ -1,12 +1,16 @@
 import type { Pt } from './tree-layout.ts';
 
-/** The middle of the route's longest segment: where the label goes. */
+const ARROW_CLEAR = 140;
+
+/** The middle of the route's longest segment (the arrowhead's segment only when long): where the label goes. */
 export function labelPoint(route: Pt[]): Pt {
-  let best = 0; let at = { x: route[0]?.x ?? 0, y: route[0]?.y ?? 0 };
+  let best = -Infinity; let at = { x: route[0]?.x ?? 0, y: route[0]?.y ?? 0 };
   for (let i = 1; i < route.length; i++) {
     const a = route[i - 1]!; const b = route[i]!;
     const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len > best) { best = len; at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+    // The last piece ends in the arrowhead: it wins only when long enough to keep the label clear of the arrow.
+    const score = i === route.length - 1 && route.length > 2 ? len - ARROW_CLEAR : len;
+    if (score > best) { best = score; at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
   }
   return at;
 }

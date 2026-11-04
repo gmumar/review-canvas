@@ -117,7 +117,8 @@ export function App() {
   // Step mode: the current step's items are the keep set, and the canvas fits to them.
   const goStep = useCallback((i: number) => {
     const st = viewSteps[i];
-    if (st) setRoute(setKeep(current(), st.items));
+    // The step is what is in view now, not the function clicked before: let go of it, so every link of the step lights.
+    if (st) setRoute({ ...setKeep(current(), st.items), at: null });
   }, [viewSteps, setRoute]);
   const start = (): void => {
     const n = startNav(viewSteps);
