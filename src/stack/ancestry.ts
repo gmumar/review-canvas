@@ -31,7 +31,8 @@ export async function detectStackFromAncestry(
   const baseName = stripOrigin(base);
   const topRef = await resolveRef(repo, top, opts);
   const baseRef = await resolveRef(repo, base, opts);
-  if (topName === baseName || (await repo.revParse(topRef)) === (await repo.revParse(baseRef))) {
+  // Same name is fine when they differ (a local branch reviewed against its own origin copy); same commit is not.
+  if ((await repo.revParse(topRef)) === (await repo.revParse(baseRef))) {
     const others = (await repo.listRefs().catch(() => [])).filter((r) => !r.remote && r.name !== baseName).map((r) => r.name);
     const hint = others.length > 0 ? `; try one of: ${others.slice(0, 8).join(', ')}${others.length > 8 ? `, and ${others.length - 8} more` : ''}` : '';
     throw new Error(`top branch is the base branch (${baseName}): there is nothing to review. Name the top branch of the stack, or check it out${hint}`);

@@ -52,6 +52,21 @@ test('rejects top equal to base', async () => {
   } finally { await r.cleanup(); }
 });
 
+test('reviews a local branch against its own origin copy (same name, different commits)', async () => {
+  const r = await makeRepo();
+  try {
+    await r.write('a', '0'); await r.commit('base');
+    await r.git('checkout', '-q', '-b', 'feat');
+    await r.write('a', '1'); const pushed = await r.commit('pushed');
+    await r.git('update-ref', 'refs/remotes/origin/feat', pushed);
+    await r.write('a', '2'); await r.commit('local 1');
+    await r.write('a', '3'); await r.commit('local 2');
+    const layers = await detectStackFromAncestry(await openRepo(r.dir), 'feat', 'origin/feat');
+    expect(layers.map(l => l.branch)).toEqual(['feat']);
+    expect(layers[0]!.commits).toHaveLength(2);
+  } finally { await r.cleanup(); }
+});
+
 test('defaultBase falls back to master', async () => {
   const r = await makeRepo();
   try {
