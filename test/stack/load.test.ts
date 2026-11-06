@@ -143,6 +143,22 @@ test('merged top gets a note', async () => {
     const report = await loadStack(await openRepo(r.dir), store, { top: 'done', fetch: false, gh: failingGh });
     expect(report.layers.length).toBe(0);
     expect(report.notes).toContain('top branch done is already merged into main');
+    expect(report.explore).toBe('main');
+  } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
+}, 60000);
+
+test('a branch with no changes opens to explore', async () => {
+  const r = await makeRepo();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    await r.write('a.py', 'def a(): pass\n'); await r.commit('base');
+    await r.git('checkout', '-q', '-b', 'fresh');
+    const report = await loadStack(await openRepo(r.dir), store, { top: 'fresh', fetch: false, gh: failingGh });
+    expect(report.layers).toEqual([]);
+    expect(report.explore).toBe('fresh');
+    const onMain = await loadStack(await openRepo(r.dir), store, { top: 'main', fetch: false, gh: failingGh });
+    expect(onMain.explore).toBe('main');
   } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
 }, 60000);
 

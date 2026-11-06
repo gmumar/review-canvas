@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getNode, postQuestion, type NodeDto } from '../api.ts';
 import { subscribe } from '../events.ts';
 import { DiffView } from './DiffView.tsx';
+import type { Hop } from './trace-choice.ts';
 
 const AiBadge = () => <span className="rc-badge" title="Written by an AI agent">AI</span>;
 
@@ -16,10 +17,14 @@ export interface NodePanelProps {
   /** Jumps to a step by its position. */
   onStep?: (index: number) => void;
   onLoaded?(node: NodeDto): void;
+  /** Functions this one calls: their names in the code are links to them. */
+  links?: Hop[];
+  onJump?: (h: Hop) => void;
+  onHoverHop?: (h: Hop | null) => void;
 }
 
 /** The detail drawer's content: description, risks, the diff, questions, and the ask input. */
-export function NodePanel({ id, range, stepIndex, onStep, onLoaded }: NodePanelProps) {
+export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJump, onHoverHop }: NodePanelProps) {
   const [node, setNode] = useState<NodeDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -73,7 +78,7 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded }: NodePanelP
         </div>
         <div className="rc-meta np-meta">{f.kind} · {where}{node.at === 'base' ? ' · removed (base)' : ''}</div>
 
-        {hasDiff && <div className="np-diff"><DiffView key={node.id} id={node.id} {...(range ? { range } : {})} /></div>}
+        {hasDiff && <div className="np-diff"><DiffView key={node.id} id={node.id} {...(range ? { range } : {})} {...(links ? { links } : {})} {...(onJump ? { onJump } : {})} {...(onHoverHop ? { onHoverHop } : {})} /></div>}
 
         {node.risks.length > 0 && (
           <section><h3>Risks</h3>

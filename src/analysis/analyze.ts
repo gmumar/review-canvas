@@ -31,6 +31,8 @@ export interface StackAnalysis {
   risks: Record<string, RiskSignal[]>;
   /** Head-side line numbers the whole stack changed, per path. */
   changedLineNos: Record<string, number[]>;
+  /** Old-side removed or changed line numbers per old path (a deleted file counts all its lines). */
+  removedLineNos: Record<string, number[]>;
   spec?: { items: SpecItem[]; links: SpecLink[]; status: Record<string, 'covered' | 'not-touched'>; notInSpec: string[] };
   readingPath: ReadingStep[];
 }
@@ -70,6 +72,7 @@ export async function analyzeStack(
   const entryIds = new Set(entries.map(e => e.id));
   const touchedPaths = [...new Set(liveLayers.flatMap(l => [...l.changedPaths, ...l.changes.map(c => c.path)]))];
   const lineNos = await repo.changedLines(report.base.sha, headSha, touchedPaths);
+  const goneNos = await repo.removedLines(report.base.sha, headSha, touchedPaths);
   const changedLines = changedLinesByItem(head, groups, lineNos);
   const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
   const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines, areaOf: areaOf(areas) });
@@ -102,6 +105,7 @@ export async function analyzeStack(
 
   return {
     changedLineNos: Object.fromEntries(lineNos),
+    removedLineNos: Object.fromEntries(goneNos),
     report,
     areas, areaEdges: edgesOfAreas,
     changed, neighbours: Object.fromEntries(near),

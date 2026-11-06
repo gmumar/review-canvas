@@ -11,7 +11,9 @@ import type { SpecItem } from '../src/spec/parse.ts';
 import type { SpecLink } from '../src/spec/link.ts';
 import type { AiSpecLink, SpecStatus } from '../src/session/session.ts';
 import type { SymbolDiff } from '../src/view/diff.ts';
+import type { TreeNode, TreeLink } from '../src/view/tree.ts';
 import type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink } from '../src/view/screen.ts';
+export type { TreeNode, TreeLink };
 export type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink, Annotation, AnnotationKind, Question, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
 
 export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
@@ -20,6 +22,8 @@ export type LayersParam = 'stack' | `one:${number}` | `upto:${number}`;
 
 export interface StackDto {
   base: { branch: string; sha: string };
+  /** No changes: the branch opened as it is, to explore. Null when there is something to review. */
+  explore: string | null;
   head: string;
   source: string;
   notes: string[];
@@ -94,6 +98,16 @@ export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, o
   if (order !== 'steps') q.set('order', order);
   if (page > 0) q.set('page', String(page));
   return api(`/api/screen?${q.toString()}`);
+};
+export interface TreeDto { nodes: TreeNode[]; links: TreeLink[] }
+export const getTree = (open: string[], keep: string[], layers: LayersParam = 'stack', trace = false): Promise<TreeDto> => {
+  const q = new URLSearchParams();
+  if (open.length > 0) q.set('open', open.join(','));
+  if (keep.length > 0) q.set('keep', keep.join(','));
+  if (trace && keep.length > 0) q.set('flow', '1');
+  if (layers !== 'stack') q.set('layers', layers);
+  const qs = q.toString();
+  return api(`/api/tree${qs ? `?${qs}` : ''}`);
 };
 export const getNode = (id: string): Promise<NodeDto> => api(`/api/node/${enc(id)}`);
 export const getDiff = (id: string): Promise<SymbolDiff> => api(`/api/diff/${enc(id)}`);

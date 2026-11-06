@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dots, move, startNav, stepTarget } from '../../web/steps/step-nav.ts';
+import { dots, move, startNav } from '../../web/steps/step-nav.ts';
 
 describe('step-nav', () => {
   it('starts at step 1, or not at all when there are no steps', () => {
@@ -23,9 +23,5 @@ describe('step-nav', () => {
     }
     expect(dots({ index: 29, total: 30 }).slice(0, 11).every((x) => x === 'done')).toBe(true);
     expect(dots({ index: 0, total: 30 }).slice(1).every((x) => x === 'todo')).toBe(true);
-  });
-  it('stepTarget keeps the step page and lights its items', () => {
-    expect(stepTarget({ at: 'file:a.ts', page: 2, lit: ['sym:a', 'sym:b'] })).toEqual({ at: 'file:a.ts', page: 2, lit: new Set(['sym:a', 'sym:b']) });
-    expect(stepTarget({ at: 'root', page: 0, lit: [] }).lit).toBeNull();
   });
 });

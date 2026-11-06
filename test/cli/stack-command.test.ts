@@ -56,7 +56,7 @@ test('stack command prints a friendly error and exits non-zero for an unknown br
     }).then(() => null, e => e as { code: number; stderr: string });
     expect(err).not.toBeNull();
     expect(err!.code).toBe(1);
-    expect(err!.stderr.trim()).toBe('error: branch not found: nope');
+    expect(err!.stderr.trim()).toMatch(/^error: branch not found: nope \(branches here: .*main.*\)$/);
   } finally {
     await fx.cleanup();
     rmSync(home, { recursive: true, force: true });

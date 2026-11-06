@@ -642,3 +642,14 @@ test('cards carry the changed-line count of their subtree', async () => {
   expect(r.cards.find((c) => c.id === 'area:a00')?.lines).toBe(2);
   expect(r.cards.find((c) => c.id === 'area:a01')?.lines).toBeUndefined();
 });
+
+test('cards carry added and removed line counts separately', async () => {
+  const sp = flat(2);
+  const s = fake(sp);
+  const a = s.analysis as unknown as { changedLineNos: Record<string, number[]>; removedLineNos: Record<string, number[]> };
+  a.changedLineNos = { 'a00/m.py': [1, 2] };
+  a.removedLineNos = { 'a00/m.py': [4, 5, 6], 'a01/m.py': [9] };
+  const r = cards(await buildScreen(s, 'root', { layers: stack }));
+  expect(r.cards.find((c) => c.id === 'area:a00')).toMatchObject({ added: 2, removed: 3 });
+  expect(r.cards.find((c) => c.id === 'area:a01')).toMatchObject({ added: 0, removed: 1 });
+});

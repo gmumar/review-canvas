@@ -40,3 +40,31 @@ export function highlightLine(text: string, lang: string | null): string {
     return escapeHtml(text);
   }
 }
+
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+
+/** The plain name a symbol id is called by in code: `sym:a.ts#Cls.run:method~2` → `run`. */
+export function callName(id: string): string | null {
+  const m = /#(.+):[a-z]+(?:~\d+)?$/.exec(id);
+  if (m === null) return null;
+  const last = m[1]!.split(/\.|::/).pop()!;
+  return IDENT.test(last) ? last : null;
+}
+
+/**
+ * Wraps each use of a name in `names` (name → index) in highlighted code HTML with a `.code-link` span carrying
+ * `data-hop` = its index. Only text outside tags is touched, never comments or strings, and HTML entities are left whole.
+ */
+export function linkCalls(html: string, names: Map<string, number>): string {
+  if (names.size === 0) return html;
+  const skip: boolean[] = []; // one entry per open span: is it a comment or a string?
+  return html.replace(/<\/?[^>]*>|[^<]+/g, (part) => {
+    if (part.startsWith('</')) { skip.pop(); return part; }
+    if (part.startsWith('<')) { skip.push(/hljs-(comment|string|regexp|doctag)/.test(part)); return part; }
+    if (skip.includes(true)) return part;
+    return part.replace(/&[#\w]+;|[A-Za-z_$][\w$]*/g, (w) => {
+      const i = w.startsWith('&') ? undefined : names.get(w);
+      return i === undefined ? w : `<span class="code-link" role="link" tabindex="0" data-hop="${i}">${w}</span>`;
+    });
+  });
+}

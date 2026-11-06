@@ -96,6 +96,18 @@ test('unknown ids give 404; bad params give 400', async () => {
   expect((await get('/api/screen?order=bogus')).status).toBe(400);
 }, 60000);
 
+test('tree: parses its comma lists and ignores unknown ids', async () => {
+  const { json, get } = await setup();
+  const closed = await json('/api/tree');
+  expect(Object.keys(closed)).toEqual(['nodes', 'links']);
+  expect(closed.nodes[0]).toMatchObject({ id: 'root', parent: null });
+  const withKeep = await json(`/api/tree?open=${encodeURIComponent('area:nope,')}&keep=${encodeURIComponent(`${KEEP},sym:x.py#y:function`)}&layers=stack`);
+  expect(withKeep.nodes.map((n: { id: string }) => n.id)).toContain(KEEP);
+  expect(withKeep.nodes.find((n: { id: string }) => n.id === KEEP).kept).toBe(true);
+  expect((await get('/api/tree?layers=bogus')).status).toBe(400);
+  expect((await get('/api/tree', null)).status).toBe(401);
+}, 60000);
+
 test('diff: modified has add and del, removed is all del', async () => {
   const { json } = await setup();
   const mod = await json(`/api/diff/${encodeURIComponent(KEEP)}`);

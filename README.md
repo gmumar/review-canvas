@@ -18,7 +18,7 @@ Run it with `bin/review-canvas.mjs` (or `npm link` to get `review-canvas` on you
 ## Serve the canvas
 
 ```sh
-review-canvas serve <top-branch> [--spec spec.md] [--config file] [--base main] [--no-fetch] [--no-open] [--port N] [--repo dir]
+review-canvas serve [top-branch] [--spec spec.md] [--config file] [--base main] [--no-fetch] [--no-open] [--port N] [--repo dir]
 ```
 
 It prints `review-canvas: open http://127.0.0.1:<port>/` and opens that page in your

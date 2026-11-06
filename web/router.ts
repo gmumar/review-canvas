@@ -1,45 +1,37 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
-export type FlowDir = 'forward' | 'backward';
-/** `page` is the API's 0-based page number; `dir` only goes with a `flow:` route. */
-export interface Route { at: string; page: number; dir?: FlowDir }
+/**
+ * What the canvas shows, kept in location.hash so browser back and forward work.
+ * `open`: boxes the reviewer opened. `keep`: boxes held open (a step, a function and its neighbours, a trace).
+ * `at`: the last box clicked, for the breadcrumb. `trace`: the keep set is a trace, so its links animate as a flow.
+ */
+export interface Route { open: string[]; keep: string[]; at: string | null; trace?: boolean }
 
-const ROOT: Route = { at: 'root', page: 0 };
+/** The server takes at most this many ids per list. */
+export const MAX_IDS = 50;
 
-/** '#/sym%3Aabc?page=2' → {at:'sym:abc', page:2}; '' → root, page 0. */
+export const EMPTY_ROUTE: Route = { open: [], keep: [], at: null };
+
+const list = (v: string | null): string[] => (v === null || v === '' ? [] : [...new Set(v.split(','))].filter((s) => s !== '').slice(0, MAX_IDS));
+
+/** '#/?open=dir%3Asrc,area%3Ax&keep=sym%3Aa&at=dir%3Asrc' → {open, keep, at}; '' → nothing open. */
 export function parseHash(hash: string): Route {
-  const body = hash.startsWith('#') ? hash.slice(1) : hash;
-  const rest = body.startsWith('/') ? body.slice(1) : body;
-  const q = rest.indexOf('?');
-  const rawAt = q < 0 ? rest : rest.slice(0, q);
-  let at: string;
-  try { at = decodeURIComponent(rawAt); } catch { return { ...ROOT }; }
-  let page = 0;
-  let dir: FlowDir | undefined;
-  if (q >= 0) {
-    const params = new URLSearchParams(rest.slice(q + 1));
-    const p = params.get('page');
-    if (p !== null && /^\d+$/.test(p) && Number.isSafeInteger(Number(p))) page = Number(p);
-    const d = params.get('dir');
-    if (d === 'forward' || d === 'backward') dir = d;
-  }
-  if (at === '') at = ROOT.at;
-  return dir === undefined ? { at, page } : { at, page, dir };
+  const q = hash.indexOf('?');
+  if (q < 0) return { ...EMPTY_ROUTE, open: [], keep: [] };
+  const params = new URLSearchParams(hash.slice(q + 1));
+  const at = params.get('at');
+  const keep = list(params.get('keep'));
+  return { open: list(params.get('open')), keep, at: at === null || at === '' ? null : at, ...(params.get('trace') === '1' && keep.length > 0 ? { trace: true } : {}) };
 }
 
 export function toHash(r: Route): string {
-  const q = [...(r.page > 0 ? [`page=${r.page}`] : []), ...(r.dir !== undefined ? [`dir=${r.dir}`] : [])];
-  return `#/${encodeURIComponent(r.at)}${q.length > 0 ? `?${q.join('&')}` : ''}`;
-}
-
-/**
- * The nearest earlier crumb, or null at the root (or when `at` is not among the crumbs).
- * A skipped level (one that opens straight into the next) is passed over: stopping there would land back here.
- */
-export function parentOf(crumbs: { id: string; skipped?: boolean }[], at: string): string | null {
-  const i = crumbs.findIndex((c) => c.id === at);
-  for (let j = i - 1; j >= 0; j--) if (crumbs[j]!.skipped !== true) return crumbs[j]!.id;
-  return null;
+  const p = new URLSearchParams();
+  if (r.open.length > 0) p.set('open', r.open.join(','));
+  if (r.keep.length > 0) p.set('keep', r.keep.join(','));
+  if (r.at !== null) p.set('at', r.at);
+  if (r.trace === true && r.keep.length > 0) p.set('trace', '1');
+  const q = p.toString();
+  return q === '' ? '#/' : `#/?${q}`;
 }
 
 const subscribe = (cb: () => void): (() => void) => {
@@ -48,10 +40,9 @@ const subscribe = (cb: () => void): (() => void) => {
 };
 const snapshot = (): string => window.location.hash;
 
-/** The current route, kept in location.hash so back and forward work. */
+/** The current route. Setting it adds a history entry, so back undoes one click. */
 export function useRoute(): [Route, (r: Route) => void] {
   const hash = useSyncExternalStore(subscribe, snapshot, () => '');
   const setRoute = useCallback((r: Route) => { window.location.hash = toHash(r); }, []);
-  // parseHash returns a fresh object; callers key effects on route.at and route.page.
   return [parseHash(hash), setRoute];
 }

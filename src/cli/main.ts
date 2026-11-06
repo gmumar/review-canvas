@@ -32,6 +32,13 @@ import { join } from 'node:path';
 
 /** The git toplevel of a directory: server.json lives next to the store, which is keyed on it. */
 const toplevel = async (dir: string): Promise<string> => (await openRepo(resolve(dir))).dir;
+/** The stack's top branch: the one named, else the checked-out branch. */
+const topOf = async (top: string | undefined, dir: string): Promise<string> => {
+  if (top !== undefined) return top;
+  const cur = await (await openRepo(resolve(dir))).currentBranch();
+  if (cur === null) throw new Error('not on a branch (detached HEAD): name the top branch of the stack');
+  return cur;
+};
 
 const alive = (pid: number): boolean => {
   try {
@@ -94,11 +101,12 @@ program
 program
   .command('stack')
   .description('Resolve a PR stack and report symbol changes per layer')
-  .argument('<top>', 'top branch of the stack')
+  .argument('[top]', 'top branch of the stack (default: the checked-out branch)')
   .option('--base <branch>', 'base branch (default: main or master)')
   .option('--no-fetch', 'do not run git fetch')
   .option('--repo <dir>', 'repository directory', process.cwd())
-  .action(guarded(async (top: string, opts: { base?: string; fetch: boolean; repo: string }) => {
+  .action(guarded(async (topArg: string | undefined, opts: { base?: string; fetch: boolean; repo: string }) => {
+    const top = await topOf(topArg, opts.repo);
     const repo = await openRepo(opts.repo);
     const store = openStore(await storePathFor(repo.dir));
     try {
@@ -114,16 +122,17 @@ program
 program
   .command('analyze')
   .description('Analyze a PR stack: groups, steps, risks, spec coverage and a reading path')
-  .argument('<top>', 'top branch of the stack')
+  .argument('[top]', 'top branch of the stack (default: the checked-out branch)')
   .option('--base <branch>', 'base branch (default: main or master)')
   .option('--no-fetch', 'do not run git fetch')
   .option('--spec <file>', 'spec markdown file to link against')
   .option('--config <file>', 'config file (default: .review-canvas.json in the repo)')
   .option('--order <order>', `reading order: ${ORDERS.join(', ')}`, 'steps')
   .option('--repo <dir>', 'repository directory', process.cwd())
-  .action(guarded(async (top: string, opts: {
+  .action(guarded(async (topArg: string | undefined, opts: {
     base?: string; fetch: boolean; spec?: string; config?: string; order: string; repo: string;
   }) => {
+    const top = await topOf(topArg, opts.repo);
     if (!ORDERS.includes(opts.order)) throw new Error(`unknown order: ${opts.order} (use ${ORDERS.join(', ')})`);
     const repo = await openRepo(opts.repo);
     const cfg = await loadConfig(repo.dir, opts.config);
@@ -229,7 +238,7 @@ program
 program
   .command('serve')
   .description('Serve the review session over localhost HTTP (MCP at /mcp, bearer token required)')
-  .argument('<top>', 'top branch of the stack')
+  .argument('[top]', 'top branch of the stack (default: the checked-out branch)')
   .option('--base <branch>', 'base branch (default: main or master)')
   .option('--spec <file>', 'spec markdown file to link against')
   .option('--config <file>', 'config file (default: .review-canvas.json in the repo)')
@@ -237,9 +246,10 @@ program
   .option('--no-open', 'do not open the page in the browser (also: REVIEW_CANVAS_NO_OPEN=1)')
   .option('--port <n>', 'port to listen on (default: random)')
   .option('--repo <dir>', 'repository directory', process.cwd())
-  .action(guarded(async (top: string, opts: {
+  .action(guarded(async (topArg: string | undefined, opts: {
     base?: string; spec?: string; config?: string; fetch: boolean; open: boolean; port?: string; repo: string;
   }) => {
+    const top = await topOf(topArg, opts.repo);
     const port = opts.port === undefined ? undefined : Number(opts.port);
     if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error(`invalid port: ${opts.port}`);
     const repoDir = await toplevel(opts.repo);

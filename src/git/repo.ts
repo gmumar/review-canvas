@@ -25,6 +25,8 @@ export interface Repo {
   readBlobs(shas: string[]): AsyncIterable<{ sha: string; content: Buffer }>;
   firstParentRange(from: string, to: string): Promise<string[]>;
   listRefs(): Promise<RefInfo[]>;
+  /** The checked-out branch, or null on a detached HEAD. */
+  currentBranch(): Promise<string | null>;
   refExists(ref: string): Promise<boolean>;
   fetch(remote: string, branches: string[]): Promise<boolean>;
   /** Fixed-string search of text files in a commit; at most `max` hits. */
@@ -33,6 +35,8 @@ export interface Repo {
   grepMany(commit: string, literals: string[], max: number): Promise<Map<string, { path: string; line: number }[]>>;
   /** Added or changed line numbers (new side) per path, from `git diff -U0 base head`. */
   changedLines(base: string, head: string, paths: string[]): Promise<Map<string, number[]>>;
+  /** Removed or changed line numbers (old side) per old path, from the same diff. A deleted file counts all its lines. */
+  removedLines(base: string, head: string, paths: string[]): Promise<Map<string, number[]>>;
   /** Branch names (from `names`) that exist on the remote; null if the remote is unreachable. */
   remoteHeads(remote: string, names: string[]): Promise<Set<string> | null>;
   /** Full commit messages, in the order of `shas`. */
@@ -148,6 +152,9 @@ export async function openRepo(startDir: string): Promise<Repo> {
     async firstParentRange(from, to) {
       return lines(await git('rev-list', '--first-parent', '--reverse', `${from}..${to}`));
     },
+    async currentBranch() {
+      try { return (await git('symbolic-ref', '--short', '-q', 'HEAD')).trim() || null; } catch { return null; }
+    },
     async listRefs() {
       const out = await git('for-each-ref', '--format=%(refname)%00%(objectname)', 'refs/heads', 'refs/remotes');
       const refs: RefInfo[] = [];
@@ -200,26 +207,10 @@ export async function openRepo(startDir: string): Promise<Repo> {
       return grepLiterals(commit, literals, max);
     },
     async changedLines(base, head, paths) {
-      const result = new Map<string, number[]>();
-      if (paths.length === 0) return result;
-      const out = await git('diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, head, '--', ...paths);
-      let current: number[] | null = null;
-      for (const line of out.split('\n')) {
-        if (line.startsWith('+++ ')) {
-          const p = line.slice(4);
-          if (p === '/dev/null') { current = null; continue; }
-          const name = p.startsWith('b/') ? p.slice(2) : p;
-          current = result.get(name) ?? [];
-          result.set(name, current);
-        } else if (current && line.startsWith('@@')) {
-          const m = /\+(\d+)(?:,(\d+))?/.exec(line);
-          if (!m) continue;
-          const start = Number(m[1]);
-          const count = m[2] === undefined ? 1 : Number(m[2]);
-          for (let i = 0; i < count; i++) current.push(start + i);
-        }
-      }
-      return result;
+      return diffLineNos(paths.length === 0 ? '' : await git('diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, head, '--', ...paths), 'new');
+    },
+    async removedLines(base, head, paths) {
+      return diffLineNos(paths.length === 0 ? '' : await git('diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, head, '--', ...paths), 'old');
     },
     async fetch(remote, branches) {
       try {
@@ -234,4 +225,31 @@ export async function openRepo(startDir: string): Promise<Repo> {
       }
     },
   };
+}
+
+/**
+ * Line numbers per path from a `git diff -U0`: the new side's added or changed lines keyed by new path (`new`), or the
+ * old side's removed or changed lines keyed by old path (`old`). A path with no lines on that side is left out.
+ */
+export function diffLineNos(out: string, side: 'new' | 'old'): Map<string, number[]> {
+  const result = new Map<string, number[]>();
+  const [mark, prefix, hunk] = side === 'new' ? ['+++ ', 'b/', /\+(\d+)(?:,(\d+))?/] as const : ['--- ', 'a/', /-(\d+)(?:,(\d+))?/] as const;
+  let current: number[] | null = null;
+  for (const line of out.split('\n')) {
+    if (line.startsWith(mark)) {
+      const p = line.slice(4);
+      if (p === '/dev/null') { current = null; continue; }
+      const name = p.startsWith(prefix) ? p.slice(2) : p;
+      current = result.get(name) ?? [];
+      result.set(name, current);
+    } else if (current && line.startsWith('@@')) {
+      const m = hunk.exec(line);
+      if (!m) continue;
+      const start = Number(m[1]);
+      const count = m[2] === undefined ? 1 : Number(m[2]);
+      for (let i = 0; i < count; i++) current.push(start + i);
+    }
+  }
+  for (const [k, v] of result) if (v.length === 0) result.delete(k);
+  return result;
 }

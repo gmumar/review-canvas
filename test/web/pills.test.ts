@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { compactPrs } from '../../web/screens/pills.ts';
+import { compactPrs } from '../../web/canvas2/pills.ts';
 
 test('a contiguous run is one pill', () => {
   expect(compactPrs([0, 1, 2, 3, 4, 5, 6, 7, 8])).toEqual([{ text: 'PR 1\u20139' }]);

@@ -12,7 +12,15 @@ export async function resolveRef(repo: Repo, branch: string, opts?: RefOptions):
   }
   if (await repo.refExists(branch)) return branch;
   if (await repo.refExists(`origin/${branch}`)) return `origin/${branch}`;
-  throw new Error(`branch not found: ${branch}`);
+  const local = (await repo.listRefs().catch(() => [])).filter((r) => !r.remote).map((r) => r.name);
+  const some = local.slice(0, 8).join(', ');
+  throw new Error(`branch not found: ${branch}${local.length > 0 ? ` (branches here: ${some}${local.length > 8 ? `, and ${local.length - 8} more` : ''})` : ''}`);
+}
+
+/** A base with the top branch's own name means its pushed copy, `origin/<name>` (review what is not pushed yet). */
+export async function baseFor(repo: Repo, top: string, base: string): Promise<string> {
+  const name = stripOrigin(base);
+  return name === stripOrigin(top) && !base.startsWith('origin/') && (await repo.refExists(`origin/${name}`)) ? `origin/${name}` : base;
 }
 
 export async function defaultBase(repo: Repo): Promise<string> {
@@ -29,9 +37,8 @@ export async function detectStackFromAncestry(
   const baseName = stripOrigin(base);
   const topRef = await resolveRef(repo, top, opts);
   const baseRef = await resolveRef(repo, base, opts);
-  if (topName === baseName || (await repo.revParse(topRef)) === (await repo.revParse(baseRef))) {
-    throw new Error('top branch is the base branch');
-  }
+  // Same commit: nothing changed, so there are no layers (the code is opened as it is, to explore).
+  if ((await repo.revParse(topRef)) === (await repo.revParse(baseRef))) return [];
 
   const mb = await repo.mergeBase(topRef, baseRef);
   const chain = await repo.firstParentRange(mb, topRef);

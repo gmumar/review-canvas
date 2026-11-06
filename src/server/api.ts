@@ -10,6 +10,7 @@ import { gapKey } from '../session/session.ts';
 import { buildView, type LayerMode } from '../view/graph-view.ts';
 import { symbolDiff } from '../view/diff.ts';
 import { buildScreen, screensForSteps, type Scope } from '../view/screen.ts';
+import { buildTree } from '../view/tree.ts';
 import { addRoute, type RouteContext } from './http.ts';
 import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
@@ -55,6 +56,7 @@ function parseLayers(v: string | null): LayerMode {
 function stackOf(s: ReviewSession) {
   return {
     base: s.analysis.report.base,
+    explore: s.analysis.report.explore,
     head: s.head.commit,
     source: s.analysis.report.source,
     notes: s.analysis.report.notes,
@@ -199,6 +201,10 @@ export function registerApi(): void {
       throw err;
     }
   });
+  json('GET', '/api/tree', (_req, _res, ctx) => {
+    const list = (name: string): string[] => (ctx.url.searchParams.get(name) ?? '').split(',').filter((id) => id).slice(0, MAX_TREE_IDS);
+    return buildTree(ctx.session, { open: list('open'), keep: list('keep'), layers: parseLayers(ctx.url.searchParams.get('layers')), flow: ctx.url.searchParams.get('flow') === '1' });
+  });
   json('GET', '/api/groups', (_req, _res, ctx) => {
     const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')), parseScope(ctx.url.searchParams.get('scope')));
     return {
@@ -246,6 +252,9 @@ export function registerApi(): void {
   });
   addRoute('GET', '/api/events', events);
 }
+
+/** Ids accepted in each of the tree route's lists. */
+const MAX_TREE_IDS = 50;
 
 function parseScope(v: string | null): Scope {
   if (v === null || v === 'changes') return 'changes';

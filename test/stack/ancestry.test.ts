@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from 'vitest';
 import { openRepo } from '../../src/git/repo.ts';
-import { defaultBase, detectStackFromAncestry } from '../../src/stack/ancestry.ts';
+import { defaultBase, detectStackFromAncestry, baseFor } from '../../src/stack/ancestry.ts';
 import { makeRepo } from '../helpers/repo.ts';
 import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
 
@@ -45,10 +45,28 @@ test('ignores unrelated branches', async () => {
   } finally { await r.cleanup(); }
 });
 
-test('rejects top equal to base', async () => {
+test('top equal to base has no layers (nothing to review: explore it)', async () => {
   const { repo: r } = await makeThreeLayerStack();
   try {
-    await expect(detectStackFromAncestry(await openRepo(r.dir), 'main', 'main')).rejects.toThrow('top branch is the base branch');
+    expect(await detectStackFromAncestry(await openRepo(r.dir), 'main', 'main')).toEqual([]);
+  } finally { await r.cleanup(); }
+});
+
+test('reviews a local branch against its own origin copy (same name, different commits)', async () => {
+  const r = await makeRepo();
+  try {
+    await r.write('a', '0'); await r.commit('base');
+    await r.git('checkout', '-q', '-b', 'feat');
+    await r.write('a', '1'); const pushed = await r.commit('pushed');
+    await r.git('update-ref', 'refs/remotes/origin/feat', pushed);
+    await r.write('a', '2'); await r.commit('local 1');
+    await r.write('a', '3'); await r.commit('local 2');
+    const layers = await detectStackFromAncestry(await openRepo(r.dir), 'feat', 'origin/feat');
+    expect(layers.map(l => l.branch)).toEqual(['feat']);
+    expect(layers[0]!.commits).toHaveLength(2);
+    // Naming the branch itself as base means its origin copy.
+    expect(await baseFor(await openRepo(r.dir), 'feat', 'feat')).toBe('origin/feat');
+    expect(await baseFor(await openRepo(r.dir), 'feat', 'main')).toBe('main');
   } finally { await r.cleanup(); }
 });
 

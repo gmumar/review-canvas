@@ -1,4 +1,5 @@
-import type { LayersParam, Scope } from '../api.ts';
+import { useEffect, useRef } from 'react';
+import type { LayersParam } from '../api.ts';
 import { dots } from '../steps/step-nav.ts';
 
 export interface StepBar { index: number; total: number; title: string | null }
@@ -12,10 +13,9 @@ export interface TopBarProps {
   /** Whether a selected PR also shows the PRs below it (layers `upto:n`). */
   earlier: boolean;
   onEarlier: (on: boolean) => void;
-  /** Show only changed code, or everything with the changes highlighted. */
-  scope: Scope;
-  onScope: (s: Scope) => void;
   stepBar: StepBar | null;
+  /** No changes to review: the branch opened to explore. The review controls are hidden. */
+  explore?: string | null;
   /** Number of review steps, shown on the start button. */
   steps: number;
   onStart: () => void;
@@ -35,6 +35,9 @@ const COMPACT_AFTER = 4;
 
 export function TopBar(p: TopBarProps) {
   const last = p.crumbs.length - 1;
+  const crumbsEl = useRef<HTMLElement>(null);
+  const crumbKey = p.crumbs.map((c) => c.id).join('/');
+  useEffect(() => { const el = crumbsEl.current; if (el) el.scrollLeft = el.scrollWidth; }, [crumbKey]); // the current crumb stays in sight
   const pickLayer = (v: string): void => {
     if (v === 'stack') { p.onLayers('stack'); return; }
     const n = v.slice(v.indexOf(':') + 1);
@@ -47,7 +50,7 @@ export function TopBar(p: TopBarProps) {
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="4" cy="4" r="2" /><circle cx="12" cy="4" r="2" /><circle cx="8" cy="12" r="2" /><path d="M5.2 5.6 7 10.3M10.8 5.6 9 10.3" /></svg>
       </div>
       {p.stepBar === null && <span className="brand">review-canvas</span>}
-      <nav className="crumbs" aria-label="Breadcrumb">
+      <nav className="crumbs" aria-label="Breadcrumb" ref={crumbsEl}>
         {p.crumbs.map((c, i) => (
           <span key={c.id} className="crumb-item">
             {i > 0 && <span className="crumb-sep" aria-hidden="true">{p.stepBar === null ? <Chevron /> : '/'}</span>}
@@ -76,14 +79,10 @@ export function TopBar(p: TopBarProps) {
       {p.stepBar === null && p.prs.length <= COMPACT_AFTER && p.layers !== 'stack' && p.layers !== `one:${p.prs[0]}` && p.layers !== `upto:${p.prs[0]}` && (
         <label className="earlier"><input type="checkbox" checked={p.earlier} onChange={(e) => p.onEarlier(e.target.checked)} /> include earlier PRs</label>
       )}
-      {p.stepBar === null && (
-        <div className="seg" role="group" aria-label="Show">
-          <button aria-pressed={p.scope === 'changes'} onClick={() => p.onScope('changes')}>Changes</button>
-          <button aria-pressed={p.scope === 'all'} onClick={() => p.onScope('all')}>Everything</button>
-        </div>
-      )}
       <div className="grow" />
-      {p.stepBar === null
+      {p.explore != null
+        ? <span className="explore-tag" title={`No changes to review: browsing ${p.explore} as it is`}>Exploring <strong>{p.explore}</strong> · no changes</span>
+        : p.stepBar === null
         ? <button className="start" onClick={p.onStart} disabled={p.steps === 0}>
             <span>Start review <span className="start-n">· {p.steps} {p.steps === 1 ? 'step' : 'steps'}</span></span>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M4 2.5v9l7.5-4.5z" /></svg>
