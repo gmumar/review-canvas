@@ -3,7 +3,7 @@ import type { Store } from '../store/store.ts';
 import type { PrMeta } from '../graph/types.ts';
 import { getSymbols, indexCommit } from '../index/indexer.ts';
 import { diffSymbols, type SymbolChange } from '../diff/symbols.ts';
-import { defaultBase, detectStackFromAncestry, baseFor } from './ancestry.ts';
+import { defaultBase, detectStackFromAncestry, baseFor, resolveRef } from './ancestry.ts';
 import { fetchOpenPrs, type GhRunner } from './github.ts';
 import { resolveStack, type Stack, type StackLayer } from './resolve.ts';
 
@@ -11,6 +11,8 @@ const MAX_FETCH_BRANCHES = 50;
 
 export interface StackReport {
   base: { branch: string; sha: string };
+  /** No changes to review: the branch whose code is opened as it is, to explore. Null when there are changes. */
+  explore: string | null;
   source: Stack['source'];
   notes: string[];
   layers: (Omit<StackLayer, 'pr'> & {
@@ -79,12 +81,19 @@ export async function loadStack(
     };
   });
 
+  const topName = opts.top.replace(/^origin\//, '');
+  const baseName = stack.baseBranch.replace(/^origin\//, '');
+  let explore: string | null = null;
   if (stack.layers.length === 0) {
-    extraNotes.push(`top branch ${opts.top.replace(/^origin\//, '')} is already merged into ${stack.baseBranch.replace(/^origin\//, '')}`);
+    const same = (await repo.revParse(await resolveRef(repo, opts.top, refOpts))) === stack.baseSha;
+    // Same commit as the base: open the top branch itself. Merged: its code is in the base now, so open that.
+    explore = same ? topName : baseName;
+    extraNotes.push(same ? `no changes between ${topName} and ${stack.baseBranch}: exploring ${topName} as it is` : `top branch ${topName} is already merged into ${baseName}`);
   }
 
   return {
     base: { branch: stack.baseBranch, sha: stack.baseSha },
+    explore,
     source: stack.source,
     notes: [...stack.notes, ...extraNotes],
     layers,

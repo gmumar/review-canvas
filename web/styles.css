@@ -100,6 +100,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .hljs-comment { color: var(--muted); font-style: italic; }
 .hljs-number, .hljs-literal { color: var(--risk-fg); }
 .hljs-title, .hljs-function { color: var(--accent); }
+.code-link { cursor: pointer; text-decoration: underline solid var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; border-radius: 3px; background: rgba(147, 162, 255, 0.1); padding: 0 1px; }
+.code-link:hover, .code-link:focus-visible { background: var(--accent-soft); text-decoration-thickness: 2px; outline: none; }
+.code-tip { position: fixed; z-index: 1000; pointer-events: none; max-width: 420px; padding: 4px 8px; border-radius: 6px; background: var(--card-2); border: 1px solid var(--border-2); color: var(--text); font: 500 11px/15px var(--mono); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); overflow-wrap: anywhere; }
 
 .rc-live { font-size: 11px; color: var(--muted); }
 .rc-live.on { color: var(--add); }
@@ -187,14 +190,12 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .np-steps { list-style: none; padding-left: 0 !important; }
 
 .tree-canvas { flex: 1; min-height: 0; position: relative; contain: layout paint; }
+.tree-canvas .react-flow { background: transparent; --xy-background-color: transparent; }
 .tree-canvas .react-flow__viewport { will-change: transform; backface-visibility: hidden; }
-.tree-canvas .react-flow__edges {
-  opacity: 0;
-  transition: opacity 250ms ease;
-  will-change: transform, opacity;
-  transform: translateZ(0);
-  backface-visibility: hidden;
-}
+/* React Flow sets pointer-events:none on nodes that are neither selectable nor draggable; the boxes hold buttons. */
+.tree-canvas .react-flow__node { padding: 0; pointer-events: all !important; }
+.tree-canvas .react-flow__handle { display: none; }
+/* Every box takes its colour from its kind (--kc, an r,g,b triple): strong when changed, faint when not. */
 .bx { --kc: 147, 162, 255; width: 100%; height: 100%; border-radius: var(--r-card); border: 1px solid rgba(var(--kc), 0.22); background: rgba(var(--kc), 0.045); position: relative; }
 .bx.closed { box-shadow: var(--shadow-card); }
 .bx.closed.plain { box-shadow: none; }
@@ -274,54 +275,33 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .pill { flex: none; white-space: nowrap; }
 .cd-badge { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; padding: 3px 7px; border-radius: var(--r-pill); background: var(--risk-bg); color: var(--risk-fg); }
 .cd-badge svg { width: 10px; height: 10px; }
-.lk-label { position: absolute; z-index: 2000; pointer-events: all; width: max-content; max-width: 130px; padding: 3px 7px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); font: 500 11px/15px var(--font); white-space: normal; overflow-wrap: anywhere; text-align: center; }
-.lk-label.hover { z-index: 2001; background: var(--card-2); color: var(--text); }
+.lk-label { position: absolute; width: max-content; max-width: 130px; padding: 3px 7px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); font: 500 11px/15px var(--font); white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .lk-label.flow { color: var(--accent); border-color: rgba(147, 162, 255, 0.45); }
 .trace-row { display: flex; gap: 8px; padding: 10px 18px 0; }
-.trace-row button { flex: 1; min-height: 44px; border-radius: var(--r-small); border: 0; background: var(--card-2); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
+.trace-row button { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: var(--r-small); border: 0; background: var(--card-2); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
 .trace-row button:hover:not(:disabled) { background: var(--accent-soft); }
 .trace-row button:disabled { opacity: 0.4; cursor: default; }
 .trace-side { flex: 1; position: relative; display: flex; }
-.trace-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: var(--r-small); background: var(--panel); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
-.trace-row .trace-menu button { flex: none; min-height: 32px; padding: 6px 10px; text-align: left; background: transparent; font: 500 12px/16px var(--mono); overflow-wrap: anywhere; }
-.trace-row .trace-menu button.trace-whole { font-family: var(--font); color: var(--accent); border-top: 1px solid var(--border); border-radius: 0; }
+.trace-menu { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; padding: 4px; max-height: min(360px, 50vh); overflow-y: auto; overscroll-behavior: contain; border-radius: var(--r-small); background: var(--panel); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.trace-row .trace-menu button { flex: none; align-items: flex-start; min-height: 32px; padding: 6px 10px; text-align: left; background: transparent; font: 500 12px/16px var(--mono); overflow-wrap: anywhere; }
+.trace-row .trace-menu button.trace-whole { position: sticky; bottom: -4px; font-family: var(--font); color: var(--accent); background: var(--panel); border-top: 1px solid var(--border); border-radius: 0; }
+.trace-where { max-width: 100%; font: 400 11px/14px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-folder { font: 400 11px/14px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .trace-more { padding: 4px 10px; font-size: 11px; color: var(--muted); }
 .canvas-warn { position: absolute; top: 12px; left: 18px; z-index: 5; padding: 6px 12px; border-radius: var(--r-small); background: var(--risk-bg); color: var(--risk-fg); font-size: 12px; }
-@media (prefers-reduced-motion: reduce) { .react-flow__edge.animated path { animation: none !important; } }
 .seg { flex: none; }
 .seg button { white-space: nowrap; }
-.tree-canvas .tree-canvas-edges {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  /* Sit behind the ReactFlow layer (zIndex:0 inline) in the same stacking context */
-  z-index: -1;
-}
-.tree-canvas .tree-canvas-edges,
-.tree-canvas .react-flow__edges,
-.tree-canvas .react-flow__edgelabel-renderer {
-  opacity: 0;
-  transition: opacity 250ms ease;
-}
-.tree-canvas.settled .tree-canvas-edges,
-.tree-canvas.settled .react-flow__edges,
-.tree-canvas.settled .react-flow__edgelabel-renderer {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .tree-canvas .tree-canvas-edges,
-  .tree-canvas .react-flow__edges,
-  .tree-canvas .react-flow__edgelabel-renderer {
-    transition: none !important;
-  }
-}
-.tree-canvas .react-flow__edge-interaction { pointer-events: stroke !important; }
-/* While dragging/panning the canvas, ignore pointer events on edges so hit-testing and hover triggers don't stutter */
-.tree-canvas:has(.react-flow__pane.dragging) .react-flow__edge { pointer-events: none !important; }
-.tree-canvas:has(.react-flow__pane.dragging) .react-flow__edge-interaction { pointer-events: none !important; }
+/* Layers over the boxes: the edge canvas (it takes no pointer events), then edge labels, then folder name tags. */
+.tree-canvas .tree-canvas-edges { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.lk-layer, .folder-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.lk-layer { z-index: 4; }
+.lk-layer .lk-label { top: 0; left: 0; pointer-events: none; }
+.folder-layer { z-index: 5; }
+.folder-tag { position: absolute; box-sizing: border-box; height: 22px; padding: 2px 8px; border-radius: 6px; background: rgba(23, 26, 36, 0.92); border: 1px solid rgba(226, 194, 125, 0.35); color: #C9CEDA; font: 500 12px/16px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.folder-tag.changed { border-color: rgba(226, 194, 125, 0.75); color: rgb(226, 194, 125); font-weight: 600; }
+.tree-canvas .tree-canvas-edges, .tree-canvas .lk-layer { opacity: 0; transition: opacity 250ms ease; }
+.tree-canvas.settled .tree-canvas-edges, .tree-canvas.settled .lk-layer { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .tree-canvas .tree-canvas-edges, .tree-canvas .lk-layer { transition: none !important; } }
 /* The top bar never wraps: the crumbs shrink and scroll first. */
 .topbar { min-width: 0; }
 .topbar > * { flex-shrink: 0; }
@@ -333,7 +313,6 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .stepbar-title { min-width: 0; overflow-wrap: anywhere; flex: 1 1 auto; }
 .stepbar > * { flex-shrink: 0; }
 .stepbar > .stepbar-title { flex-shrink: 1; }
-.tree-canvas .react-flow__edgelabel-renderer { z-index: 2000; }
-.exit-pill { position: absolute; z-index: 6; box-sizing: border-box; padding: 3px 10px; border-radius: var(--r-pill); border: 1px solid var(--border-2); background: var(--card-2); color: var(--text); font: 500 11px/15px var(--mono); white-space: nowrap; cursor: pointer; }
-.exit-pill:hover { border-color: var(--accent); color: var(--accent); }
 .crumb-item, .crumb-item:has(.mid) { flex: none; min-width: auto; }
+.explore-tag { flex: none; white-space: nowrap; padding: 6px 12px; border-radius: var(--r-pill); background: var(--card-2); color: var(--muted); font-size: 12px; }
+.explore-tag strong { color: var(--text); font-family: var(--mono); font-weight: 600; }

@@ -14,6 +14,8 @@ export interface TopBarProps {
   earlier: boolean;
   onEarlier: (on: boolean) => void;
   stepBar: StepBar | null;
+  /** No changes to review: the branch opened to explore. The review controls are hidden. */
+  explore?: string | null;
   /** Number of review steps, shown on the start button. */
   steps: number;
   onStart: () => void;
@@ -78,7 +80,9 @@ export function TopBar(p: TopBarProps) {
         <label className="earlier"><input type="checkbox" checked={p.earlier} onChange={(e) => p.onEarlier(e.target.checked)} /> include earlier PRs</label>
       )}
       <div className="grow" />
-      {p.stepBar === null
+      {p.explore != null
+        ? <span className="explore-tag" title={`No changes to review: browsing ${p.explore} as it is`}>Exploring <strong>{p.explore}</strong> · no changes</span>
+        : p.stepBar === null
         ? <button className="start" onClick={p.onStart} disabled={p.steps === 0}>
             <span>Start review <span className="start-n">· {p.steps} {p.steps === 1 ? 'step' : 'steps'}</span></span>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M4 2.5v9l7.5-4.5z" /></svg>

@@ -8,6 +8,8 @@ export interface CanvasLinkItem extends BoundedRoute {
   link: TreeLink;
   bright: boolean;
   inPage: boolean;
+  /** Lit by the pointer (a hovered box, edge, or call in the drawer): drawn as a moving dashed line. */
+  pointer?: boolean;
 }
 
 interface CanvasEdgeRendererProps {
@@ -16,6 +18,8 @@ interface CanvasEdgeRendererProps {
   /** The id of the currently hovered edge, or null. Maintained by parent via onHoverEdge. */
   hoverEdge: string | null;
   settled: boolean;
+  /** Reduced motion: flow links are drawn dashed but do not move. */
+  reduced: boolean;
 }
 
 const FAINT_COLOR = 'rgba(75, 83, 112, 0.5)';
@@ -24,7 +28,7 @@ const HOVER_COLOR = '#ECEEF3';
 const FLOW_COLOR = '#93A2FF';
 const IN_PAGE_COLOR = '#485069';
 
-function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled }: CanvasEdgeRendererProps) {
+function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: CanvasEdgeRendererProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const store = useStoreApi();
   const animRef = useRef<number | null>(null);
@@ -35,6 +39,8 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled }: CanvasEdgeR
   // of the store subscription on every hover), they just update the ref and trigger a draw.
   const itemsRef = useRef(items);
   const hoverEdgeRef = useRef(hoverEdge);
+  const reducedRef = useRef(reduced);
+  reducedRef.current = reduced;
 
   useEffect(() => {
     itemsRef.current = items;
@@ -111,9 +117,10 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled }: CanvasEdgeR
         // Bounding box culling: skip routes entirely off screen
         if (b.maxX < minX || b.minX > maxX || b.maxY < minY || b.minY > maxY) continue;
 
-        const isHover = item.id === currentHover;
+        const isHover = item.id === currentHover || item.pointer === true;
 
         if (isHover) {
+          hasFlow = true;
           hoverRoutes.push(item.route);
         } else if (item.link.flow) {
           hasFlow = true;
@@ -162,19 +169,19 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled }: CanvasEdgeR
       strokeBatch(brightSolid, BRIGHT_COLOR, 2, 1);
       strokeBatch(brightAi, BRIGHT_COLOR, 2, 1, [6, 5]);
       strokeBatch(flowRoutes, FLOW_COLOR, 2.5, 1, [8, 6], -offsetRef.current);
-      strokeBatch(hoverRoutes, HOVER_COLOR, 2, 1);
+      strokeBatch(hoverRoutes, HOVER_COLOR, 2, 1, [8, 6], -offsetRef.current);
 
       ctx.restore();
 
       // Start or stop the rAF ticker for flow animation based on current items
-      if (hasFlow && animRef.current === null) {
+      if (hasFlow && !reducedRef.current && animRef.current === null) {
         const tick = () => {
           offsetRef.current = (offsetRef.current + 0.4) % 14;
           draw();
           animRef.current = requestAnimationFrame(tick);
         };
         animRef.current = requestAnimationFrame(tick);
-      } else if (!hasFlow && animRef.current !== null) {
+      } else if ((!hasFlow || reducedRef.current) && animRef.current !== null) {
         cancelAnimationFrame(animRef.current);
         animRef.current = null;
       }

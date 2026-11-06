@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { traceChoice, type Hop } from './trace-choice.ts';
+import { hopFile, hopFolder, hopsWhere, traceChoice, type Hop } from './trace-choice.ts';
 
 export type { Hop };
 
@@ -29,15 +29,26 @@ function Side({ text, none, hops, more, onJump, onWhole }: SideProps): React.JSX
     if (choice === 'jump') onJump(hops![0]!);
     else if (choice === 'pick') setOpen((o) => !o);
   };
+  // Under the button: where it leads (the function and its folder for one, the folders for several).
+  const where = choice === 'jump' ? `${hops![0]!.label} ${hopsWhere(hops!) ?? ''}`.trim() : choice === 'pick' ? hopsWhere(hops!) : null;
   return (
     <div className="trace-side" ref={ref}>
-      <button disabled={choice === 'off'} title={choice === 'off' ? (hops === null ? 'Loading…' : none) : choice === 'jump' ? `Go to ${hops![0]!.label}` : undefined}
+      <button disabled={choice === 'off'} title={choice === 'off' ? (hops === null ? 'Loading…' : none) : choice === 'jump' ? `Go to ${hops![0]!.label}${hopFile(hops![0]!.id) !== null ? ` in ${hopFile(hops![0]!.id)}` : ''}` : undefined}
         aria-haspopup={choice === 'pick' ? 'menu' : undefined} aria-expanded={choice === 'pick' ? open : undefined} onClick={click}>
-        {text}{choice === 'pick' ? ` (${hops!.length + more})` : ''}
+        <span className="trace-text">{text}{choice === 'pick' ? ` (${hops!.length + more})` : ''}</span>
+        {where !== null && <span className="trace-where">{where}</span>}
       </button>
       {open && hops !== null && (
         <div className="trace-menu" role="menu">
-          {hops.map((h) => <button key={h.id} role="menuitem" onClick={() => { setOpen(false); onJump(h); }}>{h.label}</button>)}
+          {hops.map((h) => {
+            const folder = hopFolder(h.id);
+            return (
+              <button key={h.id} role="menuitem" title={hopFile(h.id) ?? undefined} onClick={() => { setOpen(false); onJump(h); }}>
+                <span className="trace-name">{h.label}</span>
+                {folder !== null && <span className="trace-folder">{folder === '.' ? 'repo root' : `${folder}/`}</span>}
+              </button>
+            );
+          })}
           {more > 0 && <div className="trace-more">and {more} more</div>}
           <button role="menuitem" className="trace-whole" onClick={() => { setOpen(false); onWhole(); }}>Light the whole path</button>
         </div>

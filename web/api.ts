@@ -22,6 +22,8 @@ export type LayersParam = 'stack' | `one:${number}` | `upto:${number}`;
 
 export interface StackDto {
   base: { branch: string; sha: string };
+  /** No changes: the branch opened as it is, to explore. Null when there is something to review. */
+  explore: string | null;
   head: string;
   source: string;
   notes: string[];

@@ -45,10 +45,10 @@ test('ignores unrelated branches', async () => {
   } finally { await r.cleanup(); }
 });
 
-test('rejects top equal to base', async () => {
+test('top equal to base has no layers (nothing to review: explore it)', async () => {
   const { repo: r } = await makeThreeLayerStack();
   try {
-    await expect(detectStackFromAncestry(await openRepo(r.dir), 'main', 'main')).rejects.toThrow('nothing to review');
+    expect(await detectStackFromAncestry(await openRepo(r.dir), 'main', 'main')).toEqual([]);
   } finally { await r.cleanup(); }
 });
 

@@ -20,6 +20,7 @@ import { TopBar } from './shell/TopBar.tsx';
 
 export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
 const ROOT_LABEL = 'All changes';
+const NO_HOPS: Hop[] = [];
 
 /** What the detail drawer shows: a function. */
 interface Detail {
@@ -29,8 +30,8 @@ interface Detail {
 }
 
 /** The open path of `at`, root first, for the breadcrumb. */
-function crumbsOf(tree: TreeDto | null, at: string | null): { id: string; label: string }[] {
-  const root = { id: 'root', label: ROOT_LABEL };
+function crumbsOf(tree: TreeDto | null, at: string | null, rootLabel = ROOT_LABEL): { id: string; label: string }[] {
+  const root = { id: 'root', label: rootLabel };
   if (tree === null || at === null) return [root];
   const by = new Map(tree.nodes.map((n) => [n.id, n]));
   const chain: { id: string; label: string }[] = [];
@@ -49,6 +50,7 @@ export function App() {
   const [order, setOrder] = useState<ReadingOrder>('steps');
   const [nav, setNav] = useState<StepNav | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [pointAt, setPointAt] = useState<string | null>(null); // a call in the drawer's code under the pointer
   const [groups, setGroups] = useState<GroupsDto | null>(null);
   const [groupsFor, setGroupsFor] = useState<string | null>(null); // the layers `groups` was fetched for
   const restart = useRef(false); // a layer change in step mode waits for the new step list
@@ -59,7 +61,7 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [clearRev, setClearRev] = useState(0); // bumped to reset the panels' own pick state
   // The tree with the route it was fetched for: fits and focus follow the tree that is drawn, not the route that asked for it.
-  const [landed, setLanded] = useState<{ tree: TreeDto; fit: string; focus: string | null; open: string[]; keep: string[] } | null>(null);
+  const [landed, setLanded] = useState<{ tree: TreeDto; fit: string; focus: string | null; open: string[]; keep: string[]; trace: boolean } | null>(null);
   const tree = landed?.tree ?? null;
   const [fail, setFail] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -76,7 +78,7 @@ export function App() {
     getTree(route.open, route.keep, layers, route.trace === true).then((t) => {
       if (!alive) return;
       // Same data as before: keep the object, so nothing re-lays out.
-      const ask = { fit: `${layers}|${keepKey}`, focus: route.at, open: route.open, keep: route.keep };
+      const ask = { fit: `${layers}|${keepKey}`, focus: route.at, open: route.open, keep: route.keep, trace: route.trace === true };
       setLanded((old) => ({ tree: old !== null && JSON.stringify(old.tree) === JSON.stringify(t) ? old.tree : t, ...ask }));
       setFail(null);
     }, (e: unknown) => { if (alive) setFail(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e)); });
@@ -192,7 +194,7 @@ export function App() {
     getTrace(id, dir).then((p) => setRoute(setKeep(current(), p.nodes.slice(0, MAX_IDS), true)), () => { /* the canvas stays as it was */ });
   }, [setRoute]);
 
-  const crumbs = useMemo(() => crumbsOf(tree, route.at), [tree, route.at]);
+  const crumbs = useMemo(() => crumbsOf(tree, route.at, stack?.explore ?? ROOT_LABEL), [tree, route.at, stack?.explore]);
 
   if (error !== null) return <div className="error" role="alert">{error}</div>;
   if (stack === null) return <div className="placeholder">Loading…</div>;
@@ -202,14 +204,15 @@ export function App() {
       <TopBar crumbs={crumbs} onCrumb={(id) => { if (tree) setRoute(collapseTo(current(), tree.nodes, id)); }} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
         onLayers={(l) => { if (l !== layer) { setLayer(l); setEarlier(false); } }} onEarlier={setEarlier}
         stepBar={navNow !== null && step ? { index: navNow.index, total: navNow.total, title: stepTitle(step, names) } : null}
-        steps={viewSteps.length} onStart={start} onPrev={() => walk(-1)} onNext={() => walk(1)} onExitSteps={exitSteps} />
+        explore={stack.explore} steps={viewSteps.length} onStart={start} onPrev={() => walk(-1)} onNext={() => walk(1)} onExitSteps={exitSteps} />
       <div className="shell">
         <Rail open={rail} onOpen={setRail} />
         <div className="main"><div className="main-panel">
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
           {step?.after != null && <p className="after-step"><strong>After this step:</strong> {step.after}</p>}
           {tree !== null
-            ? <TreeCanvas tree={landed!.tree} openIds={landed!.open} focus={landed!.focus} keep={landed!.keep} onBox={onBox} onSymbol={onSymbol} fitToken={landed!.fit} />
+            ? <TreeCanvas tree={landed!.tree} openIds={landed!.open} focus={landed!.focus} keep={landed!.keep} onBox={onBox} onSymbol={onSymbol} fitToken={landed!.fit} trace={landed!.trace}
+              lightLink={detail !== null && pointAt !== null ? { from: detail.id, to: pointAt } : null} />
             : fail !== null
               ? <div className="screen-error" role="alert"><strong>Could not load the repo.</strong><p>{fail}</p><div className="err-actions"><button className="retry" onClick={() => { setFail(null); setAttempt((n) => n + 1); }}>Retry</button></div></div>
               : <div className="placeholder">Loading…</div>}
@@ -228,12 +231,13 @@ export function App() {
           onFlow={(start) => trace(start, 'forward')} onClose={() => setRail(null)} />
       )}
       {detail !== null && (
-        <Drawer title={detail.title} onClose={() => setDetail(null)}>
+        <Drawer title={detail.title} onClose={() => { setPointAt(null); setDetail(null); }}>
           <TraceRow users={detail.users} uses={detail.uses} moreUsers={detail.moreUsers} moreUses={detail.moreUses}
             onJump={(h) => openFunction(h.id, h.label)}
             // The server traces 'forward' along calls (what it uses) and 'backward' to callers (what uses it).
             onWhole={(towards) => trace(detail.id, towards === 'uses' ? 'forward' : 'backward')} />
-          <NodePanel id={detail.id} stepIndex={(key) => viewSteps.findIndex((x) => x.key === key)} onStep={pickStep} />
+          <NodePanel id={detail.id} stepIndex={(key) => viewSteps.findIndex((x) => x.key === key)} onStep={pickStep}
+            links={detail.uses ?? NO_HOPS} onJump={(h) => { setPointAt(null); openFunction(h.id, h.label); }} onHoverHop={(h) => setPointAt(h?.id ?? null)} />
         </Drawer>
       )}
     </div>
