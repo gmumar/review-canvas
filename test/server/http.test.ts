@@ -116,3 +116,14 @@ test('readJson throws body too large over the limit', async () => {
   const req = Readable.from([Buffer.alloc(20, 'a')]) as never;
   await expect(readJson(req, 10)).rejects.toThrow('body too large');
 });
+
+test('startServer closes its listener when makeAgent throws', async () => {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-http-'));
+  process.env.REVIEW_CANVAS_HOME = path.join(tmp, 'home');
+  const session = await openSession({ repoDir: r.dir, top: 'feat-3', fetch: false, gh: offlineGh });
+  cleanups.push(async () => { session.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); });
+  let url = '';
+  await expect(startServer(session, { makeAgent: (info) => { url = info.url; throw new Error('boom'); } })).rejects.toThrow('boom');
+  await expect(fetch(`${url}/api/agent`)).rejects.toThrow();
+});

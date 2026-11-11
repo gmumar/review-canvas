@@ -45,11 +45,13 @@ export class AgentRunner {
   private last: RunRecord | null = null;
   private log: string[] = [];
   private closed = false;
+  private baselineId = 0;
   private lastEmitAt = 0;
   private emitTimer: NodeJS.Timeout | null = null;
 
   private readonly onAnnotation = (a: Annotation): void => {
-    if (this.current && a.author === 'agent') { this.current.record.wrote++; this.emitSoon(); }
+    // Only new annotations count: a status change re-emits an older one.
+    if (this.current && a.author === 'agent' && a.id > this.baselineId) { this.current.record.wrote++; this.emitSoon(); }
   };
   private readonly onQuestion = (q: Question): void => { this.run({ questions: [q.id] }); };
 
@@ -146,6 +148,7 @@ export class AgentRunner {
       id: this.nextId++, request: req, startedAt: new Date().toISOString(), finishedAt: null,
       exitCode: null, ok: null, error: null, wrote: 0, stopped: false,
     };
+    this.baselineId = this.o.session.annotations.list().reduce((m, a) => Math.max(m, a.id), 0);
     this.log = [];
     this.carry = { out: '', err: '' };
     let finishFn!: (error: string | null, exitCode: number | null) => void;

@@ -116,7 +116,13 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
   const bound = http.address() as AddressInfo;
   port = bound.port;
   const url = `http://127.0.0.1:${port}`;
-  agent = opts.makeAgent?.({ url, token }) ?? null;
+  try {
+    agent = opts.makeAgent?.({ url, token }) ?? null;
+  } catch (err) {
+    http.closeAllConnections();
+    await new Promise<void>(resolve => http.close(() => resolve()));
+    throw err;
+  }
 
   return {
     url, token, port, address: bound.address,

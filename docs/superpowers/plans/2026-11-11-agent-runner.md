@@ -24,7 +24,7 @@
 
 ## Decisions
 - **Placeholders:** `{prompt}`, `{mcp_config}` (path to a ready MCP config JSON), `{mcp_url}` (`<url>/mcp`), `{token}`, `{repo}` (the repo dir). An unknown `{name}` is left as typed. If the template has no `{prompt}`, the prompt is written to the child's stdin and stdin is then closed. Otherwise stdin is `'ignore'`.
-- **Default command:** `claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas`
+- **Default command:** `claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas --setting-sources user`
 - **MCP config file:** `<store dir>/mcp.json` (next to `server.json`), mode 0600, contents `{"mcpServers":{"review-canvas":{"type":"http","url":"<url>/mcp","headers":{"Authorization":"Bearer <token>"}}}}`. It is written when the runner is created and removed on `close()`.
 - **Child env:** `process.env` plus `REVIEW_CANVAS_MCP_URL` and `REVIEW_CANVAS_TOKEN`. cwd is the repo dir.
 - **Jobs (fixed order, label, count source in `listPending(s, Number.MAX_SAFE_INTEGER)`):**

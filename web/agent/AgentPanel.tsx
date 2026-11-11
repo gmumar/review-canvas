@@ -40,12 +40,13 @@ export function AgentPanel() {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const wasRunning = useRef(false);
+  // Id of the last finished run we know of; undefined until the first load. A new id means a run finished.
+  const lastRunId = useRef<number | null | undefined>(undefined);
   const logRef = useRef<HTMLPreElement>(null);
 
   const load = useCallback((): void => {
     getAgent().then(
-      (d) => { setDto(d); setState(d.state); setDraft((cur) => cur ?? d.command); },
+      (d) => { lastRunId.current ??= d.state.last?.id ?? null; setDto(d); setState(d.state); setDraft((cur) => cur ?? d.command); },
       (e: unknown) => setError(msg(e)),
     );
   }, []);
@@ -57,8 +58,9 @@ export function AgentPanel() {
       if (e.event === 'agent') {
         const s = e.data as AgentState;
         setState(s);
-        if (wasRunning.current && s.running === null) load();
-        wasRunning.current = s.running !== null;
+        const id = s.last?.id ?? null;
+        if (lastRunId.current !== undefined && lastRunId.current !== id) load();
+        if (lastRunId.current !== undefined) lastRunId.current = id;
       } else if (e.event === 'annotation') {
         clearTimeout(timer);
         timer = setTimeout(load, 500);

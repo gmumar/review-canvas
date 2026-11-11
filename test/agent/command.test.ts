@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fillCommand, hasPlaceholder, parseCommand } from '../../src/agent/command.ts';
+import { DEFAULT_COMMAND, fillCommand, hasPlaceholder, parseCommand } from '../../src/agent/command.ts';
 
 test('splits plain words', () => {
   expect(parseCommand('claude -p {prompt}')).toEqual(['claude', '-p', '{prompt}']);
@@ -22,4 +22,8 @@ test('fill does not re-expand placeholders inside values', () => {
 test('hasPlaceholder', () => {
   expect(hasPlaceholder(['a', '{prompt}'], 'prompt')).toBe(true);
   expect(hasPlaceholder(['a'], 'prompt')).toBe(false);
+});
+
+test('the default command loads only user settings', () => {
+  expect(DEFAULT_COMMAND).toBe('claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas --setting-sources user');
 });

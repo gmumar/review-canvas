@@ -1,5 +1,5 @@
 export const DEFAULT_COMMAND =
-  'claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas';
+  'claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas --setting-sources user';
 
 /** Split a command template into argv. No shell is involved. */
 export function parseCommand(template: string): string[] {

@@ -13,7 +13,7 @@ import { escAction, isSearchKey, shouldHandleKey } from './keys.ts';
 import { SearchBox } from './shell/SearchBox.tsx';
 import { MAX_IDS, parseHash, useRoute, type Route } from './router.ts';
 import { Drawer } from './shell/Drawer.tsx';
-import { bubbleOn, clearBubble, noBubble, type Bubble } from './agent/bubble.ts';
+import { bubbleOn, clearBubble, noBubble, seedBubble, type Bubble } from './agent/bubble.ts';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
 import { RailDrawer, StoryText, stepTitle, storyLabel } from './shell/RailDrawer.tsx';
 import { move, startNav, type StepNav } from './steps/step-nav.ts';
@@ -100,7 +100,7 @@ export function App() {
   agentOpen.current = rail === 'agent';
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setBubble((b) => bubbleOn(b, e, agentOpen.current)); setConnected(true); }, setConnected), []);
   // A run that finished before this page loaded is not news: remember it as seen.
-  useEffect(() => { getAgent().then((d) => setBubble((b) => (b.seenRun === null && d.state.last !== null ? { ...b, seenRun: d.state.last.id } : b)), () => {}); }, []);
+  useEffect(() => { getAgent().then((d) => setBubble((b) => seedBubble(b, d.state.last?.id ?? null)), () => {}); }, []);
   useEffect(() => { if (rail === 'agent') setBubble(clearBubble); }, [rail]);
   // Refetch the tree and panels only after annotation events, coalescing bursts.
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);

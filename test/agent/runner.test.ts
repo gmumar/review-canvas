@@ -216,3 +216,14 @@ test('wrote counts agent annotations during the run only', async () => {
   await finished(runner, 1);
   expect(runner.state().last?.wrote).toBe(1);
 });
+
+test('accepting an existing agent annotation during a run does not raise wrote', async () => {
+  const { session, runner } = await setup(node('setTimeout(()=>{},700)'));
+  const old = await session.write({ kind: 'description', target: TWO, text: 'Calls `two` helper.', citations: [{ node: TWO }] }, 'agent');
+  expect(old.ok).toBe(true);
+  const id = (old as { ok: true; annotation: { id: number } }).annotation.id;
+  runner.run({ test: true });
+  session.review(id, 'accepted');
+  await finished(runner, 1);
+  expect(runner.state().last?.wrote).toBe(0);
+});

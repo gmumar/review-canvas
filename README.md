@@ -44,8 +44,10 @@ The command that starts your agent is saved per user, in `agent.json` in the rev
 home (`REVIEW_CANVAS_HOME`, or `~/.cache/review-canvas`). A repo cannot change it. The default is:
 
 ```
-claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas
+claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas --setting-sources user
 ```
+
+The `--setting-sources user` flag keeps the reviewed repo's own Claude settings and hooks from loading.
 
 It is split into arguments and run without a shell. These placeholders are filled in:
 `{prompt}`, `{mcp_config}` (a ready MCP config file), `{mcp_url}`, `{token}` and `{repo}`.
