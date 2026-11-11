@@ -48,23 +48,24 @@ async function waitFor(cond: () => boolean, ms = 10_000): Promise<void> {
 const node = (script: string, tail = ''): string => `${process.execPath} -e ${sq(script)} ${tail}`.trim();
 const finished = (runner: AgentRunner, id: number) => waitFor(() => runner.state().last?.id === id);
 
-test('prompt reaches the child as one argv entry, byte for byte', async () => {
-  const { session, runner } = await setup(node('console.log(process.argv[1])', '{prompt}'));
-  session.ask(TWO, 'why $(rm -rf ~) and `ls` and "q"\nsecond line');
-  runner.run({ questions: [1] });
-  await finished(runner, 1);
-  const st = runner.state();
-  expect(st.last).toMatchObject({ ok: true, exitCode: 0, error: null });
-  const prompt = (await import('../../src/agent/jobs.ts')).buildPrompt({ questions: [1] });
-  expect(st.log).toEqual(prompt.split('\n'));
-});
-
-test('a prompt with shell characters is kept intact (jobs request)', async () => {
+test('{prompt} reaches the child as one argv entry', async () => {
   const { runner } = await setup(node('console.log(process.argv[1])', '{prompt}'));
   runner.run({ jobs: ['gaps', 'describe'] });
   await finished(runner, 1);
   const { buildPrompt } = await import('../../src/agent/jobs.ts');
+  expect(runner.state().last).toMatchObject({ ok: true, exitCode: 0, error: null });
   expect(runner.state().log).toEqual(buildPrompt({ jobs: ['gaps', 'describe'] }).split('\n'));
+});
+
+test('hostile text in a placeholder value reaches the child byte for byte', async () => {
+  const token = 'a\'$(rm -rf ~) `ls` "q" ~\nb';
+  const { runner, configDir } = await setup(node('console.log(process.argv[1])', '{token}'), { token });
+  runner.run({ test: true });
+  await finished(runner, 1);
+  expect(runner.state().last).toMatchObject({ ok: true, exitCode: 0 });
+  expect(runner.state().log).toEqual(token.split('\n'));
+  const cfg = JSON.parse(await fs.readFile(path.join(configDir, 'mcp.json'), 'utf8'));
+  expect(cfg.mcpServers['review-canvas'].headers.Authorization).toBe(`Bearer ${token}`);
 });
 
 test('without {prompt} the child gets the prompt on stdin', async () => {
