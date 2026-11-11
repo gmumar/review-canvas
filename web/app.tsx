@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, type SearchHit, getGroups, getReading, getScreen, getStack, getTrace, getTree, postSelect, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type StackDto, type TreeDto, type TreeNode } from './api.ts';
+import { ApiError, type SearchHit, getAgent, getGroups, getReading, getScreen, getStack, getTrace, getTree, postSelect, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type StackDto, type TreeDto, type TreeNode } from './api.ts';
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
 import { NodePanel } from './panels/NodePanel.tsx';
@@ -13,6 +13,7 @@ import { escAction, isSearchKey, shouldHandleKey } from './keys.ts';
 import { SearchBox } from './shell/SearchBox.tsx';
 import { MAX_IDS, parseHash, useRoute, type Route } from './router.ts';
 import { Drawer } from './shell/Drawer.tsx';
+import { bubbleOn, clearBubble, noBubble, type Bubble } from './agent/bubble.ts';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
 import { RailDrawer, StoryText, stepTitle, storyLabel } from './shell/RailDrawer.tsx';
 import { move, startNav, type StepNav } from './steps/step-nav.ts';
@@ -52,6 +53,7 @@ export function App() {
   const layers = effectiveLayers(layer, earlier);
   const [route, setRoute] = useRoute();
   const [rail, setRail] = useState<RailPanel | null>(null);
+  const [bubble, setBubble] = useState<Bubble>(noBubble);
   const [order, setOrder] = useState<ReadingOrder>('steps');
   const [nav, setNav] = useState<StepNav | null>(null);
   // The flow (story) being walked, or null for all of them; `picking` shows the flow picker.
@@ -94,7 +96,12 @@ export function App() {
     return () => { alive = false; };
   }, [openKey, keepKey, route.trace, layers, refresh, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setConnected(true); }, setConnected), []);
+  const agentOpen = useRef(false);
+  agentOpen.current = rail === 'agent';
+  useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setBubble((b) => bubbleOn(b, e, agentOpen.current)); setConnected(true); }, setConnected), []);
+  // A run that finished before this page loaded is not news: remember it as seen.
+  useEffect(() => { getAgent().then((d) => setBubble((b) => (b.seenRun === null && d.state.last !== null ? { ...b, seenRun: d.state.last.id } : b)), () => {}); }, []);
+  useEffect(() => { if (rail === 'agent') setBubble(clearBubble); }, [rail]);
   // Refetch the tree and panels only after annotation events, coalescing bursts.
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
   useEffect(() => {
@@ -249,7 +256,7 @@ export function App() {
         onPickFlow={() => setPicking(true)} onNextFlow={() => startFlow(following)}
         onToggleReviewed={() => { const f = flows.find((x) => x.story === liveFlow); if (f) toggleSeen(f.key); }} />
       <div className="shell">
-        <Rail open={rail} onOpen={setRail} searching={searching} onSearch={() => setSearching((v) => !v)} />
+        <Rail badges={{ agent: bubble }} open={rail} onOpen={setRail} searching={searching} onSearch={() => setSearching((v) => !v)} />
         <div className="main"><div className="main-panel">
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
           {searching && <SearchBox onPick={pickSearch} onClose={() => setSearching(false)} />}

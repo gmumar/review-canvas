@@ -19,6 +19,11 @@ export type { TreeNode, TreeLink };
 export type { SearchHit, BlastHit, BlastRadius };
 export type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink, Annotation, AnnotationKind, Question, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
 
+import type { AgentState } from '../src/agent/runner.ts';
+import type { JobKind, JobInfo } from '../src/agent/jobs.ts';
+import type { AgentDto } from '../src/server/agent-route.ts';
+export type { AgentState, JobKind, JobInfo, AgentDto };
+
 export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
 /** `layers` query value: the whole stack, one layer, or layers up to and including one. */
 export type LayersParam = 'stack' | `one:${number}` | `upto:${number}`;
@@ -137,3 +142,8 @@ export const getTests = (id: string): Promise<TestsDto> => api(`/api/tests/${enc
 export const postSelect = (nodes: string[]): Promise<{ ok: true }> => post('/api/select', { nodes });
 export const postReview = (id: number, status: 'accepted' | 'rejected'): Promise<Annotation> => post('/api/review', { id, status });
 export const postQuestion = (target: string, text: string): Promise<Question> => post('/api/questions', { target, text });
+export const getAgent = (): Promise<AgentDto> => api('/api/agent');
+export const postAgentCommand = (command: string): Promise<AgentDto> => post('/api/agent/command', { command });
+export const postAgentRun = (jobs: JobKind[]): Promise<AgentState> => post('/api/agent/run', { jobs });
+export const postAgentTest = (): Promise<AgentState> => post('/api/agent/run', { test: true });
+export const postAgentStop = (): Promise<AgentState> => post('/api/agent/stop', {});

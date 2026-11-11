@@ -89,6 +89,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .shell { flex: 1; display: flex; min-height: 0; }
 .rail { width: 72px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 8px; }
 .rail-btn { width: 44px; height: 44px; border-radius: var(--r-btn); border: 0; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.rail-btn { position: relative; }
+.rail-badge { position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; box-sizing: border-box; }
 .rail-btn:hover { background: var(--card); color: var(--text); }
 .rail-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .main { flex: 1; min-width: 0; padding: 4px 24px 24px 0; display: flex; }
@@ -169,6 +171,28 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .np-diff .rc-add .rc-sign { color: var(--add); }
 .np-diff .rc-del .rc-sign { color: var(--del); }
 .np-diff .rc-link { padding: 12px; }
+
+/* Agent drawer */
+.ag { display: flex; flex-direction: column; }
+.ag-sec { padding: 14px 18px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.ag-sec .rd-h { margin-top: 0; }
+.ag-jobs { list-style: none; margin: 0 0 10px; padding: 0; }
+.ag-job { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.ag-job.off { color: var(--muted); cursor: default; }
+.ag-job input { accent-color: var(--accent); }
+.ag-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-row .ag-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ag-btn { height: 36px; padding: 0 14px; border-radius: var(--r-small); border: 0; background: var(--card-2); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
+.ag-btn:disabled { opacity: 0.5; cursor: default; }
+.ag-primary { background: var(--accent); color: var(--on-accent); }
+.ag-status { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.ag-text { overflow-wrap: anywhere; }
+.ag-muted { color: var(--muted); }
+.ag-fail, .ag-err { color: var(--del); }
+.ag-err { margin-top: 8px; font-size: 11px; overflow-wrap: anywhere; }
+.ag-log { margin: 0; height: 160px; overflow: auto; padding: 10px 12px; border-radius: var(--r-small); border: 1px solid var(--border); background: var(--bg); font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-cmd { width: 100%; box-sizing: border-box; margin-bottom: 8px; padding: 8px 12px; border-radius: var(--r-small); border: 1px solid var(--border-2); background: var(--bg); color: var(--text); font: 11px/1.6 var(--mono); resize: vertical; }
+.ag-hint { margin: 10px 0 0; font-size: 11px; color: var(--muted); }
 
 /* Rail drawer content */
 .rd-pad { padding: 14px 18px; }

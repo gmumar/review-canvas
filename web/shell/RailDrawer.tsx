@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getPaths, getTests, type GroupDto, type PathsDto, type ReadingOrder, type StepDto, type StoryDto, type TestsDto } from '../api.ts';
 import { SpecPanel } from '../panels/SpecPanel.tsx';
+import { AgentPanel } from '../agent/AgentPanel.tsx';
 import type { RailPanel } from './Rail.tsx';
 
 export const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
@@ -130,7 +131,7 @@ export interface RailDrawerProps extends StepsBodyProps {
   onClose: () => void;
 }
 
-const TITLES: Record<RailPanel, string> = { steps: 'Steps', spec: 'Spec', flows: 'Flows and paths' };
+const TITLES: Record<RailPanel, string> = { steps: 'Steps', spec: 'Spec', flows: 'Flows and paths', agent: 'Agent' };
 
 /** The left overlay opened from the rail. */
 export function RailDrawer(p: RailDrawerProps) {
@@ -145,6 +146,7 @@ export function RailDrawer(p: RailDrawerProps) {
       <div className="drawer-body">
         {p.panel === 'steps' && <StepsBody {...p} />}
         {p.panel === 'spec' && <SpecPanel resetKey={p.clearRev} onPick={p.onLit} highlight={[]} />}
+        {p.panel === 'agent' && <AgentPanel />}
         {p.panel === 'flows' && <FlowsBody id={p.focusId} onFlow={p.onFlow} />}
       </div>
     </nav>
