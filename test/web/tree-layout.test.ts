@@ -57,6 +57,28 @@ describe('grid for link-free children', () => {
     }));
     expect(gridLayout([])).toEqual({ at: [], w: 0, h: 0 });
   });
+  it('lines boxes of different sizes up in columns and rows', () => {
+    const sizes = [150, 300, 180, 220, 150, 260, 300, 150, 170].map((w, i) => ({ w, h: i === 4 ? 80 : 44 }));
+    const g = gridLayout(sizes);
+    const cols = new Set(g.at.filter((p) => p.y === 0).map((p) => p.x)).size;
+    expect(cols).toBeGreaterThan(1);
+    // Row-major: box i sits in column i % cols, at that column's x, and every box in a row shares its y.
+    g.at.forEach((p, i) => {
+      expect(p.x).toBe(g.at[i % cols]!.x);
+      expect(p.y).toBe(g.at[i - (i % cols)]!.y);
+    });
+  });
+  it('orders siblings like a file explorer: folders first, then files, by name', async () => {
+    const kid = (id: string, kind: string, label: string): LayoutNode => ({ id, parent: 'root', label, open: false, kind });
+    const flat = [
+      { id: 'root', parent: null, label: 'root', open: true }, kid('m', 'more', '+3 more'), kid('f10', 'file', 'f10.py'),
+      kid('b', 'file', 'B.py'), kid('dz', 'dir', 'z/'), kid('f2', 'file', 'f2.py'), kid('da', 'area', 'a/'), kid('fs', 'files', '4 files'),
+    ];
+    const { boxes } = await layoutTree(flat, []);
+    const at = (id: string) => boxes.get(id)!;
+    const order = flat.slice(1).map((n) => n.id).sort((p, q) => at(p).y - at(q).y || at(p).x - at(q).x);
+    expect(order).toEqual(['da', 'dz', 'fs', 'b', 'f2', 'f10', 'm']);
+  });
   it('lays out the root level as a grid when nothing links the top boxes', async () => {
     const flat = [node('root', null, true), ...Array.from({ length: 20 }, (_, i) => node(`d${i}`, 'root'))];
     const { boxes: out } = await layoutTree(flat, []);

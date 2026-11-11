@@ -16,8 +16,10 @@ afterEach(async () => {
 export async function diffSession() {
   const r = await makeRepo();
   await r.write('m.py', 'def keep():\n    return 1\n\n\ndef gone():\n    return 9\n\n\ndef fmt():\n    return 3\n');
+  await r.write('notes.md', 'one\ntwo\n');
   await r.commit('base');
   await r.git('checkout', '-q', '-b', 'feat-1');
+  await r.write('notes.md', 'one\nthree\n');
   await r.write('m.py', 'def keep():\n    x = 2\n    return x\n\n\ndef fmt():\n    return   3\n\n\ndef fresh():\n    return 5\n');
   await r.commit('change');
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-diff-'));
@@ -49,4 +51,15 @@ test('whitespace-only change is formatOnly; unknown id throws', async () => {
   const s = await diffSession();
   expect((await symbolDiff(s, 'sym:m.py#fmt:function')).formatOnly).toBe(true);
   await expect(symbolDiff(s, 'sym:nope.py#x:function')).rejects.toThrow('not found: sym:nope.py#x:function');
+}, 60000);
+
+test('a file id diffs the whole file; a file with no symbols works too', async () => {
+  const s = await diffSession();
+  const d = await symbolDiff(s, 'file:m.py');
+  expect(d.kind).toBe('file');
+  expect(d.lines.some(l => l.kind === 'add' && l.text.includes('def fresh'))).toBe(true);
+  expect(d.lines.some(l => l.kind === 'del' && l.text.includes('def gone'))).toBe(true);
+  const md = await symbolDiff(s, 'file:notes.md');
+  expect(md.lines.map(l => `${l.kind}:${l.text}`)).toEqual(['same:one', 'del:two', 'add:three']);
+  await expect(symbolDiff(s, 'file:nope.txt')).rejects.toThrow('not found: file:nope.txt');
 }, 60000);

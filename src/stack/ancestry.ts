@@ -13,6 +13,10 @@ export async function resolveRef(repo: Repo, branch: string, opts?: RefOptions):
   if (await repo.refExists(branch)) return branch;
   if (await repo.refExists(`origin/${branch}`)) return `origin/${branch}`;
   const local = (await repo.listRefs().catch(() => [])).filter((r) => !r.remote).map((r) => r.name);
+  // The checked-out branch of a repo with no commits yet: the name exists, but there is no code to open.
+  if (local.length === 0 && (await repo.currentBranch().catch(() => null)) === stripOrigin(branch)) {
+    throw new Error(`${stripOrigin(branch)} has no commits yet, so there is no code to open: commit something first, then run again`);
+  }
   const some = local.slice(0, 8).join(', ');
   throw new Error(`branch not found: ${branch}${local.length > 0 ? ` (branches here: ${some}${local.length > 8 ? `, and ${local.length - 8} more` : ''})` : ''}`);
 }

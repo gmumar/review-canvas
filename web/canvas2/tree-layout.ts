@@ -42,37 +42,46 @@ const LAYERED = {
   'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
   'elk.edgeRouting': 'ORTHOGONAL',
   'elk.json.edgeCoords': 'ROOT',
+  // Keep siblings in the explorer order given, where the links allow it.
+  'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
 };
 
 interface Size { w: number; h: number }
 interface Placed extends Size { x: number; y: number }
 
 /**
- * Children with no links between them go in wrapped rows, the whole about 16:9, in the order given.
+ * Children with no links between them go in a table, row by row in the order given, the whole about 16:9.
+ * Each column is as wide as its widest box and each row as tall as its tallest, so boxes line up both ways.
  * Pure. Returns each child's position relative to the grid's top left, and the grid's size.
  */
 export function gridLayout(sizes: Size[]): { at: { x: number; y: number }[]; w: number; h: number } {
   if (sizes.length === 0) return { at: [], w: 0, h: 0 };
-  const widest = Math.max(...sizes.map((s) => s.w));
-  const fill = (rowW: number): { at: { x: number; y: number }[]; w: number; h: number } => {
-    const at: { x: number; y: number }[] = [];
-    let x = 0; let y = 0; let rowH = 0; let width = 0;
-    for (const s of sizes) {
-      if (x > 0 && x + s.w > rowW) { y += rowH + GAP; x = 0; rowH = 0; }
-      at.push({ x, y });
-      x += s.w + GAP; rowH = Math.max(rowH, s.h); width = Math.max(width, x - GAP);
-    }
-    return { at, w: width, h: y + rowH };
+  const table = (cols: number): { at: { x: number; y: number }[]; w: number; h: number } => {
+    const colW: number[] = Array(cols).fill(0);
+    const rowH: number[] = Array(Math.ceil(sizes.length / cols)).fill(0);
+    sizes.forEach((s, i) => { colW[i % cols] = Math.max(colW[i % cols]!, s.w); rowH[Math.floor(i / cols)] = Math.max(rowH[Math.floor(i / cols)]!, s.h); });
+    const colX = colW.map((_, j) => colW.slice(0, j).reduce((a, w) => a + w + GAP, 0));
+    const rowY = rowH.map((_, r) => rowH.slice(0, r).reduce((a, h) => a + h + GAP, 0));
+    const at = sizes.map((_, i) => ({ x: colX[i % cols]!, y: rowY[Math.floor(i / cols)]! }));
+    return { at, w: colX.at(-1)! + colW.at(-1)!, h: rowY.at(-1)! + rowH.at(-1)! };
   };
-  // Try each row width that fits 1..n of the widest box across, and keep the one closest to 16:9.
-  let best = fill(widest);
+  // Try 1..n columns and keep the table closest to 16:9.
+  let best = table(1);
   let bestScore = Infinity;
   for (let cols = 1; cols <= sizes.length; cols++) {
-    const g = fill(cols * widest + (cols - 1) * GAP);
+    const g = table(cols);
     const score = Math.abs(Math.log(g.w / g.h / ASPECT));
     if (score < bestScore - 1e-9) { best = g; bestScore = score; }
   }
   return best;
+}
+
+/** File-explorer order: folders, then grouped files, then files, then `+N more`; by name within each, numbers as numbers. */
+const KIND_RANK: Record<string, number> = { area: 0, dir: 0, files: 1, file: 2, symbol: 3, more: 9 };
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export function explorerOrder<T extends { kind?: string; label: string; id: string }>(list: T[]): T[] {
+  const rank = (n: T): number => KIND_RANK[n.kind ?? ''] ?? 5;
+  return [...list].sort((a, b) => rank(a) - rank(b) || byName.compare(a.label, b.label) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 export interface Pt { x: number; y: number }
@@ -98,6 +107,7 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kids = new Map<string, LayoutNode[]>();
   for (const n of nodes) if (n.parent !== null) (kids.get(n.parent) ?? kids.set(n.parent, []).get(n.parent)!).push(n);
+  for (const [id, list] of kids) kids.set(id, explorerOrder(list));
   /** `id` and its ancestors, nearest first. */
   const chain = (id: string): string[] => { const out: string[] = []; for (let c: string | null | undefined = id; c != null; c = byId.get(c)?.parent) out.push(c); return out; };
 

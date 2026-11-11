@@ -14,7 +14,7 @@ import { follow, nudge, onScreen, pickView, readableUnion, type Viewport } from 
 import { labelPoint } from './route.ts';
 import { layoutTree, linkKey, union, type Box, type Layout } from './tree-layout.ts';
 import { DURATION_MS, easeOut, useTween, type Frame } from './tween.ts';
-import { FOLDER_TAG_ZOOM, placeTags, type TagBox } from './folder-tags.ts';
+import { FN_TAG_ZOOM, FOLDER_TAG_ZOOM, placeTags, type TagBox } from './folder-tags.ts';
 
 export interface TreeCanvasProps {
   tree: TreeDto;
@@ -61,14 +61,14 @@ function LineCounts({ n }: { n: TreeNode }): React.JSX.Element | null {
   );
 }
 
-interface BoxData extends Record<string, unknown> { n: TreeNode; look: 'box' | 'page' | 'row'; opacity: number; leaving: boolean; onClick: (n: TreeNode) => void; onHover: (id: string | null) => void }
+interface BoxData extends Record<string, unknown> { n: TreeNode; look: 'box' | 'page' | 'row'; at: boolean; opacity: number; leaving: boolean; onClick: (n: TreeNode) => void; onHover: (id: string | null) => void }
 
 function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
-  const { n, look, opacity, leaving, onClick, onHover } = data;
+  const { n, look, at, opacity, leaving, onClick, onHover } = data;
   const changed = n.tone === 'changed';
   const kind = boxKind(n);
   if (look === 'row') {
-    const rcls = `bx row k-${kind}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.gone === true ? ' gone' : ''}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
+    const rcls = `bx row k-${kind}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.gone === true ? ' gone' : ''}${n.kept ? ' kept' : ''}${at ? ' at' : ''}${leaving ? ' leaving' : ''}`;
     return (
       <div className={rcls} style={{ opacity }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)}>
         <button className="bx-head nodrag nopan" onClick={() => onClick(n)} title={`${KIND_NAME[kind]} ${n.label}${n.gone === true ? `, removed (was line ${n.line ?? '?'})` : n.line !== undefined ? `, line ${n.line}` : ''}${n.desc !== undefined ? ` — ${n.desc.text}` : ''}`} tabIndex={leaving ? -1 : 0}>
@@ -129,23 +129,29 @@ function EdgeLabels({ items, settled }: { items: LabelItem[]; settled: boolean }
   );
 }
 
-/** Folder names that stay readable at every zoom: when the boxes' own text is too small, a tag sits over it. */
-function FolderTags({ frame, nodeOf, depth }: { frame: Frame; nodeOf: (id: string) => TreeNode | undefined; depth: (id: string) => number }) {
+/**
+ * Folder names, open file names and highlighted function names that stay readable at every zoom:
+ * when the boxes' own text is too small, a tag sits over it.
+ */
+function FolderTags({ frame, nodeOf, depth, focus }: { frame: Frame; nodeOf: (id: string) => TreeNode | undefined; depth: (id: string) => number; focus: string | null }) {
   const [tx, ty, k] = useStore((st) => st.transform, sameView);
   const size = useStore((st) => ({ w: st.width, h: st.height }), (a, b) => a.w === b.w && a.h === b.h);
   const tags = useMemo(() => {
-    if (k >= FOLDER_TAG_ZOOM) return [];
+    if (k >= FN_TAG_ZOOM) return [];
     const boxes: TagBox[] = [];
     for (const [id, p] of frame) {
       const n = nodeOf(id);
-      if (p.leaving || p.opacity < 0.5 || n === undefined || n.kind === 'root' || boxKind(n) !== 'folder') continue;
-      boxes.push({ id, text: n.label === '.' ? 'root files' : n.label, x: p.box.x * k + tx, y: p.box.y * k + ty, w: 0, depth: depth(id), boxW: p.box.w * k, boxH: p.box.h * k, changed: n.tone === 'changed' });
+      if (p.leaving || p.opacity < 0.5 || n === undefined || n.kind === 'root') continue;
+      const at = { x: p.box.x * k + tx, y: p.box.y * k + ty, w: 0, depth: depth(id), boxW: p.box.w * k, boxH: p.box.h * k, changed: n.tone === 'changed' };
+      if (n.kind === 'symbol' && (n.kept || id === focus)) boxes.push({ id, text: rowName(n), ...at, fn: id === focus ? 'at' : 'kept' });
+      else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'folder') boxes.push({ id, text: n.label === '.' ? 'root files' : n.label, ...at });
+      else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'file' && n.open) boxes.push({ id, text: n.label, ...at, file: true });
     }
     return placeTags(boxes, size.w, size.h);
-  }, [frame, nodeOf, depth, tx, ty, k, size]);
+  }, [frame, nodeOf, depth, focus, tx, ty, k, size]);
   return (
     <div className="folder-layer" aria-hidden="true">
-      {tags.map((t) => <div key={t.id} className={`folder-tag${t.changed ? ' changed' : ''}`} style={{ left: t.x, top: t.y, width: t.w }}>{t.text}</div>)}
+      {tags.map((t) => <div key={t.id} className={`folder-tag${t.fn !== undefined ? ` fn ${t.fn}` : ''}${t.file === true ? ' file' : ''}${t.fn === undefined && t.changed ? ' changed' : ''}`} style={{ left: t.x, top: t.y, width: t.w }}>{t.text}</div>)}
     </div>
   );
 }
@@ -311,11 +317,11 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, trace, 
       nodes.push({
         id, type: 'box', position: { x: placed.box.x, y: placed.box.y }, width: placed.box.w, height: placed.box.h,
         zIndex: depth(id), focusable: false, selectable: false, draggable: false,
-        data: { n, look: lookOf(n), opacity: placed.opacity * (faded.has(id) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox } satisfies BoxData,
+        data: { n, look: lookOf(n), at: n.kind === 'symbol' && id === focus, opacity: placed.opacity * (faded.has(id) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox } satisfies BoxData,
       } as Node);
     }
     return nodes;
-  }, [frame, tree, openIds, onBox, onSymbol, nodeOf, depth]);
+  }, [frame, tree, openIds, focus, onBox, onSymbol, nodeOf, depth]);
 
   // The arrow for a call pointed at in the drawer: between the two functions, or the nearest boxes on screen holding them.
   const pointed = useMemo(() => {
@@ -398,7 +404,7 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, trace, 
         panOnDrag zoomOnScroll nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
         zoomOnDoubleClick={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }} colorMode="dark" />
       <EdgeLabels items={labels} settled={settled} />
-      <FolderTags frame={frame} nodeOf={nodeOf} depth={depth} />
+      <FolderTags frame={frame} nodeOf={nodeOf} depth={depth} focus={focus} />
     </div>
   );
 }

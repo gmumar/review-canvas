@@ -62,7 +62,7 @@ export function readingPath(
   };
 
   if (order === 'steps') {
-    for (const s of a.steps) for (const id of flow(s.items.filter((i) => info.has(i)))) push(id, firstSpec(id));
+    for (const s of a.steps) for (const id of s.items.filter((i) => info.has(i))) push(id, firstSpec(id)); // story order
     for (const id of grouped(new Set(info.keys()))) push(id, firstSpec(id)); // items no step covers
   } else if (order === 'spec') {
     specOrder();

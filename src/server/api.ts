@@ -1,7 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { blastRadius } from '../analysis/blast.ts';
 import { entryPaths } from '../analysis/entries.ts';
 import { readingPath, type ReadingOrder } from '../analysis/reading.ts';
-import { testEvidence } from '../analysis/tests.ts';
+import { isTestSymbol, testEvidence } from '../analysis/tests.ts';
 import { compareFlows, idMapFrom } from '../flow/compare.ts';
 import { addClues, traceFlow, type FlowPath } from '../flow/trace.ts';
 import { known, nodeTone } from '../mcp/read-tools.ts';
@@ -11,6 +12,7 @@ import { buildView, type LayerMode } from '../view/graph-view.ts';
 import { symbolDiff } from '../view/diff.ts';
 import { buildScreen, screensForSteps, type Scope } from '../view/screen.ts';
 import { buildTree } from '../view/tree.ts';
+import { search } from '../view/search.ts';
 import { addRoute, type RouteContext } from './http.ts';
 import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 
@@ -20,7 +22,8 @@ const TRACE_DEPTH = 5;
 const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
 const MAX_EXPAND = 50;
 const MAX_SELECT = 200;
-const EVENTS = ['annotation', 'question', 'selection'] as const;
+const MAX_QUERY = 200;
+const EVENTS = ['annotation', 'question', 'selection', 'agent'] as const;
 
 class HttpError extends Error {
   status: number;
@@ -79,7 +82,7 @@ function nodeOf(s: ReviewSession, id: string) {
     id, at: sym && !headSym ? 'base' : 'head', tone: nodeTone(s, id),
     facts: sym
       ? { kind: sym.kind, name: sym.name, qualifiedName: sym.qualifiedName, path: sym.path, startLine: sym.startLine, endLine: sym.endLine }
-      : { kind: id.split(':')[0] },
+      : id.startsWith('file:') ? { kind: 'file', path: id.slice(5) } : { kind: id.split(':')[0] },
     descriptions: s.annotationsFor(id).filter(a => a.kind === 'description'),
     risks: s.analysis.risks[id] ?? [],
     testedBy: s.analysis.tests.testedBy[id]?.tests ?? [],
@@ -87,7 +90,18 @@ function nodeOf(s: ReviewSession, id: string) {
     groups: s.groupsView().filter(g => g.items.some(i => i.id === id)).map(g => ({ key: g.key, id: g.id, title: g.title })),
     steps: s.stepsView().filter(st => st.items.includes(id)).map(st => ({ key: st.key, id: st.id, title: st.title })),
     questions: s.annotations.questions().filter(q => q.target === id),
+    // Only a changed function can break its callers; anything else has an empty blast radius.
+    blast: headSym && s.analysis.changed.includes(id)
+      ? blastRadius(s.head, id, new Set(s.analysis.changed), (x) => isTestSymbol(x, s.cfg))
+      : { hits: [], more: 0 },
   };
+}
+
+/** Symbols and files matching `q`, for the Cmd-K box. Changed ones rank first among equal matches. */
+function searchOf(s: ReviewSession, q: string) {
+  const changedSyms = new Set(s.analysis.changed);
+  const changedPaths = new Set([...Object.keys(s.analysis.changedLineNos), ...s.analysis.changed.map((id) => s.head.symbols.get(id)?.path ?? '')]);
+  return { q, hits: search(s.head, q, (id) => id.startsWith('file:') ? changedPaths.has(id.slice(5)) : changedSyms.has(id)) };
 }
 
 function reading(s: ReviewSession, order: ReadingOrder) {
@@ -187,6 +201,7 @@ export function registerApi(): void {
       throw err;
     }
   });
+  json('GET', '/api/search', (_req, _res, ctx) => searchOf(ctx.session, (ctx.url.searchParams.get('q') ?? '').slice(0, MAX_QUERY)));
   json('GET', '/api/spec', (_req, _res, ctx) => ctx.session.specView() ?? { spec: null });
   json('GET', '/api/screen', async (_req, _res, ctx) => {
     const at = ctx.url.searchParams.get('at') ?? 'root';
@@ -209,6 +224,7 @@ export function registerApi(): void {
     const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')), parseScope(ctx.url.searchParams.get('scope')));
     return {
       groups: ctx.session.groupsView(),
+      stories: ctx.session.analysis.stories,
       steps: ctx.session.stepsView().map(st => ({ ...st, ...(targets.get(st.id) ?? { at: 'root', page: 0, lit: [] }) })),
     };
   });

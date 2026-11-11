@@ -33,8 +33,9 @@ test('analyzes a stack without spec or tests', async () => {
   expect(a.readingPath.length).toBeGreaterThan(0);
   for (const s of a.readingPath) { expect(s.spec).toBeNull(); expect(s.step).toBeTruthy(); }
   const live = a.groups.filter(g => g.class !== 'cosmetic');
-  const stepGroups = new Set(a.steps.map(s => s.group));
-  for (const g of live) expect(stepGroups.has(g.id)).toBe(true);
+  // Every item of a live group is told in some step (stories pool items across groups).
+  const stepItems = new Set(a.steps.flatMap(s => s.items));
+  for (const g of live) for (const i of g.items) expect(stepItems.has(i.id)).toBe(true);
   const grouped = new Set(live.flatMap(g => g.items.map(i => i.id)));
   for (const id of a.changed) expect(grouped.has(id)).toBe(true);
 }, 60000);
