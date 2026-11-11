@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getPaths, getTests, type GroupDto, type PathsDto, type ReadingOrder, type StepDto, type TestsDto } from '../api.ts';
+import { getPaths, getTests, type GroupDto, type PathsDto, type ReadingOrder, type StepDto, type StoryDto, type TestsDto } from '../api.ts';
 import { SpecPanel } from '../panels/SpecPanel.tsx';
 import type { RailPanel } from './Rail.tsx';
 
@@ -7,13 +7,25 @@ export const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
 
 const symName = (id: string): string => id.replace(/^[a-z]+:/, '').replace(/^[^#]*#/, '').replace(/:[a-z]+(~\d+)?$/, '');
 
-/** A step's row title: the agent's title, else the names of its items. */
+/** A step's title: the agent's title, else the story sentence, else the names of its items. Backticks are dropped. */
 export function stepTitle(s: StepDto, names: Map<string, string>): string {
-  return s.title ?? s.items.map((id) => names.get(id) ?? symName(id)).join(', ');
+  return s.title ?? (s.text ? s.text.replace(/`/g, '') : s.items.map((id) => names.get(id) ?? symName(id)).join(', '));
+}
+
+/** Story text with its `code` spans. */
+export function StoryText({ text }: { text: string }) {
+  return <>{text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part))}</>;
+}
+
+/** The heading over a run of steps: the story's title, or "Also changed" for the tail. */
+export function storyLabel(s: StepDto, stories: StoryDto[]): string | null {
+  if (s.story === undefined) return null;
+  return s.story < 0 ? 'Also changed' : stories[s.story]?.title ?? null;
 }
 
 export interface StepsBodyProps {
   steps: StepDto[];
+  stories: StoryDto[];
   groups: GroupDto[];
   /** Index of the step the step bar is on, or -1. */
   current: number;
@@ -24,7 +36,7 @@ export interface StepsBodyProps {
   onPick: (index: number) => void;
 }
 
-function StepsBody({ steps, groups, current, seen, order, onOrder, onToggleSeen, onPick }: StepsBodyProps) {
+function StepsBody({ steps, stories, groups, current, seen, order, onOrder, onToggleSeen, onPick }: StepsBodyProps) {
   const names = new Map<string, string>();
   const groupOf = new Map<string, GroupDto>();
   for (const g of groups) { groupOf.set(g.id, g); for (const i of g.items) names.set(i.id, i.name); }
@@ -39,9 +51,12 @@ function StepsBody({ steps, groups, current, seen, order, onOrder, onToggleSeen,
       {steps.length === 0 && <p className="rc-missing rd-pad">No steps in this view.</p>}
       <ol className="rd-steps">
         {steps.map((s, i) => {
+          // Story steps head each story; hand-made steps without one fall back to their group.
           const g = groupOf.get(s.group);
-          const head = g !== undefined && g.id !== lastGroup ? (g.title ?? g.class) : null;
-          lastGroup = g?.id ?? lastGroup;
+          const label = storyLabel(s, stories) ?? (g !== undefined ? (g.title ?? g.class) : '');
+          const run = s.story !== undefined ? `story:${s.story}` : `group:${s.group}`;
+          const head = label !== '' && run !== lastGroup ? label : null;
+          lastGroup = run;
           const done = seen.has(s.key);
           return (
             <li key={s.key}>
@@ -52,7 +67,10 @@ function StepsBody({ steps, groups, current, seen, order, onOrder, onToggleSeen,
                 </button>
                 <button className="rd-step-main" aria-current={i === current ? 'step' : undefined} onClick={() => onPick(i)}>
                   <span className="rd-n">{i + 1}</span>
-                  <span className="rd-t">{stepTitle(s, names)}</span>
+                  <span className="rd-t">
+                    {s.title ?? (s.text ? <StoryText text={s.text} /> : stepTitle(s, names))}
+                    {s.title !== null && s.text && <span className="rd-story"><StoryText text={s.text} /></span>}
+                  </span>
                   <span className="rd-l">{s.lines} {s.lines === 1 ? 'line' : 'lines'}</span>
                 </button>
               </div>

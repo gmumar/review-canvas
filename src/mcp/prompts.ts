@@ -9,7 +9,7 @@ export function registerPrompts(server: McpServer): void {
     'Prepare this stack for review. Call the tools in this order:',
     '1. get_stack',
     '2. list_pending',
-    '3. For each step, take its items from get_change_groups (get_stack gives only counts), call get_source on them, then set_step_title.',
+    '3. Steps are told as stories: each story follows one entry point through its calls, and each step has a plain `text` saying how it is reached. For each step, take its items from get_change_groups (get_stack gives only counts), call get_source on them, then set_step_title with a title that carries the story on ("Then `save` checks the quota before writing"): say what this step does and why, in the story\'s order. Use `after` for what the reader now knows.',
     '4. name_change_group for each group (keys from get_change_groups).',
     '5. set_description for each pending description.',
     '6. propose_spec_link for each change that has no spec link.',

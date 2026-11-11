@@ -304,7 +304,7 @@ test('a file with more than 8 changed symbols pages; plus/minus come from the di
   expect(clamped.page).toEqual({ index: 1, total: 2 });
 });
 
-test('focus lists are capped, changed first, with counts of the rest', async () => {
+test('focus callers and callees are all listed, changed first; siblings are capped', async () => {
   const target = mkSym('m.py', 'target', 1);
   const callers = Array.from({ length: 10 }, (_, i) => mkSym('c.py', `caller${String(i).padStart(2, '0')}`, i * 3 + 1));
   const sibs = Array.from({ length: 15 }, (_, i) => mkSym('m.py', `sib${String(i).padStart(2, '0')}`, 100 + i * 3));
@@ -313,12 +313,10 @@ test('focus lists are capped, changed first, with counts of the rest', async () 
     edges: callers.map((c) => call(c, target)),
   });
   const x = focus(await buildScreen(s, target.id, { layers: stack }));
-  expect(x.callers).toHaveLength(6);
+  expect(x.callers).toHaveLength(10);
   expect(x.callers[0]!.id).toBe(callers[9]!.id);
   expect(x.callers[1]!.label).toBe('caller00()');
-  expect(x.moreCallers).toBe(4);
   expect(x.callees).toEqual([]);
-  expect(x.moreCallees).toBe(0);
   expect(x.siblings).toHaveLength(12);
   expect(x.siblings[0]!.id).toBe(sibs[14]!.id);
   expect(x.moreSiblings).toBe(3);
@@ -345,9 +343,9 @@ test('a removed file joins the area with the longest matching dir and is counted
   const gone = mkSym('old/sub/gone.py', 'gone');
   const s = fake({ areas: { '.': ['top.py'], old: ['old/keep.py'] }, syms: [keep], changed: [], removed: [gone], steps: [{ items: [gone.id] }] });
   const root = cards(await buildScreen(s, 'root', { layers: stack }));
-  // Root, area and file each hold one changed card, so the reader lands on the file.
+  // Root, area, folder and file each hold one changed card, so the reader lands on the file.
   expect(root.at).toBe('file:old/sub/gone.py');
-  expect(root.crumbs.map((c) => c.id)).toEqual(['root', 'area:old', 'file:old/sub/gone.py']);
+  expect(root.crumbs.map((c) => c.id)).toEqual(['root', 'area:old', 'dir:old/sub', 'file:old/sub/gone.py']);
   expect(root.cards.map((c) => [c.id, c.changes])).toEqual([[gone.id, 1]]);
   expect(root.headline.text).toBe('1 change across 1 function, in 1 step. Start with step 1 in gone().');
   expect(root.cards[0]!.path).toBe('old/sub/gone.py');
@@ -360,7 +358,7 @@ test('a removed file in no area shows at the root', async () => {
   const s = fake({ areas: { x: ['x/keep.py'] }, syms: [keep], changed: [], removed: [gone], steps: [{ items: [gone.id] }] });
   const root = cards(await buildScreen(s, 'root', { layers: stack }));
   expect(root.at).toBe('file:zz/gone.py');
-  expect(root.crumbs.map((c) => c.id)).toEqual(['root', 'file:zz/gone.py']);
+  expect(root.crumbs.map((c) => c.id)).toEqual(['root', 'dir:zz', 'file:zz/gone.py']);
   expect(root.cards.map((c) => [c.id, c.kind, c.changes])).toEqual([[gone.id, 'symbol', 1]]);
 });
 
@@ -501,9 +499,9 @@ test('a step lights the files card; two loose files open the files screen', asyn
   expect(both.lit.sort()).toEqual(['file:svc/f00.py', 'file:svc/f01.py']);
 });
 
-test('few loose files stay as file cards', async () => {
+test('few loose files stay as file cards; every sub-folder is still a card', async () => {
   const a = cards(await buildScreen(fake(looseSpec(3, 3)), 'area:svc', { layers: stack }));
-  expect(a.cards.map((c) => c.kind)).toEqual(Array(6).fill('file'));
+  expect(a.cards.map((c) => c.kind)).toEqual(['dir', 'dir', 'dir', 'file', 'file', 'file']);
 });
 
 test('stub labels use the card label: the top-level area is "root files"', async () => {

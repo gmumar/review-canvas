@@ -1,25 +1,42 @@
 import type { Config } from '../config/config.ts';
 import type { Repo } from '../git/repo.ts';
 import type { CommitGraph } from '../graph/load.ts';
-import type { Edge, GraphSymbol } from '../graph/types.ts';
+import type { GraphSymbol } from '../graph/types.ts';
 import { symbolBlocksMany } from '../index/extract.ts';
 import { loadLanguage } from '../lang/registry.ts';
-import type { ChangeGroup, ChangeItem } from './groups.ts';
+import type { ChangeGroup } from './groups.ts';
 
 const CONTAINER_KINDS = new Set<string>(['class', 'interface', 'module']);
 
 type Range = { startLine: number; endLine: number };
 
-export interface ReviewStep {
-  id: string; // `<group id>.s<n>`
-  group: string;
-  items: string[];
-  range?: Range; // set only for a sub-step of one large symbol
-  lines: number;
-  dependsOn: string[]; // earlier step ids
+/** One move in a story: `item` is reached `from` a changed function (or the story's start) `via` unchanged ones. */
+export interface Hop {
+  item: string;
+  from: string | null;
+  via: string[];
+  /** start: the story's first change. calls: reached by a call. inside: defined inside `from`. uses / used-by: a detour over a reference. also: the tail. */
+  how: 'start' | 'calls' | 'inside' | 'uses' | 'used-by' | 'also';
 }
 
-const FLOW = new Set(['calls', 'references']);
+/** A story follows one entry point's calls through the changes. */
+export interface Story { index: number; entry: string; entryKind: 'main' | 'registered' | 'no-callers' | null; title: string }
+
+export interface ReviewStep {
+  id: string; // `story<k>.s<n>`, a part `story<k>.s<n>.<p>`, or `also.s<n>` for the tail
+  group: string; // group of the first item
+  items: string[];
+  range?: Range; // set only for a part of one large symbol
+  lines: number;
+  dependsOn: string[]; // earlier step ids
+  /** Index into the stories; -1 for the "Also changed" tail. Absent on hand-made steps. */
+  story?: number;
+  role?: 'start' | 'next' | 'detour' | 'also';
+  hops?: Hop[];
+  part?: { n: number; of: number };
+  /** The plain sentence that tells this step, from the graph alone. */
+  text?: string;
+}
 
 function sortKey(id: string, g: CommitGraph): [string, number] {
   const s = g.symbols.get(id);
@@ -131,7 +148,7 @@ export async function largeSymbolRanges(
  * possible. The chunks cover the symbol exactly: the first starts at its first line, each next one right
  * after the previous, the last ends at its last line.
  */
-function chunkSymbol(s: { startLine: number; endLine: number }, blocks: Range[], maxLines: number): Range[] {
+export function chunkSymbol(s: { startLine: number; endLine: number }, blocks: Range[], maxLines: number): Range[] {
   const chunks: Range[] = [];
   let start = blocks[0]!.startLine;
   let end = blocks[0]!.endLine;
@@ -147,168 +164,4 @@ function chunkSymbol(s: { startLine: number; endLine: number }, blocks: Range[],
   for (let i = 1; i < chunks.length; i++) chunks[i]!.startLine = chunks[i - 1]!.endLine + 1;
   chunks[chunks.length - 1]!.endLine = s.endLine;
   return chunks;
-}
-
-export function splitGroups(a: {
-  groups: ChangeGroup[]; head: CommitGraph; base: CommitGraph; entries: Set<string>;
-  ranges: Map<string, Range[]>; cfg: Config;
-  /** Changed head lines per modified/moved/renamed item (see `changedLinesByItem`); absent ids count their own lines. */
-  changedLines?: Map<string, number[]>;
-  /** Area id per path, for packing small steps. Paths it lacks count as their own folder. */
-  areaOf?: Map<string, string>;
-}): ReviewStep[] {
-  const { head, base, cfg } = a;
-  const { maxLines, maxItems } = cfg.steps;
-
-  // Head wins; removed items fall back to base.
-  const merged: CommitGraph = {
-    commit: head.commit,
-    files: head.files,
-    symbols: new Map([...base.symbols, ...head.symbols]),
-    out: new Map(),
-    in: new Map(),
-    unresolved: [],
-  };
-  for (const side of [base, head]) {
-    for (const [k, v] of side.out) merged.out.set(k, [...(merged.out.get(k) ?? []), ...v]);
-    for (const [k, v] of side.in) merged.in.set(k, [...(merged.in.get(k) ?? []), ...v]);
-  }
-
-  const sizeOf = (id: string): number => {
-    const changed = a.changedLines?.get(id);
-    if (changed) return Math.max(1, changed.length);
-    const inHead = head.symbols.get(id);
-    const s = inHead ?? base.symbols.get(id);
-    return s ? Math.max(1, ownLineCount(inHead ? head : base, s)) : 1;
-  };
-  const flowEdges = (id: string, dir: 'out' | 'in'): Edge[] => (merged[dir].get(id) ?? []).filter((e) => FLOW.has(e.kind));
-  const linked = (id: string, others: string[]): boolean => {
-    const set = new Set(others);
-    return flowEdges(id, 'out').some((e) => set.has(e.dst)) || flowEdges(id, 'in').some((e) => set.has(e.src));
-  };
-
-  const steps: ReviewStep[] = [];
-  const stepOfItem = new Map<string, string[]>(); // item id -> step ids holding it (earlier steps only, built as we go)
-
-  for (const group of a.groups) {
-    const ids = group.items.map((i) => i.id);
-    const total = ids.reduce((n, id) => n + sizeOf(id), 0);
-    const first = steps.length;
-    const push = (items: string[], lines: number, range?: Range): void => {
-      const step: ReviewStep = { id: `${group.id}.s${steps.length - first + 1}`, group: group.id, items, lines, dependsOn: [] };
-      if (range) step.range = range;
-      steps.push(step);
-    };
-
-    if (group.class === 'cosmetic' || group.mechanical || (total <= maxLines && ids.length <= maxItems)) {
-      push(ids, total);
-    } else {
-      let cur: string[] = [];
-      let curLines = 0;
-      const flush = (): void => {
-        if (cur.length > 0) push(cur, curLines);
-        cur = [];
-        curLines = 0;
-      };
-      for (const id of flowOrder(ids, merged, a.entries)) {
-        const size = sizeOf(id);
-        if (size > maxLines) {
-          flush();
-          const blocks = a.ranges.get(id);
-          const sym = head.symbols.get(id);
-          if (blocks && blocks.length > 0 && sym) {
-            const changed = a.changedLines?.get(id);
-            for (const chunk of chunkSymbol(sym, blocks, maxLines)) {
-              const own = changed?.filter((l) => l >= chunk.startLine && l <= chunk.endLine);
-              if (own && own.length === 0) continue; // nothing changed in this part
-              push([id], own ? own.length : chunk.endLine - chunk.startLine + 1, chunk);
-            }
-          } else {
-            push([id], size);
-          }
-          continue;
-        }
-        if (cur.length > 0) {
-          const overBudget = curLines + size > maxLines || cur.length + 1 > maxItems;
-          const half = curLines >= maxLines / 2 || cur.length >= maxItems / 2;
-          if (overBudget || (half && !linked(id, cur))) flush();
-        }
-        cur.push(id);
-        curLines += size;
-      }
-      flush();
-    }
-
-    for (let i = first; i < steps.length; i++) {
-      const step = steps[i];
-      const deps = new Set<string>();
-      for (const id of step.items) {
-        // Earlier steps holding an item linked to this one by calls/references, in either direction.
-        for (const [dir, end] of [['in', 'src'], ['out', 'dst']] as const) {
-          for (const e of flowEdges(id, dir)) {
-            for (const sid of stepOfItem.get(e[end]) ?? []) if (sid !== step.id) deps.add(sid);
-          }
-        }
-      }
-      step.dependsOn = [...deps].sort();
-      for (const id of step.items) stepOfItem.set(id, [...(stepOfItem.get(id) ?? []), step.id]);
-    }
-  }
-  return packSteps(steps, a.groups, cfg.steps, a.areaOf ?? new Map());
-}
-
-/**
- * Merge runs of consecutive small steps into one, so a repo of many tiny groups reads in digestible steps.
- * Steps merge when they come from the same kind of group, share a PR (the first layer of their items) and
- * an area, neither is a sub-step of a large symbol, and the result stays in budget. The merged step keeps
- * the first step's id; `dependsOn` is rebuilt from the union, mapped to the surviving ids.
- */
-function packSteps(
-  steps: ReviewStep[], groups: ChangeGroup[], budget: { maxLines: number; maxItems: number }, areaOf: Map<string, string>,
-): ReviewStep[] {
-  const itemById = new Map<string, ChangeItem>();
-  const groupById = new Map(groups.map((g) => [g.id, g]));
-  for (const g of groups) for (const it of g.items) if (!itemById.has(it.id)) itemById.set(it.id, it);
-  const dirOf = (p: string): string => `dir:${p.slice(0, Math.max(0, p.lastIndexOf('/')))}`;
-  /** The PR and area a step belongs to, or null unless all its items share one first layer and one area. */
-  const keyOf = (st: ReviewStep): { pr: number; area: string } | null => {
-    const items = st.items.map((id) => itemById.get(id));
-    if (items.some((i) => !i)) return null;
-    const areas = new Set(items.map((i) => areaOf.get(i!.path) ?? dirOf(i!.path)));
-    const prs = new Set(items.map((i) => i!.layers[0]));
-    const pr = [...prs][0];
-    return areas.size === 1 && prs.size === 1 && pr !== undefined ? { pr, area: [...areas][0]! } : null;
-  };
-  const packable = (st: ReviewStep): boolean => {
-    const g = groupById.get(st.group);
-    return !st.range && !!g && !g.mechanical && g.class !== 'cosmetic';
-  };
-
-  const out: ReviewStep[] = [];
-  const mergedInto = new Map<string, string>(); // dropped step id -> surviving id
-  let curKey: { pr: number; area: string } | null = null;
-  let curClass: string | null = null;
-  for (const st of steps) {
-    const prev = out[out.length - 1];
-    const key = packable(st) ? keyOf(st) : null;
-    if (
-      prev && key && curKey && key.pr === curKey.pr && key.area === curKey.area && curClass === groupById.get(st.group)!.class &&
-      prev.lines + st.lines <= budget.maxLines && prev.items.length + st.items.length <= budget.maxItems
-    ) {
-      prev.items = [...prev.items, ...st.items.filter((id) => !prev.items.includes(id))];
-      prev.lines += st.lines;
-      prev.dependsOn = [...new Set([...prev.dependsOn, ...st.dependsOn])];
-      mergedInto.set(st.id, prev.id);
-      continue;
-    }
-    out.push({ ...st });
-    curKey = key;
-    curClass = key ? groupById.get(st.group)!.class : null;
-  }
-  for (const st of out) {
-    const deps = new Set(st.dependsOn.map((d) => mergedInto.get(d) ?? d));
-    deps.delete(st.id);
-    st.dependsOn = [...deps].sort();
-  }
-  return out;
 }

@@ -62,7 +62,7 @@ test('read routes return their top-level keys', async () => {
   expect(Object.keys(node)).toEqual(expect.arrayContaining(['facts', 'descriptions', 'risks', 'testedBy', 'spec', 'groups', 'steps', 'questions']));
   expect((await json(`/api/node/${encodeURIComponent(GONE)}`)).at).toBe('base');
   const groups = await json('/api/groups');
-  expect(Object.keys(groups)).toEqual(['groups', 'steps']);
+  expect(Object.keys(groups)).toEqual(['groups', 'stories', 'steps']);
   for (const st of groups.steps) expect(st).toMatchObject({ at: expect.any(String), lit: expect.any(Array) });
   const root = await json('/api/screen');
   // The fixture has one file, so the one-card levels are skipped; the crumbs keep them.
@@ -226,4 +226,16 @@ test('node tone for files and areas matches what the canvas shows', async () => 
     expect((await json(`/api/node/${encodeURIComponent(n.id)}`)).tone).toBe(n.tone);
   }
   expect(session.analysis.areas.length).toBeGreaterThan(0);
+}, 60000);
+
+test('node blast radius lists unchanged callers of a changed function; search finds symbols and files', async () => {
+  const { json, get } = await setup();
+  const node = await json(`/api/node/${encodeURIComponent(KEEP)}`);
+  expect(node.blast).toEqual({ hits: [{ id: 'sym:m.py#caller:function', name: 'caller', path: 'm.py', depth: 1, via: KEEP, trust: 'certain' }], more: 0 });
+  expect((await json(`/api/node/${encodeURIComponent('sym:m.py#caller:function')}`)).blast).toEqual({ hits: [], more: 0 });
+  const r = await json('/api/search?q=kee');
+  expect(r.hits[0]).toMatchObject({ id: KEEP, kind: 'function', changed: true });
+  expect((await json('/api/search?q=m.py')).hits.map((h: { id: string }) => h.id)).toContain('file:m.py');
+  expect((await json('/api/search')).hits).toEqual([]);
+  expect((await get('/api/search?q=x', null)).status).toBe(401);
 }, 60000);

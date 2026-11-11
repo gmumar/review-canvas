@@ -14,7 +14,8 @@ import { riskSignals, type RiskSignal } from './risk.ts';
 import { entryPaths, findEntries, type EntryPoint } from './entries.ts';
 import { editSignatures, type GroupLayer } from './mechanical.ts';
 import { changeGroups, type ChangeGroup } from './groups.ts';
-import { changedLinesByItem, largeSymbolRanges, splitGroups, type ReviewStep } from './steps.ts';
+import { changedLinesByItem, largeSymbolRanges, type ReviewStep, type Story } from './steps.ts';
+import { buildStories } from './stories.ts';
 import { readingPath, type ReadingOrder, type ReadingStep } from './reading.ts';
 
 export interface StackAnalysis {
@@ -23,6 +24,8 @@ export interface StackAnalysis {
   changed: string[]; neighbours: Record<string, number>;
   groups: ChangeGroup[]; collapsed: string[];
   steps: ReviewStep[];
+  /** Review steps are told as stories, one per entry point; `steps[i].story` indexes this. */
+  stories: Story[];
   rewrites: Rewrite[];
   /** Entry points on a call path (up to `maxEntryPaths` per changed symbol) to a changed symbol. */
   entries: EntryPoint[];
@@ -75,7 +78,7 @@ export async function analyzeStack(
   const goneNos = await repo.removedLines(report.base.sha, headSha, touchedPaths);
   const changedLines = changedLinesByItem(head, groups, lineNos);
   const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
-  const steps = splitGroups({ groups, head, base, entries: entryIds, ranges, cfg, changedLines, areaOf: areaOf(areas) });
+  const { stories, steps } = buildStories({ groups, head, base, entries, ranges, cfg, changedLines });
 
   const changedOrNear = new Set([...changed, ...near.keys()]);
   const ev = testEvidence(head, cfg, undefined, new Set([...changedOrNear, ...allChanges.map(c => c.id)]));
@@ -109,7 +112,7 @@ export async function analyzeStack(
     report,
     areas, areaEdges: edgesOfAreas,
     changed, neighbours: Object.fromEntries(near),
-    groups, collapsed, steps,
+    groups, collapsed, steps, stories,
     rewrites: findRewrites(report.layers.map(l => ({ index: l.index, changes: l.changes.filter(c => live(c.path)) }))),
     entries: entries.filter(e => reportedEntries.has(e.id)),
     tests: {

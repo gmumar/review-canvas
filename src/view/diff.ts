@@ -17,8 +17,34 @@ async function slice(s: ReviewSession, g: CommitGraph, path: string, from: numbe
   return (await readLines(s, path, g))?.slice(from - 1, to) ?? [];
 }
 
-/** Base text against head text of one symbol. Added symbols are all `add`, removed ones are all `del` (read from base). */
+/** Base text against head text, line by line, numbering from `b` and `h`. */
+function lineDiff(baseLines: string[], headLines: string[], b: number, h: number): DiffLine[] {
+  const lines: DiffLine[] = [];
+  for (const part of diffArrays(baseLines, headLines)) {
+    for (const text of part.value) {
+      if (part.added) lines.push({ kind: 'add', head: h++, text });
+      else if (part.removed) lines.push({ kind: 'del', base: b++, text });
+      else lines.push({ kind: 'same', base: b++, head: h++, text });
+    }
+  }
+  return lines;
+}
+
+/** A whole file (`file:<path>`): base text against head text. Added files are all `add`, removed ones all `del`. */
+async function fileDiff(s: ReviewSession, id: string): Promise<SymbolDiff> {
+  const path = id.slice('file:'.length);
+  const head = await readLines(s, path, s.head);
+  const base = await readLines(s, path, s.base);
+  if (head === null && base === null) throw new Error(`not found: ${id}`);
+  const lines = lineDiff(base ?? [], head ?? [], 1, 1);
+  const squash = (xs: string[]): string => xs.map(x => x.replace(/\s+/g, '')).join('\n');
+  const formatOnly = head !== null && base !== null && lines.some(l => l.kind !== 'same') && squash(base) === squash(head);
+  return { id, path, lang: langOf(path), kind: 'file', lines, formatOnly };
+}
+
+/** Base text against head text of one symbol, or of a whole file for a `file:` id. Added symbols are all `add`, removed ones are all `del` (read from base). */
 export async function symbolDiff(s: ReviewSession, id: string): Promise<SymbolDiff> {
+  if (id.startsWith('file:')) return fileDiff(s, id);
   let change: SymbolChange | undefined;
   for (const l of s.analysis.report.layers) for (const c of l.changes) if (c.id === id || c.baseId === id) change = c;
   const head = s.head.symbols.get(id) ?? (change ? s.head.symbols.get(change.id) : undefined);
@@ -27,16 +53,7 @@ export async function symbolDiff(s: ReviewSession, id: string): Promise<SymbolDi
 
   const headLines = head ? await slice(s, s.head, head.path, head.startLine, head.endLine) : [];
   const baseLines = base ? await slice(s, s.base, base.path, base.startLine, base.endLine) : [];
-  const lines: DiffLine[] = [];
-  let b = base?.startLine ?? 1;
-  let h = head?.startLine ?? 1;
-  for (const part of diffArrays(baseLines, headLines)) {
-    for (const text of part.value) {
-      if (part.added) lines.push({ kind: 'add', head: h++, text });
-      else if (part.removed) lines.push({ kind: 'del', base: b++, text });
-      else lines.push({ kind: 'same', base: b++, head: h++, text });
-    }
-  }
+  const lines = lineDiff(baseLines, headLines, base?.startLine ?? 1, head?.startLine ?? 1);
   const squash = (xs: string[]): string => xs.map(x => x.replace(/\s+/g, '')).join('\n');
   const formatOnly = change?.kind === 'format-only'
     || (head !== undefined && base !== undefined && lines.some(l => l.kind !== 'same') && squash(baseLines) === squash(headLines));

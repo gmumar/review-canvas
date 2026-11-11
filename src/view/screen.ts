@@ -12,7 +12,6 @@ export const MAX_CARDS_ALL = 12;
 export type Scope = 'changes' | 'all';
 const MAX_UNCHANGED = 40;
 const MAX_STUBS = 6;
-const MAX_NEIGHBOURS = 6; // callers and callees on a focus screen, each
 const MAX_SIBLINGS = 12;
 
 export type CardKind = 'dir' | 'area' | 'files' | 'file' | 'symbol' | 'more';
@@ -43,8 +42,8 @@ export interface Part { stepId: string | null; n: string; title: string | null; 
 export interface FocusScreen {
   kind: 'focus'; at: string; crumbs: Crumb[]; headline: Headline; focus: Card & { parts: Part[] };
   callers: Card[]; callees: Card[]; siblings: Card[]; links: ScreenLink[];
-  /** How many more callers, callees and siblings exist beyond the capped lists. */
-  moreCallers: number; moreCallees: number; moreSiblings: number;
+  /** How many more siblings exist beyond the capped list. Callers and callees are never capped. */
+  moreSiblings: number;
 }
 export type Screen = CardsScreen | FocusScreen;
 
@@ -325,13 +324,15 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
     const pool = scope === 'all' ? ents : changed;
     let cards = pool;
     let unchanged = scope === 'all' ? [] : ents.filter((e) => !changedSet.has(e));
-    if (node.kind !== 'file' && node.kind !== 'files' && pool.length > cap) {
+    // Every subfolder is a card of its own; loose files only fold into one `N files` card past the cap.
+    if (node.kind !== 'file' && node.kind !== 'files') {
       const direct: Ent[] = [];
       const groups = new Map<string, Ent[]>();
       for (const e of pool) {
         const r = rel(e.path, baseDir) ?? e.path;
         const i = r.indexOf('/');
-        if (i < 0) direct.push(e);
+        // Areas are folders already: they only fold into a parent folder card past the cap.
+        if (i < 0 || (e.kind === 'area' && pool.length <= cap)) direct.push(e);
         else {
           const gp = baseDir === '' ? r.slice(0, i) : `${baseDir}/${r.slice(0, i)}`;
           (groups.get(gp) ?? groups.set(gp, []).get(gp)!).push(e);
@@ -340,7 +341,7 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
       // Loose files (not areas) collapse into one card once folders are cards too.
       // Not when an area sits at this very folder: `files:<dir>` would then list that area's files too.
       const areaHere = ents.some((e) => e.kind === 'area' && e.path === baseDir);
-      const loose = groups.size > 0 && !areaHere ? direct.filter((e) => e.kind === 'file') : [];
+      const loose = groups.size > 0 && !areaHere && pool.length > cap ? direct.filter((e) => e.kind === 'file') : [];
       const looseDir = baseDir === '' ? '.' : baseDir;
       const folders = [...groups].map(([gp]) =>
         ent(`dir:${gp}`, 'dir', `${basename(gp)}/`, gp, ents.flatMap((m) => m.paths).filter((q) => within(q, gp))));
@@ -632,8 +633,8 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
     };
     const allCallers = neighbours(g.in.get(id) ?? [], 'src');
     const allCallees = neighbours(g.out.get(id) ?? [], 'dst');
-    const callers = allCallers.slice(0, MAX_NEIGHBOURS);
-    const callees = allCallees.slice(0, MAX_NEIGHBOURS);
+    const callers = allCallers;
+    const callees = allCallees;
     // A neighbour already shown as a caller or callee is not repeated under "Also in <file>".
     const shownNeighbours = new Set([...callers, ...callees].map((e) => e.sym));
     const allSiblings = layout({ kind: 'file', path: self.paths[0]! }).ents.filter((e) => e.sym !== id && !shownNeighbours.has(e.sym))
@@ -668,7 +669,7 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
       kind: 'focus', at: id, crumbs: crumbs(node), headline: { title: titleOf(node), text },
       focus: { ...cardOf(self, d ?? {}), parts },
       callers: callers.map((e) => cardOf(e)), callees: callees.map((e) => cardOf(e)), siblings: siblings.map((e) => cardOf(e)),
-      moreCallers: allCallers.length - callers.length, moreCallees: allCallees.length - callees.length, moreSiblings: allSiblings.length - siblings.length,
+      moreSiblings: allSiblings.length - siblings.length,
       links: linksAmong([self, ...callers, ...callees, ...siblings], [g]),
     };
   }

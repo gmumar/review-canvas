@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escAction, shouldHandleKey } from '../../web/keys.ts';
+import { escAction, isSearchKey, moveSel, shouldHandleKey } from '../../web/keys.ts';
 import { clampWidth, DEFAULT_WIDTH } from '../../web/shell/drawer-width.ts';
 
 describe('shouldHandleKey', () => {
@@ -29,5 +29,21 @@ describe('clampWidth', () => {
     expect(clampWidth(5000)).toBe(900);
     expect(clampWidth(500.4)).toBe(500);
     expect(DEFAULT_WIDTH).toBe(420);
+  });
+});
+
+describe('isSearchKey / moveSel', () => {
+  const k = (key: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>> = {}) =>
+    ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
+  it('Cmd-K and Ctrl-K only', () => {
+    expect(isSearchKey(k('k', { metaKey: true }))).toBe(true);
+    expect(isSearchKey(k('K', { ctrlKey: true }))).toBe(true);
+    expect(isSearchKey(k('k'))).toBe(false);
+    expect(isSearchKey(k('k', { metaKey: true, shiftKey: true }))).toBe(false);
+  });
+  it('wraps at both ends', () => {
+    expect(moveSel(2, 1, 3)).toBe(0);
+    expect(moveSel(0, -1, 3)).toBe(2);
+    expect(moveSel(0, 1, 0)).toBe(-1);
   });
 });

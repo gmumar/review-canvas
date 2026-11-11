@@ -1,7 +1,7 @@
 import type { AnnotationKind, Annotation, Question } from '../src/annotations/store.ts';
 import type { ChangeGroup } from '../src/analysis/groups.ts';
 import type { ReadingStep } from '../src/analysis/reading.ts';
-import type { ReviewStep } from '../src/analysis/steps.ts';
+import type { ReviewStep, Story } from '../src/analysis/steps.ts';
 import type { RiskSignal } from '../src/analysis/risk.ts';
 import type { EntryPath } from '../src/analysis/entries.ts';
 import type { FlowDiff } from '../src/flow/compare.ts';
@@ -11,9 +11,12 @@ import type { SpecItem } from '../src/spec/parse.ts';
 import type { SpecLink } from '../src/spec/link.ts';
 import type { AiSpecLink, SpecStatus } from '../src/session/session.ts';
 import type { SymbolDiff } from '../src/view/diff.ts';
+import type { SearchHit } from '../src/view/search.ts';
+import type { BlastHit, BlastRadius } from '../src/analysis/blast.ts';
 import type { TreeNode, TreeLink } from '../src/view/tree.ts';
 import type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink } from '../src/view/screen.ts';
 export type { TreeNode, TreeLink };
+export type { SearchHit, BlastHit, BlastRadius };
 export type { Screen, CardsScreen, FocusScreen, Card, Crumb, ScreenLink, Annotation, AnnotationKind, Question, Trust, SymbolDiff, FlowDiff, EntryPath, Gap, RiskSignal };
 
 export type ReadingOrder = 'steps' | 'spec' | 'tests-first' | 'by-pr';
@@ -42,6 +45,8 @@ export interface NodeDto {
   groups: { key: string; id: string; title: string | null }[];
   steps: { key: string; id: string; title: string | null }[];
   questions: (Question & { answer: Annotation | null })[];
+  /** Unchanged callers (up to 3 hops back) a change here may break; empty unless the symbol changed. */
+  blast: BlastRadius;
 }
 export type SpecViewDto =
   | { items: SpecItem[]; links: (SpecLink | AiSpecLink)[]; status: Record<string, SpecStatus>; notInSpec: string[] }
@@ -49,7 +54,8 @@ export type SpecViewDto =
 export type GroupDto = ChangeGroup & { key: string; title: string | null; stale: boolean };
 /** `at`, `page` and `lit` say where the step is shown: the screen, its page and the items to light there. */
 export type StepDto = ReviewStep & { key: string; title: string | null; after: string | null; at: string; page: number; lit: string[] };
-export interface GroupsDto { groups: GroupDto[]; steps: StepDto[] }
+export type StoryDto = Story;
+export interface GroupsDto { groups: GroupDto[]; stories: StoryDto[]; steps: StepDto[] }
 export type ReadingStepDto = ReadingStep & { narration: Annotation | null };
 export interface ReadingDto { order: ReadingOrder; steps: ReadingStepDto[] }
 export type FlowPathDto = Omit<FlowPath, 'gaps'> & { gaps: (Gap & { key: string; filled: { to: string; annotationId: number } | null })[] };
@@ -110,6 +116,7 @@ export const getTree = (open: string[], keep: string[], layers: LayersParam = 's
   return api(`/api/tree${qs ? `?${qs}` : ''}`);
 };
 export const getNode = (id: string): Promise<NodeDto> => api(`/api/node/${enc(id)}`);
+export const getSearch = (q: string): Promise<{ q: string; hits: SearchHit[] }> => api(`/api/search?q=${enc(q)}`);
 export const getDiff = (id: string): Promise<SymbolDiff> => api(`/api/diff/${enc(id)}`);
 export const getSpec = (): Promise<SpecViewDto> => api('/api/spec');
 export const getGroups = (layers: LayersParam = 'stack', scope: Scope = 'changes'): Promise<GroupsDto> => {

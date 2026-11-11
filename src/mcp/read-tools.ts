@@ -29,7 +29,7 @@ export async function readLines(s: ReviewSession, path: string, g: CommitGraph =
 export function known(s: ReviewSession, id: string): boolean {
   return s.head.symbols.has(id)
     || s.base.symbols.has(id)
-    || (id.startsWith('file:') && s.head.files.some(f => f.path === id.slice(5)))
+    || (id.startsWith('file:') && [s.head, s.base].some(g => g.files.some(f => f.path === id.slice(5))))
     || s.analysis.areas.some(a => a.id === id)
     || s.analysis.report.layers.some(l => `layer:${l.index}` === id);
 }
@@ -74,7 +74,8 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
       for (const c of l.changes) changes[c.kind] = (changes[c.kind] ?? 0) + 1;
       return { index: l.index, branch: l.branch, pr: l.pr ? { number: l.pr.number, title: l.pr.title, url: l.pr.url } : null, changes };
     }),
-    steps: s.stepsView().map(st => ({ key: st.key, title: st.title, items: st.items.length, lines: st.lines })),
+    stories: s.analysis.stories.map(st => ({ index: st.index, title: st.title, entry: st.entry })),
+    steps: s.stepsView().map(st => ({ key: st.key, story: st.story ?? null, role: st.role ?? null, text: st.text ?? null, title: st.title, items: st.items.length, lines: st.lines })),
   }));
 
   tool('get_overview', 'Areas of the repo with descriptions, area-to-area edges and the changed-symbol count.', { limit: limitArg() }, ({ limit }) => {

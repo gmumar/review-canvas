@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from 'vitest';
 import { openRepo } from '../../src/git/repo.ts';
-import { defaultBase, detectStackFromAncestry, baseFor } from '../../src/stack/ancestry.ts';
+import { defaultBase, detectStackFromAncestry, baseFor, resolveRef } from '../../src/stack/ancestry.ts';
 import { makeRepo } from '../helpers/repo.ts';
 import { makeThreeLayerStack } from '../helpers/stack-fixture.ts';
 
@@ -76,5 +76,12 @@ test('defaultBase falls back to master', async () => {
     await r.write('a', '0'); await r.commit('base');
     await r.git('branch', '-m', 'main', 'master');
     expect(await defaultBase(await openRepo(r.dir))).toBe('master');
+  } finally { await r.cleanup(); }
+});
+
+test('a repo with no commits says so, not "branch not found"', async () => {
+  const r = await makeRepo();
+  try {
+    await expect(resolveRef(await openRepo(r.dir), 'main')).rejects.toThrow('main has no commits yet');
   } finally { await r.cleanup(); }
 });

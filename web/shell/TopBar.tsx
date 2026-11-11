@@ -1,8 +1,13 @@
 import { useEffect, useRef } from 'react';
 import type { LayersParam } from '../api.ts';
 import { dots } from '../steps/step-nav.ts';
+import { ReviewedMark } from '../steps/ReviewedMark.tsx';
 
-export interface StepBar { index: number; total: number; title: string | null }
+/**
+ * `story` names the flow being walked ("From handleSave"), or null when walking every flow. `nextFlow` names the flow
+ * the last step's button moves on to, or null.
+ */
+export interface StepBar { index: number; total: number; title: string | null; story: string | null; nextFlow: string | null; reviewed: boolean }
 export interface TopBarProps {
   crumbs: { id: string; label: string }[];
   onCrumb: (id: string) => void;
@@ -16,12 +21,19 @@ export interface TopBarProps {
   stepBar: StepBar | null;
   /** No changes to review: the branch opened to explore. The review controls are hidden. */
   explore?: string | null;
-  /** Number of review steps, shown on the start button. */
+  /** Number of review steps; none disables the start button. */
   steps: number;
+  /** Number of flows, shown on the start button. */
+  flows: number;
   onStart: () => void;
   onPrev: () => void;
   onNext: () => void;
   onExitSteps: () => void;
+  /** Open the flow picker. */
+  onPickFlow: () => void;
+  onNextFlow: () => void;
+  /** Toggle the reviewed mark of the flow being walked. */
+  onToggleReviewed: () => void;
 }
 
 const Chevron = ({ dir = 'right' }: { dir?: 'left' | 'right' }) => (
@@ -84,17 +96,21 @@ export function TopBar(p: TopBarProps) {
         ? <span className="explore-tag" title={`No changes to review: browsing ${p.explore} as it is`}>Exploring <strong>{p.explore}</strong> · no changes</span>
         : p.stepBar === null
         ? <button className="start" onClick={p.onStart} disabled={p.steps === 0}>
-            <span>Start review <span className="start-n">· {p.steps} {p.steps === 1 ? 'step' : 'steps'}</span></span>
+            <span>Start review <span className="start-n">· {p.flows} {p.flows === 1 ? 'flow' : 'flows'}</span></span>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M4 2.5v9l7.5-4.5z" /></svg>
           </button>
         : <div className="stepbar">
+            {p.stepBar.story !== null && <ReviewedMark reviewed={p.stepBar.reviewed} title={p.stepBar.story} onToggle={p.onToggleReviewed} />}
+            <button className="stepbar-story" title="Pick another flow" onClick={p.onPickFlow}>{p.stepBar.story ?? 'All flows'} <Chevron /></button>
             <span className="stepbar-n">Step <strong>{p.stepBar.index + 1} of {p.stepBar.total}</strong></span>
-            {p.stepBar.title !== null && <span className="stepbar-title">{p.stepBar.title}</span>}
+            {p.stepBar.title !== null && <span className="stepbar-title" title={p.stepBar.title}>{p.stepBar.title}</span>}
             <span className="dots" aria-hidden="true">
               {dots(p.stepBar).map((d, i) => <span key={i} className={`dot${d === 'done' ? ' done' : d === 'current' ? ' cur' : ''}`} />)}
             </span>
             <button className="sb-prev" aria-label="Previous step" onClick={p.onPrev} disabled={p.stepBar.index === 0}><Chevron dir="left" /></button>
-            <button className="sb-next" onClick={p.onNext} disabled={p.stepBar.index >= p.stepBar.total - 1}>Next step <Chevron /></button>
+            {p.stepBar.index >= p.stepBar.total - 1 && p.stepBar.nextFlow !== null
+              ? <button className="sb-next" title={p.stepBar.nextFlow} onClick={p.onNextFlow}>Next flow <Chevron /></button>
+              : <button className="sb-next" onClick={p.onNext} disabled={p.stepBar.index >= p.stepBar.total - 1}>Next step <Chevron /></button>}
             <button className="sb-exit" onClick={p.onExitSteps}>Exit</button>
           </div>}
     </header>

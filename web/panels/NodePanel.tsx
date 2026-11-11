@@ -21,10 +21,12 @@ export interface NodePanelProps {
   links?: Hop[];
   onJump?: (h: Hop) => void;
   onHoverHop?: (h: Hop | null) => void;
+  /** Light these ids on the canvas (the blast radius). */
+  onLight?: (ids: string[]) => void;
 }
 
 /** The detail drawer's content: description, risks, the diff, questions, and the ask input. */
-export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJump, onHoverHop }: NodePanelProps) {
+export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJump, onHoverHop, onLight }: NodePanelProps) {
   const [node, setNode] = useState<NodeDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -67,7 +69,7 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJum
   const f = node.facts;
   const where = f.path ? (f.startLine ? `${f.path}:${f.startLine}-${f.endLine ?? f.startLine}` : f.path) : node.id;
   const desc = node.descriptions[0];
-  const hasDiff = f.kind !== 'area' && f.kind !== 'file' && node.id.startsWith('sym:');
+  const hasDiff = node.id.startsWith('sym:') ? f.kind !== 'area' : node.id.startsWith('file:');
   return (
     <div className="np">
       <div className="np-scroll">
@@ -83,6 +85,25 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJum
         {node.risks.length > 0 && (
           <section><h3>Risks</h3>
             <div className="rc-chips">{node.risks.map((r, i) => <span key={i} className="rc-chip" title={r.detail}>{r.kind}</span>)}</div>
+          </section>
+        )}
+
+        {node.blast.hits.length > 0 && (
+          <section className="np-blast">
+            <h3>May break <span className="rc-meta">· {node.blast.hits.length + node.blast.more} unchanged {node.blast.hits.length + node.blast.more === 1 ? 'caller' : 'callers'}</span>
+              {onLight && <button className="rc-link np-blast-light" onClick={() => onLight([node.id, ...node.blast.hits.map((h) => h.id)])}>Light on canvas</button>}</h3>
+            <p className="rc-meta">Code the stack did not touch that uses this, up to 3 calls away. Check it still works with the change.</p>
+            <ul>{node.blast.hits.map((h) => {
+              const label = h.name;
+              return (
+                <li key={h.id}>
+                  {onJump ? <button className="rc-link" title={h.path} onClick={() => onJump({ id: h.id, label })} onMouseEnter={() => onHoverHop?.({ id: h.id, label })} onMouseLeave={() => onHoverHop?.(null)}>{label}</button> : label}
+                  {h.trust !== 'certain' && <span className="rc-chip np-maybe" title="Linked by name only (for example x.save()), so it may not really call this">maybe</span>}
+                  <span className="rc-meta"> · {h.path}{h.depth > 1 ? ` · ${h.depth} calls away` : ''}</span>
+                </li>
+              );
+            })}</ul>
+            {node.blast.more > 0 && <p className="rc-meta">+{node.blast.more} more</p>}
           </section>
         )}
 
