@@ -3,13 +3,14 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { AgentRunner } from '../agent/runner.ts';
 import { createMcpServer } from '../mcp/server.ts';
 import type { ReviewSession } from '../session/session.ts';
 import { authorized, BodyTooLargeError, readJson, sendJson } from './util.ts';
 
 export interface RunningServer { url: string; token: string; port: number; address: string; close(): Promise<void> }
 
-export interface RouteContext { session: ReviewSession; token: string; port: number; params: { rest?: string }; url: URL }
+export interface RouteContext { session: ReviewSession; token: string; port: number; agent: AgentRunner | null; params: { rest?: string }; url: URL }
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: RouteContext) => Promise<void> | void;
 
 interface Route { handler: RouteHandler; auth: boolean }
@@ -52,10 +53,11 @@ function lookup(local: Map<string, Route>, method: string, path: string): { rout
   return best === null ? null : { route: prefixes.get(best)!, rest: path.slice(best.length + 1) };
 }
 
-export async function startServer(s: ReviewSession, opts: { port?: number; token?: string } = {}): Promise<RunningServer> {
+export async function startServer(s: ReviewSession, opts: { port?: number; token?: string; makeAgent?: (info: { url: string; token: string }) => AgentRunner } = {}): Promise<RunningServer> {
   const token = opts.token ?? randomBytes(16).toString('hex');
   const transports = new Map<string, StreamableHTTPServerTransport>();
   let port = 0;
+  let agent: AgentRunner | null = null;
 
   const mcp = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!authorized(req, token)) return send(res, 401, { error: 'missing or invalid bearer token' });
@@ -96,11 +98,11 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
       const method = (req.method ?? 'GET').toUpperCase();
       const found = lookup(routes, method, url.pathname);
       if (!found) {
-        if (method === 'GET' && staticHandler) return void (await staticHandler(req, res, { session: s, token, port, params: {}, url }));
+        if (method === 'GET' && staticHandler) return void (await staticHandler(req, res, { session: s, token, port, agent, params: {}, url }));
         return send(res, 404, { error: 'not found' });
       }
       if (found.route.auth && !authorized(req, token)) return send(res, 401, { error: 'unauthorised' });
-      await found.route.handler(req, res, { session: s, token, port, params: found.rest === undefined ? {} : { rest: found.rest }, url });
+      await found.route.handler(req, res, { session: s, token, port, agent, params: found.rest === undefined ? {} : { rest: found.rest }, url });
     })().catch(err => {
       if (!res.headersSent) send(res, 500, { error: err instanceof Error ? err.message : String(err) });
       else res.end();
@@ -113,10 +115,13 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
   });
   const bound = http.address() as AddressInfo;
   port = bound.port;
+  const url = `http://127.0.0.1:${port}`;
+  agent = opts.makeAgent?.({ url, token }) ?? null;
 
   return {
-    url: `http://127.0.0.1:${port}`, token, port, address: bound.address,
+    url, token, port, address: bound.address,
     close: async () => {
+      await agent?.close().catch(() => {});
       for (const t of [...transports.values()]) await t.close().catch(() => {});
       transports.clear();
       http.closeAllConnections();

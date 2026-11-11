@@ -35,7 +35,23 @@ default browser. Use `--no-open` or `REVIEW_CANVAS_NO_OPEN=1` to skip that. Stop
 
 ## Connect an agent
 
-With `serve` running in the repo, add the MCP bridge to your client. For Claude Code:
+Open the Agent drawer in the page. Tick the jobs you want (each shows how many items are
+waiting) and press Run, or press Test to check that your agent starts. Asking a question
+also runs the agent. It never runs on its own otherwise. One run is one process, and a
+second request waits for the first.
+
+The command that starts your agent is saved per user, in `agent.json` in the review-canvas
+home (`REVIEW_CANVAS_HOME`, or `~/.cache/review-canvas`). A repo cannot change it. The default is:
+
+```
+claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas
+```
+
+It is split into arguments and run without a shell. These placeholders are filled in:
+`{prompt}`, `{mcp_config}` (a ready MCP config file), `{mcp_url}`, `{token}` and `{repo}`.
+If there is no `{prompt}`, the prompt is sent on stdin.
+
+You can still drive it by hand. With `serve` running, add the MCP bridge to your client:
 
 ```sh
 claude mcp add review-canvas -- review-canvas mcp --repo <dir>

@@ -22,13 +22,15 @@ import { readServerInfo, serverInfoPath, writeServerInfo } from '../server/info.
 import { registerApi } from '../server/api.ts';
 import { DEFAULT_DIST, registerStatic } from '../server/static.ts';
 import { registerQuestionRoute } from '../server/questions-route.ts';
+import { registerAgentRoutes } from '../server/agent-route.ts';
+import { AgentRunner } from '../agent/runner.ts';
 import { openerFor } from './opener.ts';
 import { bridgeStdio } from '../mcp/stdio-bridge.ts';
 import { access, rm } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /** The git toplevel of a directory: server.json lives next to the store, which is keyed on it. */
 const toplevel = async (dir: string): Promise<string> => (await openRepo(resolve(dir))).dir;
@@ -263,10 +265,15 @@ program
     let server;
     try {
       registerQuestionRoute();
+      registerAgentRoutes();
       registerApi();
       await ensureWebBuilt();
       registerStatic();
-      server = await startServer(session, { port });
+      const configDir = dirname(await serverInfoPath(repoDir));
+      server = await startServer(session, {
+        port,
+        makeAgent: ({ url, token }) => new AgentRunner({ session, repoDir, url, token, configDir, autoAnswer: true }),
+      });
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
       console.log(`review-canvas serving ${server.url}`);
       console.log(`MCP: ${server.url}/mcp  token: ${server.token}`);

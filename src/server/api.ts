@@ -23,7 +23,7 @@ const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
 const MAX_EXPAND = 50;
 const MAX_SELECT = 200;
 const MAX_QUERY = 200;
-const EVENTS = ['annotation', 'question', 'selection'] as const;
+const EVENTS = ['annotation', 'question', 'selection', 'agent'] as const;
 
 class HttpError extends Error {
   status: number;
