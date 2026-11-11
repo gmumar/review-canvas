@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { RichText } from '../text/RichText.tsx';
 import { getNode, postQuestion, type NodeDto } from '../api.ts';
 import { subscribe } from '../events.ts';
 import { DiffView } from './DiffView.tsx';
@@ -131,7 +132,7 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJum
             {node.questions.map((q) => (
               <div key={q.id} className="rc-question">
                 <div>Q: {q.text}</div>
-                {q.answer ? <div className="np-answer"><AiBadge /><span>{q.answer.text}</span></div> : <div className="rc-missing">awaiting answer</div>}
+                {q.answer ? <div className="np-answer"><AiBadge /><RichText text={q.answer.text} /></div> : <div className="rc-missing">awaiting answer</div>}
               </div>
             ))}
           </section>

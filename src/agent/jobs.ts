@@ -1,6 +1,6 @@
 import type { ReviewSession } from '../session/session.ts';
 import { listPending } from '../session/pending.ts';
-import { DESCRIBE_TEXT, GAP_TEXT, GROUP_NAMES_TEXT, RULES, SPEC_LINK_TEXT, STEP_TITLES_TEXT } from '../mcp/prompts.ts';
+import { ANSWER_STYLE, DESCRIBE_TEXT, GAP_TEXT, GROUP_NAMES_TEXT, RULES, SPEC_LINK_TEXT, STEP_TITLES_TEXT } from '../mcp/prompts.ts';
 
 export type JobKind = 'describe' | 'titles' | 'spec' | 'gaps' | 'questions';
 export const JOB_KINDS: readonly JobKind[] = ['describe', 'titles', 'spec', 'gaps', 'questions'];
@@ -23,7 +23,7 @@ const JOB_TEXT: Record<JobKind, string> = {
   titles: `${STEP_TITLES_TEXT}\n${GROUP_NAMES_TEXT}`,
   spec: SPEC_LINK_TEXT,
   gaps: `For each gap in list_pending.gaps: ${GAP_TEXT}`,
-  questions: 'Answer the reviewer\'s questions. list_pending.questions gives each one\'s id, target and text. For each: get_node and get_source on its target, then answer_question with its id.',
+  questions: 'Answer the reviewer\'s questions. list_pending.questions gives each one\'s id, target and text. For each: get_node and get_source on its target, then answer_question with its id. ' + ANSWER_STYLE,
 };
 
 export function listJobs(s: ReviewSession): JobInfo[] {
@@ -41,7 +41,7 @@ export function listJobs(s: ReviewSession): JobInfo[] {
 export function buildPrompt(req: RunRequest): string {
   if ('test' in req) return 'Call get_stack and reply with one line: the stack\'s head commit. Do nothing else.';
   if ('questions' in req) {
-    return `Answer the reviewer's questions with ids ${req.questions.join(', ')}. list_pending.questions gives each one's target and text. For each: get_node and get_source on its target, then answer_question with its id.`;
+    return `Answer the reviewer's questions with ids ${req.questions.join(', ')}. list_pending.questions gives each one's target and text. For each: get_node and get_source on its target, then answer_question with its id. ${ANSWER_STYLE}`;
   }
   const wanted = new Set(req.jobs);
   const parts = JOB_KINDS.filter(k => wanted.has(k)).map(k => JOB_TEXT[k]);

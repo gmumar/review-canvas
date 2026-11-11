@@ -3,6 +3,7 @@ import * as z from 'zod';
 import type { WriteRequest } from '../grounding/validate.ts';
 import type { ReviewSession } from '../session/session.ts';
 import { errorResult, jsonResult, type ToolResult } from './format.ts';
+import { ANSWER_STYLE } from './prompts.ts';
 
 const citation = z.object({
   node: z.string().optional().describe('a node id such as sym:... or file:...'),
@@ -49,7 +50,7 @@ export function registerWriteTools(server: McpServer, s: ReviewSession): void {
     kind: 'gap-link', target: gap, text: evidence, citations: c, link: { from: gap, to }, data: { to },
   }));
 
-  write('answer_question', "Answer one of the reviewer's questions (numbers from list_pending.questions).", {
+  write('answer_question', `Answer one of the reviewer's questions (numbers from list_pending.questions). ${ANSWER_STYLE}`, {
     question: z.number().int().positive(), text: bounded(1), citations,
   }, ({ question, text, citations: c }) => ({ kind: 'answer', target: `question:${question}`, text, citations: c }));
 

@@ -73,3 +73,10 @@ test('sameRequest ignores order and compares kinds', () => {
   expect(sameRequest({ test: true }, { test: true })).toBe(true);
   expect(sameRequest({ test: true }, { jobs: ['spec'] })).toBe(false);
 });
+
+test('question prompts carry the answer style', async () => {
+  const { ANSWER_STYLE } = await import('../../src/mcp/prompts.ts');
+  expect(buildPrompt({ questions: [1] })).toContain(ANSWER_STYLE);
+  expect(buildPrompt({ jobs: ['questions'] })).toContain(ANSWER_STYLE);
+  expect(buildPrompt({ jobs: ['gaps'] })).not.toContain(ANSWER_STYLE);
+});

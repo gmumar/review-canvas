@@ -1,5 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
+/** How an answer to a reviewer's question should be shaped; the canvas renders paragraphs, `- ` lists, `code` and **bold**. */
+export const ANSWER_STYLE = 'Shape each answer: first a one-sentence direct answer; then, only if needed, a blank line and 2-5 short `- ` bullets (why it matters, edge cases, callers). Backtick every code name. Stay under 120 words.';
+
 export const RULES = 'Cite every node you mention; backtick code names; never guess. If a write is rejected, read the reason and retry.';
 
 /** Per-job instruction text, shared by the MCP prompts and the agent runner (src/agent/jobs.ts). */
@@ -39,6 +42,7 @@ export function registerPrompts(server: McpServer): void {
     'Answer my review questions. Call list_pending and read its questions list: each has an id, a target and the question text. For each question:',
     '1. get_node and get_source for its target.',
     '2. answer_question with the question id.',
+    ANSWER_STYLE,
     RULES,
   ].join('\n')));
 }
