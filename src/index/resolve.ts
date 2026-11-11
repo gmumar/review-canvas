@@ -11,7 +11,17 @@ export interface ResolveInput {
 const MAX_CANDIDATES = 3;
 const RANK: Record<Trust, number> = { ai: 0, likely: 1, certain: 2 };
 
-function family(lang: LanguageId): string {
+/** Receivers that mean "this object": a member call on them is looked up like a plain call. */
+export const SELF_RECEIVERS: ReadonlySet<string> = new Set(['self', 'this', 'cls', 'super']);
+
+/** The module name a file is imported as: its base name, or its folder's for `__init__.py`, `index.*` and `mod.rs`. */
+function moduleName(path: string): string {
+  const parts = path.split('/');
+  const base = parts[parts.length - 1]!.replace(/\.[^.]*$/, '');
+  return (base === '__init__' || base === 'index' || base === 'mod') && parts.length > 1 ? parts[parts.length - 2]! : base;
+}
+
+export function family(lang: LanguageId): string {
   return lang === 'javascript' || lang === 'typescript' || lang === 'tsx' ? 'js' : lang;
 }
 
@@ -107,6 +117,16 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
       const src = ref.enclosing === null ? fid : (ids[ref.enclosing] ?? fid);
       const kind: EdgeKind = ref.kind === 'call' ? 'calls' : 'references';
       const cands = names?.get(ref.name) ?? [];
+      const receiver = ref.member ? (ref.receiver ?? '?') : null;
+      if (receiver !== null && !SELF_RECEIVERS.has(receiver.split('.')[0]!)) {
+        // `services.job_status()`: when the receiver names an imported module, look only there.
+        const mod = receiver.slice(receiver.lastIndexOf('.') + 1);
+        const inModule = cands.filter((c) => importedFiles.has(c.path) && moduleName(c.path) === mod);
+        if (inModule.length >= 1) {
+          for (const c of inModule.slice(0, MAX_CANDIDATES)) add(src, c.id, kind, 'likely', 'rule');
+          continue;
+        }
+      }
       const same = cands.filter((c) => c.path === f.path);
       if (same.length === 1) {
         if (ref.member) add(src, same[0]!.id, kind, 'likely', 'rule');
@@ -126,7 +146,7 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
         add(src, cands[0]!.id, kind, 'likely', 'rule');
         continue;
       }
-      unresolved.push({ src, name: ref.name, kind: ref.kind, path: f.path, line: ref.line });
+      unresolved.push({ src, name: ref.name, kind: ref.kind, path: f.path, line: ref.line, member: ref.member, receiver });
     }
   }
 

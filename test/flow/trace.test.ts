@@ -97,6 +97,24 @@ describe('gap noise', () => {
     expect(dup.gaps).toHaveLength(2);
   });
 
+  it('ignores names defined only in another language and member calls on values unless a method of that name exists', async () => {
+    const fx = await makeRepo();
+    const tmp = mkdtempSync(join(tmpdir(), 'rc-store-'));
+    const store = openStore(join(tmp, 'g.sqlite'));
+    cleanups.push(() => fx.cleanup(), () => store.close(), () => rmSync(tmp, { recursive: true, force: true }));
+    await fx.write('m.py', 'import os\n\ndef run(d, repo):\n    d.get(1)\n    os.environ.get("A")\n    repo.save()\n    self.helper()\n');
+    await fx.write('client.ts', 'export function get() {}\n');
+    await fx.write('r1.py', 'class A:\n    def save(self):\n        pass\n');
+    await fx.write('r2.py', 'class B:\n    def save(self):\n        pass\n');
+    await fx.write('h1.py', 'def helper():\n    pass\n');
+    await fx.write('h2.py', 'def helper():\n    pass\n');
+    const sha = await fx.commit('c');
+    const repo = await openRepo(fx.dir);
+    const g = loadGraph(store, (await indexCommit(repo, store, sha)).commit);
+    const p = traceFlow(g, 'sym:m.py#run:function', 'forward', 5);
+    expect(p.gaps.map((x) => [x.name, x.line])).toEqual([['save', 6], ['helper', 7]]);
+  });
+
   it('greps all literals in one call, at most 20 distinct', async () => {
     const fx = await makeRepo();
     const tmp = mkdtempSync(join(tmpdir(), 'rc-store-'));

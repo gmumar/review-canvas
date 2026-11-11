@@ -110,6 +110,23 @@ test('marks member calls', async () => {
   }
 });
 
+test('records the receiver of member calls', async () => {
+  const cases: [LanguageId, string, [string, string | undefined][]][] = [
+    ['python', 'f()\nservices.job_status(1)\nos.environ.get("A")\nself.save()\nmake().run()\n',
+      [['f', undefined], ['job_status', 'services'], ['get', 'os.environ'], ['save', 'self'], ['make', undefined], ['run', '?']]],
+    ['typescript', 'f(); api.get(1); this.save(); a?.b.c();', [['f', undefined], ['get', 'api'], ['save', 'this'], ['c', 'a.b']]],
+  ];
+  for (const [lang, src, want] of cases) {
+    const f = extractFile(await loadLanguage(lang), src);
+    expect(f.refs.filter((r) => r.kind === 'call').map((r) => [r.name, r.receiver]), lang).toEqual(want);
+  }
+});
+
+test('python from-imports also import each named module', async () => {
+  const f = extractFile(await loadLanguage('python'), 'from . import services, util as u\nfrom ..pkg import mod\nfrom a.b import c\n');
+  expect(f.imports.map((i) => i.source)).toEqual(expect.arrayContaining(['.services', '.util', '..pkg.mod', 'a.b.c']));
+});
+
 test('registered entries', async () => {
   const entries = async (id: LanguageId, src: string) =>
     extractFile(await loadLanguage(id), src).entries.map((e) => ({ name: e.name, kind: e.kind }));

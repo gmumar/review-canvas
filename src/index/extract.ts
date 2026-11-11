@@ -17,6 +17,13 @@ interface Def {
 const NO_BLOCKS = new Set<string>(['class', 'interface', 'module']);
 
 const MEMBER_PREV = new Set(['.', '?.', 'optional_chain', '->', '::']);
+const DOTTED = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
+
+/** The dotted name a member ref is read from: the node before the `.` (or `?.`, `->`, `::`), with `?.` read as `.`. */
+function receiverOf(name: Parser.SyntaxNode): string {
+  const text = name.previousSibling?.previousSibling?.text.replace(/\?\./g, '.') ?? '';
+  return DOTTED.test(text) ? text : '?';
+}
 
 const sha1 = (s: string): string => createHash('sha1').update(s).digest('hex');
 const posKey = (n: Parser.SyntaxNode): string =>
@@ -56,7 +63,7 @@ function collectDefs(matches: Parser.QueryMatch[]): Map<string, Def> {
 function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
   const tagMatches = lang.tags.matches(root);
   const defsByKey = collectDefs(tagMatches);
-  const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number; member: boolean }>();
+  const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number; member: boolean; receiver?: string }>();
 
   for (const m of tagMatches) {
     const nameCap = m.captures.find((c) => c.name === 'name');
@@ -67,12 +74,15 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
         if (!REF_KINDS.has(k)) continue;
         const line = nameCap.node.startPosition.row + 1;
         const key = `${k}|${posKey(nameCap.node)}`;
-        if (!rawRefs.has(key)) rawRefs.set(key, {
+        if (rawRefs.has(key)) continue;
+        const member = MEMBER_PREV.has(nameCap.node.previousSibling?.type ?? '');
+        rawRefs.set(key, {
           name: nameCap.node.text,
           kind: k as RefFact['kind'],
           node: c.node,
           line,
-          member: MEMBER_PREV.has(nameCap.node.previousSibling?.type ?? ''),
+          member,
+          ...(member ? { receiver: receiverOf(nameCap.node) } : {}),
         });
       }
     }
@@ -127,14 +137,24 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
       const d = defs[i].node;
       if (d.startIndex <= r.node.startIndex && r.node.endIndex <= d.endIndex) enclosing = i;
     }
-    refs.push({ name: r.name, kind: r.kind, line: r.line, enclosing, member: r.member });
+    refs.push({ name: r.name, kind: r.kind, line: r.line, enclosing, member: r.member, ...(r.receiver === undefined ? {} : { receiver: r.receiver }) });
   }
 
   const imports: ImportFact[] = [];
   if (lang.imports) {
     const seenImports = new Set<string>();
     for (const m of lang.imports.matches(root)) {
+      // `from <module> import <name>`: the name may be a module too, so `<module>.<name>` is imported as well.
+      const from = m.captures.find((c) => c.name === 'import.from');
       for (const c of m.captures) {
+        if (from && c.name === 'import.name') {
+          const key = `name|${posKey(c.node)}`;
+          if (seenImports.has(key)) continue;
+          seenImports.add(key);
+          const base = from.node.text;
+          imports.push({ source: `${base}${base.endsWith('.') ? '' : '.'}${c.node.text}`, line: c.node.startPosition.row + 1 });
+          continue;
+        }
         if (c.name !== 'import.source') continue;
         const key = posKey(c.node);
         if (seenImports.has(key)) continue;

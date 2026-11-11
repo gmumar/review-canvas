@@ -49,7 +49,7 @@ describe('store', () => {
     expect(store.getCommitFiles('c1')).toEqual(files);
 
     const edge: Edge = { src: 'file:a.ts', dst: 'sym:a.ts#f:function', kind: 'calls', trust: 'certain', source: 'ast' };
-    const unres: UnresolvedRef = { src: 'sym:a.ts#f:function', name: 'g', kind: 'call', path: 'a.ts', line: 2 };
+    const unres: UnresolvedRef = { src: 'sym:a.ts#f:function', name: 'g', kind: 'call', path: 'a.ts', line: 2, member: true, receiver: 'x.y' };
     store.replaceGraph('c1', [edge], [unres]);
     expect(store.getEdges('c1', { kind: 'calls' })).toEqual([edge]);
     expect(store.getEdges('c1', { kind: 'imports' })).toEqual([]);

@@ -37,7 +37,7 @@ test('ambiguous same-file calls are likely', async () => {
 
 test('unknown call is unresolved', async () => {
   const r = resolveGraph([await mk('m.py', 'def a():\n    missing()\n')]);
-  expect(r.unresolved).toEqual([{ src: 'sym:m.py#a:function', name: 'missing', kind: 'call', path: 'm.py', line: 2 }]);
+  expect(r.unresolved).toEqual([{ src: 'sym:m.py#a:function', name: 'missing', kind: 'call', path: 'm.py', line: 2, member: false, receiver: null }]);
 });
 
 test('whole-commit unique match is likely', async () => {
@@ -78,4 +78,22 @@ test('member call to a same-file symbol is likely', async () => {
 test('same-file plain call stays certain', async () => {
   const r = resolveGraph([await mk('m.ts', 'function a(){ b() }\nfunction b(){}\n')]);
   expect(r.edges).toContainEqual({ src: 'sym:m.ts#a:function', dst: 'sym:m.ts#b:function', kind: 'calls', trust: 'certain', source: 'ast' });
+});
+
+test('a call on an imported module resolves in that module, not a same-named local function', async () => {
+  const r = resolveGraph([
+    await mk('api/mcp_app.py', 'from . import services\n\ndef create_comparison():\n    services.create_comparison(1)\n\ndef job_status():\n    services.job_status(1)\n'),
+    await mk('api/services.py', 'def create_comparison(x):\n    pass\n\ndef job_status(x):\n    pass\n'),
+    await mk('api/cloud_app.py', 'def job_status():\n    pass\n'),
+  ]);
+  const calls = r.edges.filter((e) => e.kind === 'calls');
+  expect(calls).toContainEqual({ src: 'sym:api/mcp_app.py#create_comparison:function', dst: 'sym:api/services.py#create_comparison:function', kind: 'calls', trust: 'likely', source: 'rule' });
+  expect(calls).toContainEqual({ src: 'sym:api/mcp_app.py#job_status:function', dst: 'sym:api/services.py#job_status:function', kind: 'calls', trust: 'likely', source: 'rule' });
+  expect(calls.some((e) => e.dst === 'sym:api/cloud_app.py#job_status:function')).toBe(false);
+  expect(r.unresolved).toEqual([]);
+});
+
+test('unresolved member calls keep their receiver', async () => {
+  const r = resolveGraph([await mk('m.py', 'def f(d):\n    d.get(1)\n')]);
+  expect(r.unresolved).toEqual([{ src: 'sym:m.py#f:function', name: 'get', kind: 'call', path: 'm.py', line: 2, member: true, receiver: 'd' }]);
 });

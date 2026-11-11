@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS edges (
 CREATE INDEX IF NOT EXISTS edges_src ON edges (commit_sha, src);
 CREATE INDEX IF NOT EXISTS edges_dst ON edges (commit_sha, dst);
 CREATE TABLE IF NOT EXISTS unresolved (
-  commit_sha TEXT NOT NULL, src TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL
+  commit_sha TEXT NOT NULL, src TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL,
+  member INTEGER NOT NULL, receiver TEXT
 );
 CREATE INDEX IF NOT EXISTS unresolved_commit ON unresolved (commit_sha);
 CREATE TABLE IF NOT EXISTS pr_cache (head_ref TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
@@ -155,8 +156,8 @@ export function openStore(dbPath: string, opts?: { indexVersion?: number }): Sto
         db.prepare('DELETE FROM unresolved WHERE commit_sha = ?').run(commit);
         const insE = db.prepare('INSERT INTO edges (commit_sha, src, dst, kind, trust, source) VALUES (?, ?, ?, ?, ?, ?)');
         for (const e of edges) insE.run(commit, e.src, e.dst, e.kind, e.trust, e.source);
-        const insU = db.prepare('INSERT INTO unresolved (commit_sha, src, name, kind, path, line) VALUES (?, ?, ?, ?, ?, ?)');
-        for (const u of unresolved) insU.run(commit, u.src, u.name, u.kind, u.path, u.line);
+        const insU = db.prepare('INSERT INTO unresolved (commit_sha, src, name, kind, path, line, member, receiver) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        for (const u of unresolved) insU.run(commit, u.src, u.name, u.kind, u.path, u.line, u.member ? 1 : 0, u.receiver);
       });
     },
     getEdges(commit, filter) {
@@ -169,8 +170,9 @@ export function openStore(dbPath: string, opts?: { indexVersion?: number }): Sto
         .all(...params) as unknown as Edge[];
     },
     getUnresolved(commit) {
-      return db.prepare('SELECT src, name, kind, path, line FROM unresolved WHERE commit_sha = ? ORDER BY rowid')
-        .all(commit) as unknown as UnresolvedRef[];
+      const rows = db.prepare('SELECT src, name, kind, path, line, member, receiver FROM unresolved WHERE commit_sha = ? ORDER BY rowid')
+        .all(commit) as unknown as (Omit<UnresolvedRef, 'member'> & { member: number })[];
+      return rows.map((r) => ({ ...r, member: r.member === 1 }));
     },
     putPrCache(prs) {
       tx(() => {

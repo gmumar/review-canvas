@@ -1,6 +1,7 @@
 import type { CommitGraph } from '../graph/load.ts';
 import type { Trust } from '../graph/types.ts';
 import type { Repo } from '../git/repo.ts';
+import { family, SELF_RECEIVERS } from '../index/resolve.ts';
 
 export interface TraceEdge { src: string; dst: string; trust: Trust }
 export interface Clue { literal: string; hits: { path: string; line: number }[] }
@@ -36,13 +37,25 @@ export function traceFlow(g: CommitGraph, start: string, direction: 'forward' | 
 
   const gaps: Gap[] = [];
   if (direction === 'forward') {
-    // Only a name that is defined in this commit but could not be pinned to one definition is a lost thread;
-    // calls into builtins and libraries are not.
+    // Only a name that is defined in this commit, in the same language, but could not be pinned to one definition
+    // is a lost thread; calls into builtins and libraries are not. A member call on a value (`resp.get()`) is a lost
+    // thread only when that language defines a method of that name: otherwise it is a library or builtin method.
+    const famOf = new Map(g.files.map((f) => [f.path, f.lang === null ? null : family(f.lang)]));
     const defined = new Set<string>();
-    for (const s of g.symbols.values()) defined.add(s.name);
+    const methods = new Set<string>();
+    for (const s of g.symbols.values()) {
+      const fam = famOf.get(s.path);
+      if (fam == null) continue;
+      defined.add(`${fam}\0${s.name}`);
+      if (s.kind === 'method' || (s.kind === 'function' && s.qualifiedName.includes('.'))) methods.add(`${fam}\0${s.name}`);
+    }
     const seenGaps = new Set<string>();
     for (const u of g.unresolved) {
-      if (u.kind !== 'call' || !seen.has(u.src) || !defined.has(u.name)) continue;
+      if (u.kind !== 'call' || !seen.has(u.src)) continue;
+      const name = `${famOf.get(u.path) ?? ''}\0${u.name}`;
+      if (!defined.has(name)) continue;
+      const onValue = u.member && !SELF_RECEIVERS.has((u.receiver ?? '?').split('.')[0]!);
+      if (onValue && !methods.has(name)) continue;
       const key = `${u.src}\0${u.name}\0${u.line}`;
       if (seenGaps.has(key)) continue;
       seenGaps.add(key);
