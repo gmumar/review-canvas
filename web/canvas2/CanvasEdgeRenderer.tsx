@@ -176,7 +176,7 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         if (group.length === 0) return;
         ctx.save();
         ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lineWidth; ctx.globalAlpha = opacity;
-        const stubs = group.map((h) => ({ ...hiddenStub(h.route, h.at, HIDDEN_STUB_STYLE.gap), arrowIn: h.arrowIn }));
+        const stubs = group.map((h) => ({ ...hiddenStub(h.route, h.at, HIDDEN_STUB_STYLE.length), arrowIn: h.arrowIn }));
         ctx.beginPath();
         for (const s of stubs) {
           drawRoutePath(ctx, s.path);
