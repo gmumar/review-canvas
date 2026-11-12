@@ -5,7 +5,7 @@ import type { TreeDto, TreeLink, TreeNode } from '../api.ts';
  * something the current step or trace is about. `hiddenLinks`: how many links of a visible box lead to hidden boxes.
  */
 export type ShownNode = TreeNode & { hidden?: 'collapsed' | 'kept'; hiddenLinks?: number; inHidden?: boolean };
-/** `toHidden`: a link that stays only because its hidden end holds the current step or trace; drawn faint and dotted. */
+/** `toHidden`: a link that stays only because its hidden end holds the current step or trace; drawn very faint. */
 export type ShownLink = TreeLink & { toHidden?: boolean };
 export interface ShownTree { nodes: ShownNode[]; links: ShownLink[] }
 

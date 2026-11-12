@@ -109,3 +109,9 @@ export function findHitEdge(items: BoundedRoute[], px: number, py: number, thres
   }
   return null;
 }
+
+/**
+ * Links to a hidden card kept open for a step or trace: plain, thin and very faint. Never dashed: these can be hundreds
+ * of long routes redrawn every frame while a trace animates, and dashed strokes are far slower to draw.
+ */
+export const HIDDEN_LINK_STYLE: { width: number; opacity: number; dash?: number[] } = { width: 1, opacity: 0.12 };

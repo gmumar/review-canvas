@@ -2,7 +2,7 @@ import { memo, useEffect, useRef } from 'react';
 import { useStoreApi } from '@xyflow/react';
 import type { Pt } from './tree-layout.ts';
 import type { TreeLink } from '../api.ts';
-import { drawArrowhead, drawRoutePath, type BoundedRoute } from './edge-canvas.ts';
+import { drawArrowhead, drawRoutePath, HIDDEN_LINK_STYLE, type BoundedRoute } from './edge-canvas.ts';
 
 export interface CanvasLinkItem extends BoundedRoute {
   link: TreeLink;
@@ -10,7 +10,7 @@ export interface CanvasLinkItem extends BoundedRoute {
   inPage: boolean;
   /** Lit by the pointer (a hovered box, edge, or call in the drawer): drawn as a moving dashed line. */
   pointer?: boolean;
-  /** Leads to a hidden card kept open for the current step or trace: drawn faint and dotted. */
+  /** Leads to a hidden card kept open for the current step or trace: drawn very faint (see HIDDEN_LINK_STYLE). */
   toHidden?: boolean;
 }
 
@@ -168,7 +168,7 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         ctx.restore();
       };
 
-      strokeBatch(hiddenRoutes, FAINT_COLOR, 1, 0.2, [1.5, 4]);
+      strokeBatch(hiddenRoutes, FAINT_COLOR, HIDDEN_LINK_STYLE.width, HIDDEN_LINK_STYLE.opacity, HIDDEN_LINK_STYLE.dash);
       strokeBatch(faintSolid, FAINT_COLOR, 1.25, 0.35);
       strokeBatch(faintAi, FAINT_COLOR, 1.25, 0.35, [6, 5]);
       strokeBatch(inPageRoutes, IN_PAGE_COLOR, 1, 1);

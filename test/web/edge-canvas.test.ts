@@ -89,3 +89,9 @@ describe('drawRoutePath and drawArrowhead', () => {
     expect(ops[ops.length - 1]).toBe('Z');
   });
 });
+
+it('links to hidden cards are drawn plain and fainter than ordinary links, never dashed (dashes are slow to redraw every frame)', async () => {
+  const { HIDDEN_LINK_STYLE } = await import('../../web/canvas2/edge-canvas.ts');
+  expect(HIDDEN_LINK_STYLE.dash).toBeUndefined();
+  expect(HIDDEN_LINK_STYLE.opacity).toBeLessThan(0.35);
+});
