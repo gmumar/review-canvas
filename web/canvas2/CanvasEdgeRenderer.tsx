@@ -10,7 +10,7 @@ export interface CanvasLinkItem extends BoundedRoute {
   inPage: boolean;
   /** Lit by the pointer (a hovered box, edge, or call in the drawer): drawn as a moving dashed line. */
   pointer?: boolean;
-  /** Which end of the route is at a hidden card: only a stub from the other end is drawn, ending in a break and "hidden"
+  /** Which end of the route is at a hidden card: only a stub from the other end is drawn, ending in a `//` break
    *  (HIDDEN_STUB_STYLE). `arrowIn`: the link points at the visible end, so the stub gets an arrowhead there. */
   hiddenAt?: 'start' | 'end';
   arrowIn?: boolean;
@@ -31,7 +31,6 @@ const BRIGHT_COLOR = '#A7AFCC';
 const HOVER_COLOR = '#ECEEF3';
 const FLOW_COLOR = '#93A2FF';
 const IN_PAGE_COLOR = '#485069';
-const STUB_COLOR = '#8A92B0';
 
 function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: CanvasEdgeRendererProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -107,7 +106,7 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
       const maxY = (-ty + height) / zoom + 50;
 
       // Group routes by visual style for single-pass GPU batch drawing
-      const hiddenStubs: { route: Pt[]; at: 'start' | 'end'; arrowIn: boolean }[] = [];
+      const hiddenStubs: { route: Pt[]; at: 'start' | 'end'; arrowIn: boolean; bright: boolean }[] = [];
       const faintSolid: Pt[][] = [];
       const faintAi: Pt[][] = [];
       const brightSolid: Pt[][] = [];
@@ -132,7 +131,7 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
           hasFlow = true;
           flowRoutes.push(item.route);
         } else if (item.hiddenAt !== undefined) {
-          hiddenStubs.push({ route: item.route, at: item.hiddenAt, arrowIn: item.arrowIn === true });
+          hiddenStubs.push({ route: item.route, at: item.hiddenAt, arrowIn: item.arrowIn === true, bright: item.bright });
         } else if (item.bright) {
           if (item.link.trust === 'ai') brightAi.push(item.route);
           else brightSolid.push(item.route);
@@ -171,12 +170,13 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         ctx.restore();
       };
 
-      if (hiddenStubs.length > 0) {
-        // Stub line, then a `//` break across it, then "hidden"; an arrowhead at the visible end when the hidden end calls it.
+      // Stubs to hidden cards: the link's own look (faint, or bright when lit), cut short with a `//` break across it,
+      // and an arrowhead at the visible end when the hidden card calls it.
+      const drawStubs = (group: typeof hiddenStubs, color: string, lineWidth: number, opacity: number): void => {
+        if (group.length === 0) return;
         ctx.save();
-        ctx.strokeStyle = STUB_COLOR; ctx.fillStyle = STUB_COLOR;
-        ctx.lineWidth = HIDDEN_STUB_STYLE.width; ctx.globalAlpha = HIDDEN_STUB_STYLE.opacity;
-        const stubs = hiddenStubs.map((h) => ({ ...hiddenStub(h.route, h.at, HIDDEN_STUB_STYLE.length), arrowIn: h.arrowIn }));
+        ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lineWidth; ctx.globalAlpha = opacity;
+        const stubs = group.map((h) => ({ ...hiddenStub(h.route, h.at, HIDDEN_STUB_STYLE.length), arrowIn: h.arrowIn }));
         ctx.beginPath();
         for (const s of stubs) {
           drawRoutePath(ctx, s.path);
@@ -192,19 +192,14 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         ctx.beginPath();
         for (const s of stubs) if (s.arrowIn && s.path.length >= 2) drawArrowhead(ctx, s.path[1]!, s.path[0]!);
         ctx.fill();
-        ctx.font = '11px system-ui, sans-serif';
-        ctx.textBaseline = 'middle';
-        for (const s of stubs) {
-          ctx.textAlign = s.dir.x < -0.3 ? 'right' : s.dir.x > 0.3 ? 'left' : 'center';
-          const gap = Math.abs(s.dir.x) > 0.3 ? 14 : 18;
-          ctx.fillText('hidden', s.cut.x + s.dir.x * gap, s.cut.y + s.dir.y * gap);
-        }
         ctx.restore();
-      }
+      };
+      drawStubs(hiddenStubs.filter((h) => !h.bright), FAINT_COLOR, 1.25, 0.35);
       strokeBatch(faintSolid, FAINT_COLOR, 1.25, 0.35);
       strokeBatch(faintAi, FAINT_COLOR, 1.25, 0.35, [6, 5]);
       strokeBatch(inPageRoutes, IN_PAGE_COLOR, 1, 1);
       strokeBatch(brightSolid, BRIGHT_COLOR, 2, 1);
+      drawStubs(hiddenStubs.filter((h) => h.bright), BRIGHT_COLOR, 2, 1);
       strokeBatch(brightAi, BRIGHT_COLOR, 2, 1, [6, 5]);
       strokeBatch(flowRoutes, FLOW_COLOR, 2.5, 1, [8, 6], -offsetRef.current);
       strokeBatch(hoverRoutes, HOVER_COLOR, 2, 1, [8, 6], -offsetRef.current);

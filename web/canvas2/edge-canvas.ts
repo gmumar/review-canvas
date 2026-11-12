@@ -146,7 +146,8 @@ export function routeEndAt(route: Pt[], box: { x: number; y: number; w: number; 
 }
 
 /**
- * A link to a hidden card is drawn as a short plain stub from the visible end, a `//` break and the word "hidden".
- * Never dashed: there can be hundreds of these, redrawn every frame while a trace animates, and dashes are slow.
+ * A link to a hidden card is drawn as a short stub from the visible end ending in a `//` break, in the same colour and
+ * width as other links. Never dashed: there can be hundreds of these, redrawn every frame while a trace animates, and
+ * dashes are slow.
  */
-export const HIDDEN_STUB_STYLE: { width: number; opacity: number; length: number; dash?: number[] } = { width: 1.25, opacity: 0.85, length: 140 };
+export const HIDDEN_STUB_STYLE: { length: number; dash?: number[] } = { length: 140 };
