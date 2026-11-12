@@ -159,6 +159,15 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     (ports.get(page) ?? ports.set(page, new Map()).get(page)!).set(id, { row, side });
     return id;
   };
+  // Every other link end gets a port of its own: out of a box on its right side, into a box on its left side, so a
+  // link that runs against the flow (a cycle, or a user laid out left of what it uses) loops round instead.
+  const sidePorts = new Map<string, { id: string; side: 'W' | 'E' }[]>();
+  const addSidePort = (box: string, side: 'W' | 'E', i: number): string => {
+    const id = `port:${side}:${box}:${i}`;
+    (sidePorts.get(box) ?? sidePorts.set(box, []).get(box)!).push({ id, side });
+    return id;
+  };
+  const elkSide = (side: 'W' | 'E'): string => (side === 'W' ? 'WEST' : 'EAST');
 
   const rel = new Map<string, Placed>(); // grid-laid boxes: position inside the parent, and size
   /** A box with nothing linked inside it: a fixed size, its children in a grid (recursively). */
@@ -199,15 +208,25 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
           id: c.id, layoutOptions: { 'elk.padding': `[top=${HEADER},left=${PAD},bottom=${PAD},right=${PAD}]`, 'elk.nodeSize.constraints': 'MINIMUM_SIZE', 'elk.nodeSize.minimum': `(${mw},${HEADER + PAD})` },
           children: children(c.id), edges: [],
         };
+        const own = sidePorts.get(c.id);
+        if (own !== undefined) {
+          n.layoutOptions!['elk.portConstraints'] = 'FIXED_SIDE';
+          n.ports = own.map(({ id, side }): ElkPort => ({ id, width: 1, height: 1, layoutOptions: { 'elk.port.side': elkSide(side) } }));
+        }
       } else {
         const s = block(c); n = { id: c.id, width: s.w, height: s.h };
-        const mine = ports.get(c.id);
+        const mine = ports.get(c.id); const own = sidePorts.get(c.id);
         if (mine !== undefined) {
+          // A page's ports sit at its rows; a link to the page itself meets it halfway down.
           n.layoutOptions = { 'elk.portConstraints': 'FIXED_POS' };
           n.ports = [...mine].map(([id, { row, side }]): ElkPort => {
             const r = rel.get(row)!;
-            return { id, width: 1, height: 1, x: side === 'W' ? -1 : s.w, y: r.y + r.h / 2 - 0.5, layoutOptions: { 'elk.port.side': side === 'W' ? 'WEST' : 'EAST' } };
+            return { id, width: 1, height: 1, x: side === 'W' ? -1 : s.w, y: r.y + r.h / 2 - 0.5, layoutOptions: { 'elk.port.side': elkSide(side) } };
           });
+          for (const { id, side } of own ?? []) n.ports.push({ id, width: 1, height: 1, x: side === 'W' ? -1 : s.w, y: s.h / 2 - 0.5, layoutOptions: { 'elk.port.side': elkSide(side) } });
+        } else if (own !== undefined) {
+          n.layoutOptions = { 'elk.portConstraints': 'FIXED_SIDE' };
+          n.ports = own.map(({ id, side }): ElkPort => ({ id, width: 1, height: 1, layoutOptions: { 'elk.port.side': elkSide(side) } }));
         }
       }
       elkNodes.set(c.id, n);
@@ -216,9 +235,9 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     return out;
   };
   // Ports first: a page's ELK node is built with them.
-  const ends = links.map(({ l }) => ({
-    from: pageOf(l.dst) !== null ? addPort(l.dst, 'E') : l.dst,
-    to: pageOf(l.src) !== null ? addPort(l.src, 'W') : l.src,
+  const ends = links.map(({ l }, i) => ({
+    from: pageOf(l.dst) !== null ? addPort(l.dst, 'E') : addSidePort(l.dst, 'E', i),
+    to: pageOf(l.src) !== null ? addPort(l.src, 'W') : addSidePort(l.src, 'W', i),
   }));
   const root: ElkNode = { id: 'root', layoutOptions: LAYERED, children: children('root'), edges: [] };
   elkNodes.set('root', root);

@@ -1,4 +1,5 @@
 import type { TreeDto, TreeLink, TreeNode } from '../api.ts';
+import type { EdgeLook } from './edge-focus.ts';
 
 /**
  * `hidden`: `collapsed` for a hidden box drawn as a closed stub, `kept` for a hidden box left open because it holds
@@ -74,4 +75,13 @@ export function applyHidden(tree: TreeDto, hidden: ReadonlySet<string>, keep: re
     nodes.push(Object.keys(extra).length === 0 ? n : { ...n, ...extra });
   }
   return { nodes, links };
+}
+
+/**
+ * Whether a link is drawn bright. A link to a hidden card lights up only for the pointer (its box or itself hovered),
+ * not because it touches the clicked or kept boxes: otherwise it looks like any other unlit link.
+ */
+export function linkBright(look: EdgeLook | undefined, toHidden: boolean): boolean {
+  if (look === undefined || !look.bright) return false;
+  return !toHidden || look.force;
 }

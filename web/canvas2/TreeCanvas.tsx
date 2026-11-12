@@ -13,7 +13,7 @@ import { rowName } from './page-layout.ts';
 import { follow, nudge, onScreen, pickView, readableUnion, type Viewport } from './view-pick.ts';
 import { labelPoint } from './route.ts';
 import { layoutTree, linkKey, union, type Box, type Layout, type Pt } from './tree-layout.ts';
-import type { ShownLink, ShownNode, ShownTree } from './hide.ts';
+import { linkBright, type ShownLink, type ShownNode, type ShownTree } from './hide.ts';
 import { EyeOff } from '../shell/HiddenChip.tsx';
 import { DURATION_MS, easeOut, useTween, type Frame } from './tween.ts';
 import { FN_TAG_ZOOM, FOLDER_TAG_ZOOM, placeTags, type TagBox } from './folder-tags.ts';
@@ -404,7 +404,7 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
     const canvasItems: CanvasLinkItem[] = drawnLinks.map(({ l, route }) => {
       const sp = nodeOf(l.src)?.parent ?? null;
       const look = looks.get(linkKey(l));
-      return { id: linkKey(l), route, bounds: routeBounds(route), link: l, bright: look?.bright ?? false, pointer: look?.force ?? false, ...stubLook(l as ShownLink, route), inPage: sp !== null && sp === nodeOf(l.dst)?.parent && isPage(nodeOf(sp)) };
+      return { id: linkKey(l), route, bounds: routeBounds(route), link: l, bright: linkBright(look, (l as ShownLink).hiddenEnd !== undefined), pointer: look?.force ?? false, ...stubLook(l as ShownLink, route), inPage: sp !== null && sp === nodeOf(l.dst)?.parent && isPage(nodeOf(sp)) };
     });
     // A link inside one open file runs along the page's gutter: it has no room for a label.
     const inPage = new Set(canvasItems.filter((c) => c.inPage).map((c) => c.id));

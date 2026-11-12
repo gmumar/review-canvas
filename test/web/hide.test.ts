@@ -63,3 +63,11 @@ test('trace links into a hidden box kept open for the trace stay whole', () => {
   const flowTree: TreeDto = { nodes: tree.nodes, links: [{ ...link('app/a', 'tests/t1'), flow: true }] };
   expect(applyHidden(flowTree, new Set(['tests']), ['tests/t1']).links).toEqual(flowTree.links);
 });
+
+test('a link to a hidden card is bright only when the pointer lights it, not because it touches a kept box', async () => {
+  const { linkBright } = await import('../../web/canvas2/hide.ts');
+  expect(linkBright({ bright: true, label: true, force: false }, false)).toBe(true);
+  expect(linkBright({ bright: true, label: true, force: false }, true)).toBe(false);
+  expect(linkBright({ bright: true, label: false, force: true }, true)).toBe(true);
+  expect(linkBright(undefined, true)).toBe(false);
+});

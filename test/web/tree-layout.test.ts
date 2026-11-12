@@ -153,6 +153,18 @@ describe('routes', () => {
     expect(inside(boxes.get('a1')!, boxes.get('A')!)).toBe(true);
     expect(overlap(boxes.get('U1')!, boxes.get('U2')!)).toBe(false);
   });
+  it('leaves the used box on its right side and enters the user on its left, even against the flow', async () => {
+    // A cycle (x2 uses x1, x1 uses x2) and a link to an open box make some links run right to left.
+    const cyc = [...fx, node('x1', 'root'), node('x2', 'root')];
+    const links = [...fl, { src: 'x2', dst: 'x1' }, { src: 'x1', dst: 'x2' }, { src: 'a2', dst: 'b2' }];
+    const { boxes, routes } = await layoutTree(cyc, links);
+    for (const l of links) {
+      const r = routes.get(linkKey(l))!; const used = boxes.get(l.dst)!; const user = boxes.get(l.src)!;
+      // Within the 1 px a port sits outside its box.
+      expect(Math.abs(r[0]!.x - (used.x + used.w)), `start of ${linkKey(l)}`).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(r[r.length - 1]!.x - user.x), `end of ${linkKey(l)}`).toBeLessThanOrEqual(1.5);
+    }
+  });
   it('gives no route to a link between a box and something inside it', async () => {
     const { routes } = await layoutTree(fx, [{ src: 'A', dst: 'a1' }, { src: 'b1', dst: 'a1' }]);
     expect(routes.has('A>a1')).toBe(false);
