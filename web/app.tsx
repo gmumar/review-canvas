@@ -17,6 +17,7 @@ import { bubbleOn, clearBubble, noBubble, seedBubble, type Bubble } from './agen
 import { agentStateOf } from './agent/progress.ts';
 import { applyHidden } from './canvas2/hide.ts';
 import { HiddenChip } from './shell/HiddenChip.tsx';
+import { back as histBack, canBack, canForward, emptyHistory, forward as histForward, visit, type DetailEntry } from './shell/detail-history.ts';
 import type { AgentState } from './api.ts';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
 import { RailDrawer, StoryText, stepTitle, storyLabel } from './shell/RailDrawer.tsx';
@@ -66,6 +67,8 @@ export function App() {
   const [picking, setPicking] = useState(false);
   const [searching, setSearching] = useState(false); // the Cmd-K box is open
   const [detail, setDetail] = useState<Detail | null>(null);
+  // Files and functions opened in the drawer, for its back and forward buttons.
+  const [hist, setHist] = useState(emptyHistory);
   const [pointAt, setPointAt] = useState<string | null>(null); // a call in the drawer's code under the pointer
   const [groups, setGroups] = useState<GroupsDto | null>(null);
   const [groupsFor, setGroupsFor] = useState<string | null>(null); // the layers `groups` was fetched for
@@ -216,19 +219,24 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [clearHighlight, setRoute]);
 
+  // A file with no functions: its whole diff in the drawer.
+  const showFile = useCallback((id: string, title: string) => {
+    setDetail({ id, title, users: [], uses: [] });
+    postSelect([id]).catch(() => { /* selection is advisory */ });
+  }, []);
   const onBox = useCallback((id: string) => {
     const nodes = keyState.current.nodes;
     // A file with no functions has nothing to open on the canvas: its whole diff opens in the drawer instead.
     const n = nodes.find((x) => x.id === id);
     if (n?.kind === 'file' && n.childCount === 0) {
-      setDetail({ id, title: n.label, users: [], uses: [] });
-      postSelect([id]).catch(() => { /* selection is advisory */ });
+      setHist((h) => visit(h, { id, title: n.label }));
+      showFile(id, n.label);
       return;
     }
     setRoute(clickBox(current(), nodes, id));
-  }, [setRoute]);
+  }, [setRoute, showFile]);
   // A function opens the drawer and keeps itself with its direct callers and callees expanded.
-  const openFunction = useCallback((id: string, title: string) => {
+  const showFunction = useCallback((id: string, title: string) => {
     setDetail({ id, title, users: null, uses: null });
     postSelect([id]).catch(() => { /* selection is advisory */ });
     const hop = (c: { id: string; label: string }): Hop => ({ id: c.id, label: c.label });
@@ -239,6 +247,19 @@ export function App() {
       setRoute(keepFunction(current(), id, f === null ? [] : [...f.callers.slice(0, KEEP_NEIGHBOURS), ...f.callees.slice(0, KEEP_NEIGHBOURS)].map((c) => c.id)));
     }, () => setDetail((d) => (d?.id !== id ? d : { ...d, users: [], uses: [] })));
   }, [layers, setRoute]);
+  const openFunction = useCallback((id: string, title: string) => {
+    setHist((h) => visit(h, { id, title }));
+    showFunction(id, title);
+  }, [showFunction]);
+  const showEntry = useCallback((e: DetailEntry) => (e.id.startsWith('file:') ? showFile(e.id, e.title) : showFunction(e.id, e.title)), [showFile, showFunction]);
+  // Back and forward re-open an entry without adding to the trail.
+  const stepHistory = (dir: 'back' | 'forward'): void => {
+    const next = dir === 'back' ? histBack(hist) : histForward(hist);
+    if (next === hist) return;
+    setHist(next);
+    setPointAt(null);
+    showEntry(next.items[next.at]!);
+  };
   const onSymbol = useCallback((n: TreeNode) => openFunction(n.id, n.label), [openFunction]);
   // Trace: the nodes on the path join the keep set and their links animate.
   const trace = useCallback((id: string, dir: 'forward' | 'backward') => {
@@ -298,7 +319,8 @@ export function App() {
           onFlow={(start) => trace(start, 'forward')} onClose={() => setRail(null)} />
       )}
       {detail !== null && (
-        <Drawer title={detail.title} onClose={() => { setPointAt(null); setDetail(null); }}>
+        <Drawer title={detail.title} onClose={() => { setPointAt(null); setDetail(null); }}
+          nav={{ onBack: () => stepHistory('back'), onForward: () => stepHistory('forward'), canBack: canBack(hist), canForward: canForward(hist) }}>
           {!detail.id.startsWith('file:') && <TraceRow users={detail.users} uses={detail.uses}
             onJump={(h) => { setPointAt(null); openFunction(h.id, h.label); }} onHoverHop={(h) => setPointAt(h?.id ?? null)}
             // The server traces 'forward' along calls (what it uses) and 'backward' to callers (what uses it).

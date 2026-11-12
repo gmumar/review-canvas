@@ -180,6 +180,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .hc-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .hc-show, .hc-all { border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; font-size: 11px; padding: 2px 8px; }
 .hc-all { width: 100%; padding: 5px; }
+.drawer-nav { display: inline-flex; gap: 2px; margin-right: 6px; flex: none; }
+.drawer-nav .drawer-btn { width: 32px; }
+.drawer-nav .drawer-btn:disabled { opacity: 0.35; cursor: default; background: transparent; }
 .rich { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .rich p { margin: 0 0 6px; }
 .rich ul { margin: 0 0 6px; padding-left: 18px; }
