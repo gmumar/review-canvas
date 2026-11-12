@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closedSize, gridLayout, layoutTree, linkKey, union, type Box, type LayoutNode, type Pt } from '../../web/canvas2/tree-layout.ts';
+import { closedSize, gridLayout, hiddenExtra, layoutTree, linkKey, union, type Box, type LayoutNode, type Pt } from '../../web/canvas2/tree-layout.ts';
 import { labelPoint, routePath } from '../../web/canvas2/route.ts';
 import { linkLabel, linkTitle } from '../../web/canvas2/link-label.ts';
 
@@ -201,4 +201,12 @@ describe('an open file is a page of rows', () => {
     expect(inside[1]!.x).toBeLessThan(box('s:a1').x);
     expect(inside[3]!.y).toBeCloseTo(box('s:a2').y + box('s:a2').h / 2, 0);
   });
+});
+
+it('a closed box leaves room for the hidden marker and the +N hidden count', () => {
+  const base = { id: 'a', parent: 'root', label: 'backend/', open: false };
+  expect(hiddenExtra(base)).toBe(0);
+  expect(hiddenExtra({ ...base, hiddenLinks: 4 })).toBeGreaterThan(0);
+  expect(hiddenExtra({ ...base, hidden: 'collapsed' })).toBeGreaterThan(0);
+  expect(closedSize('backend/', hiddenExtra({ ...base, hiddenLinks: 4 })).w).toBeGreaterThan(closedSize('backend/').w);
 });

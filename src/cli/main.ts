@@ -22,6 +22,7 @@ import { readServerInfo, serverInfoPath, writeServerInfo } from '../server/info.
 import { registerApi } from '../server/api.ts';
 import { DEFAULT_DIST, registerStatic } from '../server/static.ts';
 import { registerQuestionRoute } from '../server/questions-route.ts';
+import { registerHiddenRoute } from '../server/hidden-route.ts';
 import { registerAgentRoutes } from '../server/agent-route.ts';
 import { AgentRunner } from '../agent/runner.ts';
 import { openerFor } from './opener.ts';
@@ -265,6 +266,7 @@ program
     let server;
     try {
       registerQuestionRoute();
+      registerHiddenRoute();
       registerAgentRoutes();
       registerApi();
       await ensureWebBuilt();

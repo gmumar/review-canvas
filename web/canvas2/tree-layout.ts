@@ -3,7 +3,8 @@ import type { ELK, ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs/lib/elk-api.j
 import { assignLanes, laneX, pageLayout, rowOrder } from './page-layout.ts';
 
 export interface Box { x: number; y: number; w: number; h: number }
-export interface LayoutNode { id: string; parent: string | null; label: string; open: boolean; kind?: string; line?: number; nest?: number }
+/** `hidden` and `hiddenLinks` come from hide.ts: a hidden marker or a `+N hidden` count widens a closed box. */
+export interface LayoutNode { id: string; parent: string | null; label: string; open: boolean; kind?: string; line?: number; nest?: number; hidden?: string; hiddenLinks?: number }
 export interface LayoutLink { src: string; dst: string }
 
 export const PAD = 16;
@@ -14,11 +15,13 @@ const CLOSED_H = 44;
 const CHAR_W = 8.2;
 
 /** A closed box is about 160×44, wider for a long name; a name too long for 300 px wraps and the box grows taller (no ellipsis). */
-export function closedSize(label: string): { w: number; h: number } {
+export function closedSize(label: string, extra = 0): { w: number; h: number } {
   const perLine = Math.floor((MAX_W - 122) / CHAR_W);
   const lines = Math.max(1, Math.ceil(label.length / perLine));
-  return { w: Math.round(Math.min(MAX_W, Math.max(MIN_W, label.length * CHAR_W + 122))), h: CLOSED_H + (lines - 1) * 18 };
+  return { w: Math.round(Math.min(MAX_W, Math.max(MIN_W, label.length * CHAR_W + 122)) + extra), h: CLOSED_H + (lines - 1) * 18 };
 }
+/** Room for the `+N hidden` link count and the `hidden` marker, which sit in a closed box's header. */
+export const hiddenExtra = (n: LayoutNode): number => ((n.hiddenLinks ?? 0) > 0 ? 76 : 0) + (n.hidden === 'collapsed' ? 72 : 0);
 /** An open box is at least as wide as its header. */
 const headerWidth = (label: string): number => Math.round(Math.max(220, label.length * 8.2 + 400));
 /** A page's header is a tab: icon, name, a risk mark and the line count. */
@@ -161,7 +164,7 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
   /** A box with nothing linked inside it: a fixed size, its children in a grid (recursively). */
   const block = (c: LayoutNode): Size => {
     const sub = kids.get(c.id) ?? [];
-    if (!c.open) return closedSize(c.label);
+    if (!c.open) return closedSize(c.label, hiddenExtra(c));
     if (isPage(c)) {
       const p = pageLayout(sub, lanes.get(c.id) ?? 0, pageHeaderWidth(c.label));
       for (const s of sub) rel.set(s.id, p.at.get(s.id)!);

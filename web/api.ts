@@ -141,6 +141,8 @@ export const getPaths = (id: string): Promise<PathsDto> => api(`/api/paths/${enc
 export const getTests = (id: string): Promise<TestsDto> => api(`/api/tests/${enc(id)}`);
 export const postSelect = (nodes: string[]): Promise<{ ok: true }> => post('/api/select', { nodes });
 export const postReview = (id: number, status: 'accepted' | 'rejected'): Promise<Annotation> => post('/api/review', { id, status });
+export const getHidden = (): Promise<{ hidden: Record<string, string> }> => api('/api/hidden');
+export const postHidden = (hidden: Record<string, string>): Promise<{ hidden: Record<string, string> }> => post('/api/hidden', { hidden });
 export const postQuestion = (target: string, text: string): Promise<Question> => post('/api/questions', { target, text });
 export const getAgent = (): Promise<AgentDto> => api('/api/agent');
 export const postAgentCommand = (command: string): Promise<AgentDto> => post('/api/agent/command', { command });

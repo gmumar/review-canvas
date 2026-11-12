@@ -34,6 +34,8 @@ export interface TopBarProps {
   onNextFlow: () => void;
   /** Toggle the reviewed mark of the flow being walked. */
   onToggleReviewed: () => void;
+  /** Shown at the right end (the hidden-cards chip). */
+  extra?: React.ReactNode;
 }
 
 const Chevron = ({ dir = 'right' }: { dir?: 'left' | 'right' }) => (
@@ -113,6 +115,7 @@ export function TopBar(p: TopBarProps) {
               : <button className="sb-next" onClick={p.onNext} disabled={p.stepBar.index >= p.stepBar.total - 1}>Next step <Chevron /></button>}
             <button className="sb-exit" onClick={p.onExitSteps}>Exit</button>
           </div>}
+      {p.extra}
     </header>
   );
 }

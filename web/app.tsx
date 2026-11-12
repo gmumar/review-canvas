@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, type SearchHit, getAgent, getGroups, getReading, getScreen, getStack, getTrace, getTree, postSelect, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type StackDto, type TreeDto, type TreeNode } from './api.ts';
+import { ApiError, type SearchHit, getAgent, getHidden, postHidden, getGroups, getReading, getScreen, getStack, getTrace, getTree, postSelect, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type StackDto, type TreeDto, type TreeNode } from './api.ts';
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
 import { NodePanel } from './panels/NodePanel.tsx';
@@ -15,6 +15,8 @@ import { MAX_IDS, parseHash, useRoute, type Route } from './router.ts';
 import { Drawer } from './shell/Drawer.tsx';
 import { bubbleOn, clearBubble, noBubble, seedBubble, type Bubble } from './agent/bubble.ts';
 import { agentStateOf } from './agent/progress.ts';
+import { applyHidden } from './canvas2/hide.ts';
+import { HiddenChip } from './shell/HiddenChip.tsx';
 import type { AgentState } from './api.ts';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
 import { RailDrawer, StoryText, stepTitle, storyLabel } from './shell/RailDrawer.tsx';
@@ -77,6 +79,15 @@ export function App() {
   // The tree with the route it was fetched for: fits and focus follow the tree that is drawn, not the route that asked for it.
   const [landed, setLanded] = useState<{ tree: TreeDto; fit: string; focus: string | null; open: string[]; keep: string[]; trace: boolean } | null>(null);
   const tree = landed?.tree ?? null;
+  // Hidden canvas boxes (id -> label), saved on the server per repo.
+  const [hidden, setHidden] = useState<Record<string, string>>({});
+  useEffect(() => { getHidden().then((d) => setHidden(d.hidden), () => { /* nothing hidden */ }); }, []);
+  const saveHidden = useCallback((change: (h: Record<string, string>) => Record<string, string>): void => {
+    setHidden((h) => { const next = change(h); void postHidden(next).catch(() => { /* kept for this page only */ }); return next; });
+  }, []);
+  const onHide = useCallback((n: TreeNode): void => saveHidden((h) => ({ ...h, [n.id]: n.label })), [saveHidden]);
+  const onUnhide = useCallback((id: string): void => saveHidden((h) => { const { [id]: _gone, ...rest } = h; return rest; }), [saveHidden]);
+  const shown = useMemo(() => (landed === null ? null : applyHidden(landed.tree, new Set(Object.keys(hidden)), landed.keep)), [landed, hidden]);
   const [fail, setFail] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -249,7 +260,7 @@ export function App() {
 
   return (
     <div className="app">
-      <TopBar crumbs={crumbs} onCrumb={(id) => { if (tree) setRoute(collapseTo(current(), tree.nodes, id)); }} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
+      <TopBar extra={<HiddenChip hidden={hidden} onShow={onUnhide} onShowAll={() => saveHidden(() => ({}))} />} crumbs={crumbs} onCrumb={(id) => { if (tree) setRoute(collapseTo(current(), tree.nodes, id)); }} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
         onLayers={(l) => { if (l !== layer) { setLayer(l); setEarlier(false); } }} onEarlier={setEarlier}
         stepBar={navNow !== null && step ? { index: navNow.index, total: navNow.total, title: stepTitle({ ...step, text: undefined }, names),
           story: liveFlow === null ? null : flows.find((f) => f.story === liveFlow)?.title ?? storyLabel(step, groups?.stories ?? []),
@@ -267,7 +278,7 @@ export function App() {
           {step?.text && <p className="story-step"><StoryText text={step.text} /></p>}
           {step?.after != null && <p className="after-step"><strong>After this step:</strong> {step.after}</p>}
           {tree !== null
-            ? <TreeCanvas tree={landed!.tree} openIds={landed!.open} focus={landed!.focus} keep={landed!.keep} onBox={onBox} onSymbol={onSymbol} fitToken={landed!.fit} trace={landed!.trace}
+            ? <TreeCanvas tree={shown!} onHide={onHide} onUnhide={onUnhide} openIds={landed!.open} focus={landed!.focus} keep={landed!.keep} onBox={onBox} onSymbol={onSymbol} fitToken={landed!.fit} trace={landed!.trace}
               lightLink={detail !== null && pointAt !== null ? { from: detail.id, to: pointAt } : null} />
             : fail !== null
               ? <div className="screen-error" role="alert"><strong>Could not load the repo.</strong><p>{fail}</p><div className="err-actions"><button className="retry" onClick={() => { setFail(null); setAttempt((n) => n + 1); }}>Retry</button></div></div>

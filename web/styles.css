@@ -160,6 +160,25 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .rail-spin { position: absolute; inset: 6px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--accent); animation: rc-spin 0.9s linear infinite; pointer-events: none; }
 @keyframes rc-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner, .rail-spin { animation-duration: 3s; } }
+.bx-hide { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: var(--panel); color: var(--muted); cursor: pointer; opacity: 0; transition: opacity 120ms; }
+.bx:hover > .bx-hide, .bx-hide:focus-visible, .bx-hide.on { opacity: 1; }
+.bx-hide:hover { color: var(--text); background: var(--card); }
+.bx-hide.on { color: var(--accent); }
+.bx.row > .bx-hide { top: 50%; transform: translateY(-50%); width: 18px; height: 18px; }
+.bx.hid { border-style: dashed; }
+.bx.hid .bx-head { color: var(--muted); }
+.hid-mark { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 1px 6px; border-radius: 999px; font-size: 10px; background: var(--card); color: var(--muted); white-space: nowrap; }
+.bx.hid .bx-head:hover .hid-mark { color: var(--accent); }
+.hid-links { padding: 1px 6px; border-radius: 999px; font-size: 10px; background: var(--card); color: var(--muted); white-space: nowrap; }
+.hc { position: relative; flex: none; }
+.hc-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--muted); cursor: pointer; font-size: 12px; }
+.hc-btn:hover, .hc-btn[aria-expanded="true"] { color: var(--text); }
+.hc-pop { position: absolute; right: 0; top: 34px; z-index: 50; width: 280px; max-height: 360px; overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-panel); background: var(--panel); box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
+.hc-pop ul { list-style: none; margin: 0 0 8px; padding: 0; }
+.hc-pop li { display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
+.hc-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.hc-show, .hc-all { border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; font-size: 11px; padding: 2px 8px; }
+.hc-all { width: 100%; padding: 5px; }
 .rich { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .rich p { margin: 0 0 6px; }
 .rich ul { margin: 0 0 6px; padding-left: 18px; }

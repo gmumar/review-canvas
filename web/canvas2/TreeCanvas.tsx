@@ -13,11 +13,17 @@ import { rowName } from './page-layout.ts';
 import { follow, nudge, onScreen, pickView, readableUnion, type Viewport } from './view-pick.ts';
 import { labelPoint } from './route.ts';
 import { layoutTree, linkKey, union, type Box, type Layout } from './tree-layout.ts';
+import type { ShownNode, ShownTree } from './hide.ts';
+import { EyeOff } from '../shell/HiddenChip.tsx';
 import { DURATION_MS, easeOut, useTween, type Frame } from './tween.ts';
 import { FN_TAG_ZOOM, FOLDER_TAG_ZOOM, placeTags, type TagBox } from './folder-tags.ts';
 
 export interface TreeCanvasProps {
-  tree: TreeDto;
+  /** The tree with hidden boxes applied (see hide.ts). */
+  tree: ShownTree;
+  /** Hide a box; a hidden box's marker shows it again. */
+  onHide?: (n: TreeNode) => void;
+  onUnhide?: (id: string) => void;
   /** A box (not a function) was clicked. */
   onBox: (id: string) => void;
   /** A function was clicked. */
@@ -61,10 +67,43 @@ function LineCounts({ n }: { n: TreeNode }): React.JSX.Element | null {
   );
 }
 
-interface BoxData extends Record<string, unknown> { n: TreeNode; look: 'box' | 'page' | 'row'; at: boolean; opacity: number; leaving: boolean; onClick: (n: TreeNode) => void; onHover: (id: string | null) => void }
+interface BoxData extends Record<string, unknown> { n: ShownNode; look: 'box' | 'page' | 'row'; at: boolean; opacity: number; leaving: boolean; onClick: (n: TreeNode) => void; onHover: (id: string | null) => void; onHide?: (n: TreeNode) => void; onUnhide?: (id: string) => void }
+
+/** `+N hidden`: links of this box that lead to hidden boxes. */
+function HiddenLinks({ n }: { n: ShownNode }) {
+  const c = n.hiddenLinks ?? 0;
+  return c > 0 ? <span className="hid-links" title={`${c} ${c === 1 ? 'link' : 'links'} to hidden cards`}>+{c} hidden</span> : null;
+}
+
+/** The corner button: hide a box, or show a hidden one that stays open for the current step or trace. */
+function HideToggle({ n, leaving, onHide, onUnhide }: { n: ShownNode; leaving: boolean; onHide?: (n: TreeNode) => void; onUnhide?: (id: string) => void }) {
+  if (n.kind === 'more' || n.kind === 'root' || onHide === undefined || onUnhide === undefined) return null;
+  const shown = n.hidden === undefined;
+  return (
+    <button className={`bx-hide nodrag nopan${shown ? '' : ' on'}`} tabIndex={leaving ? -1 : 0} aria-label={shown ? `Hide ${n.label}` : `Show ${n.label}`} title={shown ? 'Hide this card and its links' : 'Hidden (kept open for this step): show'}
+      onClick={(e) => { e.stopPropagation(); if (shown) onHide(n); else onUnhide(n.id); }}>
+      <EyeOff />
+    </button>
+  );
+}
+
+/** A hidden box: a closed stub with a marker; clicking it shows the box again. */
+function HiddenStub({ n, row, opacity, leaving, onUnhide }: { n: ShownNode; row: boolean; opacity: number; leaving: boolean; onUnhide?: (id: string) => void }) {
+  const kind = boxKind(n);
+  return (
+    <div className={`bx ${row ? 'row' : 'closed'} k-${kind} hid${leaving ? ' leaving' : ''}`} style={{ opacity }}>
+      <button className="bx-head nodrag nopan" onClick={() => onUnhide?.(n.id)} title={`${KIND_NAME[kind]} ${n.label} is hidden. Click to show it.`} tabIndex={leaving ? -1 : 0}>
+        <KindIcon kind={kind} />
+        <span className="bx-label">{row ? rowName(n) : n.label}</span>
+        <span className="hid-mark"><EyeOff /> hidden</span>
+      </button>
+    </div>
+  );
+}
 
 function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
-  const { n, look, at, opacity, leaving, onClick, onHover } = data;
+  const { n, look, at, opacity, leaving, onClick, onHover, onHide, onUnhide } = data;
+  if (n.hidden === 'collapsed') return <HiddenStub n={n} row={look === 'row'} opacity={opacity} leaving={leaving} onUnhide={onUnhide} />;
   const changed = n.tone === 'changed';
   const kind = boxKind(n);
   if (look === 'row') {
@@ -77,7 +116,9 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
           <span className="bx-label">{rowName(n)}</span>
           {n.risk !== undefined && <span className="cd-badge icon-only" title={n.risk}><Warn /></span>}
           <LineCounts n={n} />
+          <HiddenLinks n={n} />
         </button>
+        <HideToggle n={n} leaving={leaving} onHide={onHide} onUnhide={onUnhide} />
       </div>
     );
   }
@@ -92,7 +133,9 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
         {n.open && look !== 'page' && n.steps > 0 && <span className="pill pill-steps">{plural(n.steps, 'step')}</span>}
         {n.open && look !== 'page' && compactPrs(n.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
         {n.open ? n.lines !== undefined && <span className="bx-lines" title={`${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed`}>{n.lines.toLocaleString('en')} {n.lines === 1 ? 'line' : 'lines'} changed</span> : <LineCounts n={n} />}
+        <HiddenLinks n={n} />
       </button>
+      <HideToggle n={n} leaving={leaving} onHide={onHide} onUnhide={onUnhide} />
     </div>
   );
 }
@@ -180,7 +223,7 @@ function computeFitVp(laidFor: TreeDto, target: Map<string, Box>, focus: string 
   return pickView(u, primary !== null ? boxOf(primary) ?? null : null, w, h, { padding: 0.15, maxZoom: FIT_MAX_ZOOM, ...(minZoom !== undefined ? { minZoom } : {}) });
 }
 
-function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, trace, lightLink = null }: TreeCanvasProps) {
+function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, focus, keep, trace, lightLink = null }: TreeCanvasProps) {
   const rf = useReactFlow();
   const host = useRef<HTMLDivElement>(null);
   const [hoverBox, setHoverBox] = useState<string | null>(null);
@@ -189,8 +232,8 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, trace, 
   const hoverEdgeRef = useRef<string | null>(null);
   const [target, setTarget] = useState<Map<string, Box> | null>(null);
   const [routes, setRoutes] = useState<Layout['routes']>(new Map());
-  const [laidFor, setLaidFor] = useState<TreeDto | null>(null);
-  const known = useRef(new Map<string, TreeNode>()); // nodes seen before, for boxes that fade out
+  const [laidFor, setLaidFor] = useState<ShownTree | null>(null);
+  const known = useRef(new Map<string, ShownNode>()); // nodes seen before, for boxes that fade out
   const parents = useRef(new Map<string, string | null>());
 
   useEffect(() => {
@@ -298,7 +341,7 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, trace, 
   const nodeOf = useMemo(() => {
     const live = new Map(tree.nodes.map((n) => [n.id, n]));
     for (const n of tree.nodes) known.current.set(n.id, n);
-    return (id: string): TreeNode | undefined => live.get(id) ?? known.current.get(id);
+    return (id: string): ShownNode | undefined => live.get(id) ?? known.current.get(id);
   }, [tree]);
   const depth = useMemo(() => (id: string): number => { let d = 0; for (let p = nodeOf(id)?.parent; p != null; p = nodeOf(p)?.parent) d++; return d; }, [nodeOf]);
 
@@ -317,11 +360,11 @@ function Canvas({ tree, onBox, onSymbol, fitToken, openIds, focus, keep, trace, 
       nodes.push({
         id, type: 'box', position: { x: placed.box.x, y: placed.box.y }, width: placed.box.w, height: placed.box.h,
         zIndex: depth(id), focusable: false, selectable: false, draggable: false,
-        data: { n, look: lookOf(n), at: n.kind === 'symbol' && id === focus, opacity: placed.opacity * (faded.has(id) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox } satisfies BoxData,
+        data: { n, look: lookOf(n), at: n.kind === 'symbol' && id === focus, opacity: placed.opacity * (faded.has(id) || n.hidden === 'kept' ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox, onHide, onUnhide } satisfies BoxData,
       } as Node);
     }
     return nodes;
-  }, [frame, tree, openIds, focus, onBox, onSymbol, nodeOf, depth]);
+  }, [frame, tree, openIds, focus, onBox, onSymbol, onHide, onUnhide, nodeOf, depth]);
 
   // The arrow for a call pointed at in the drawer: between the two functions, or the nearest boxes on screen holding them.
   const pointed = useMemo(() => {
