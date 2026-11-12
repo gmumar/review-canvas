@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { questionProgress } from '../agent/progress.ts';
 import { RichText } from '../text/RichText.tsx';
-import { getNode, postQuestion, type NodeDto } from '../api.ts';
+import { getNode, postQuestion, type AgentState, type NodeDto } from '../api.ts';
 import { subscribe } from '../events.ts';
 import { DiffView } from './DiffView.tsx';
 import type { Hop } from './trace-choice.ts';
@@ -24,10 +25,18 @@ export interface NodePanelProps {
   onHoverHop?: (h: Hop | null) => void;
   /** Light these ids on the canvas (the blast radius). */
   onLight?: (ids: string[]) => void;
+  /** The agent's live state, to show which questions it is answering. */
+  agent?: AgentState | null;
+}
+
+function QuestionWait({ progress }: { progress: 'answering' | 'queued' | null }) {
+  if (progress === 'answering') return <div className="rc-wait" role="status"><span className="spinner" aria-hidden="true" />Agent is answering…</div>;
+  if (progress === 'queued') return <div className="rc-wait" role="status"><span className="spinner idle" aria-hidden="true" />Queued for the agent…</div>;
+  return <div className="rc-missing">awaiting answer</div>;
 }
 
 /** The detail drawer's content: description, risks, the diff, questions, and the ask input. */
-export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJump, onHoverHop, onLight }: NodePanelProps) {
+export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJump, onHoverHop, onLight, agent = null }: NodePanelProps) {
   const [node, setNode] = useState<NodeDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -132,7 +141,7 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJum
             {node.questions.map((q) => (
               <div key={q.id} className="rc-question">
                 <div>Q: {q.text}</div>
-                {q.answer ? <div className="np-answer"><AiBadge /><RichText text={q.answer.text} /></div> : <div className="rc-missing">awaiting answer</div>}
+                {q.answer ? <div className="np-answer"><AiBadge /><RichText text={q.answer.text} /></div> : <QuestionWait progress={questionProgress(agent, q.id)} />}
               </div>
             ))}
           </section>

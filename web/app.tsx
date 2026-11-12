@@ -14,6 +14,8 @@ import { SearchBox } from './shell/SearchBox.tsx';
 import { MAX_IDS, parseHash, useRoute, type Route } from './router.ts';
 import { Drawer } from './shell/Drawer.tsx';
 import { bubbleOn, clearBubble, noBubble, seedBubble, type Bubble } from './agent/bubble.ts';
+import { agentStateOf } from './agent/progress.ts';
+import type { AgentState } from './api.ts';
 import { Rail, type RailPanel } from './shell/Rail.tsx';
 import { RailDrawer, StoryText, stepTitle, storyLabel } from './shell/RailDrawer.tsx';
 import { move, startNav, type StepNav } from './steps/step-nav.ts';
@@ -54,6 +56,7 @@ export function App() {
   const [route, setRoute] = useRoute();
   const [rail, setRail] = useState<RailPanel | null>(null);
   const [bubble, setBubble] = useState<Bubble>(noBubble);
+  const [agent, setAgent] = useState<AgentState | null>(null);
   const [order, setOrder] = useState<ReadingOrder>('steps');
   const [nav, setNav] = useState<StepNav | null>(null);
   // The flow (story) being walked, or null for all of them; `picking` shows the flow picker.
@@ -98,9 +101,9 @@ export function App() {
 
   const agentOpen = useRef(false);
   agentOpen.current = rail === 'agent';
-  useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setBubble((b) => bubbleOn(b, e, agentOpen.current)); setConnected(true); }, setConnected), []);
+  useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setBubble((b) => bubbleOn(b, e, agentOpen.current)); setAgent((a) => agentStateOf(a, e)); setConnected(true); }, setConnected), []);
   // A run that finished before this page loaded is not news: remember it as seen.
-  useEffect(() => { getAgent().then((d) => setBubble((b) => seedBubble(b, d.state.last?.id ?? null)), () => {}); }, []);
+  useEffect(() => { getAgent().then((d) => { setBubble((b) => seedBubble(b, d.state.last?.id ?? null)); setAgent((a) => a ?? d.state); }, () => {}); }, []);
   useEffect(() => { if (rail === 'agent') setBubble(clearBubble); }, [rail]);
   // Refetch the tree and panels only after annotation events, coalescing bursts.
   useEffect(() => { const t = setTimeout(() => setRefresh(live.viewRev), 300); return () => clearTimeout(t); }, [live.viewRev]);
@@ -256,7 +259,7 @@ export function App() {
         onPickFlow={() => setPicking(true)} onNextFlow={() => startFlow(following)}
         onToggleReviewed={() => { const f = flows.find((x) => x.story === liveFlow); if (f) toggleSeen(f.key); }} />
       <div className="shell">
-        <Rail badges={{ agent: bubble }} open={rail} onOpen={setRail} searching={searching} onSearch={() => setSearching((v) => !v)} />
+        <Rail badges={{ agent: bubble }} busy={{ agent: agent?.running != null }} open={rail} onOpen={setRail} searching={searching} onSearch={() => setSearching((v) => !v)} />
         <div className="main"><div className="main-panel">
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
           {searching && <SearchBox onPick={pickSearch} onClose={() => setSearching(false)} />}
@@ -291,7 +294,7 @@ export function App() {
             onWhole={(towards) => trace(detail.id, towards === 'uses' ? 'forward' : 'backward')} />}
           <NodePanel id={detail.id} stepIndex={(key) => viewSteps.findIndex((x) => x.key === key)} onStep={pickStep}
             links={detail.uses ?? NO_HOPS} onJump={(h) => { setPointAt(null); openFunction(h.id, h.label); }} onHoverHop={(h) => setPointAt(h?.id ?? null)}
-            onLight={(ids) => setRoute(setKeep(current(), ids))} />
+            onLight={(ids) => setRoute(setKeep(current(), ids))} agent={agent} />
         </Drawer>
       )}
     </div>

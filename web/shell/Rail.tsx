@@ -12,7 +12,7 @@ const ITEMS: { id: RailPanel; label: string; icon: ReactNode }[] = [
 /** A magnifying glass. */
 const MAGNIFIER = <><circle cx="8.5" cy="8.5" r="5" /><path d="M12.2 12.2l4.8 4.8" /></>;
 
-export function Rail({ open, onOpen, searching = false, onSearch, badges = {} }: { badges?: Partial<Record<RailPanel, Bubble>>; open: RailPanel | null; onOpen: (p: RailPanel | null) => void; searching?: boolean; onSearch?: () => void }) {
+export function Rail({ open, onOpen, searching = false, onSearch, badges = {}, busy = {} }: { badges?: Partial<Record<RailPanel, Bubble>>; busy?: Partial<Record<RailPanel, boolean>>; open: RailPanel | null; onOpen: (p: RailPanel | null) => void; searching?: boolean; onSearch?: () => void }) {
   return (
     <aside className="rail" aria-label="Panels">
       {onSearch !== undefined && (
@@ -23,10 +23,12 @@ export function Rail({ open, onOpen, searching = false, onSearch, badges = {} }:
       {ITEMS.map((it) => {
         const b = badges[it.id];
         const text = b ? badgeText(b) : null;
-        const label = text === null ? it.label : `${it.label}, ${text === '!' ? 'last run failed' : `${text} new`}`;
+        const working = busy[it.id] === true;
+        const label = [it.label, working ? 'working' : null, text === null ? null : text === '!' ? 'last run failed' : `${text} new`].filter((x) => x !== null).join(', ');
         return (
           <button key={it.id} className="rail-btn" aria-label={label} aria-pressed={open === it.id} title={it.label} onClick={() => onOpen(open === it.id ? null : it.id)}>
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">{it.icon}</svg>
+            {working && <span className="rail-spin" aria-hidden="true" />}
             {text !== null && <span className="rail-badge" aria-hidden="true">{text}</span>}
           </button>
         );

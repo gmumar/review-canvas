@@ -154,6 +154,12 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .np-desc { display: flex; gap: 10px; align-items: flex-start; font-size: 12px; line-height: 1.5; color: #C9CEDA; }
 .np-meta { margin: 8px 0 12px; font-family: var(--mono); overflow-wrap: anywhere; }
 .np-answer { display: flex; gap: 8px; align-items: flex-start; }
+.spinner { display: inline-block; flex: none; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: rc-spin 0.8s linear infinite; }
+.spinner.idle { animation: none; border-top-color: var(--muted); }
+.rc-wait { display: flex; align-items: center; color: var(--muted); font-size: 12px; }
+.rail-spin { position: absolute; inset: 6px; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--accent); animation: rc-spin 0.9s linear infinite; pointer-events: none; }
+@keyframes rc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner, .rail-spin { animation-duration: 3s; } }
 .rich { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .rich p { margin: 0 0 6px; }
 .rich ul { margin: 0 0 6px; padding-left: 18px; }

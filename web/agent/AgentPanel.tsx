@@ -18,6 +18,7 @@ function StatusLine({ state, jobs, onStop }: { state: AgentState; jobs: JobInfo[
     <div className="ag-status" role="status">
       {running !== null && (
         <div className="ag-row">
+          <span className="spinner" aria-hidden="true" />
           <span className="ag-text">Running: {runLabel(running.request, jobs)} · {running.wrote} written</span>
           <button type="button" className="ag-btn" onClick={onStop}>Stop</button>
         </div>
