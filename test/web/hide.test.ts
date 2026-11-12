@@ -46,6 +46,10 @@ test('a hidden box holding a kept item (a step or traced flow) stays open and ke
   expect(t.nodes.map((n) => n.id)).toContain('tests/t1');
   expect(t.nodes.find((n) => n.id === 'tests')).toMatchObject({ open: true, hidden: 'kept' });
   expect(t.links).toHaveLength(5);
+  // Links touching the hidden box are marked, the rest are not; its other contents are marked as inside it.
+  expect(t.links.filter((l) => l.toHidden === true).map((l) => `${l.src}>${l.dst}`)).toEqual(['tests/t1>app/a', 'tests/t2>app/b', 'tests/t1>tests/t2', 'lib>tests']);
+  expect(t.nodes.find((n) => n.id === 'tests/t2')?.inHidden).toBe(true);
+  expect(t.nodes.find((n) => n.id === 'app/a')?.inHidden).toBeUndefined();
 });
 
 test('hidden ids that are not in the tree are ignored', () => {

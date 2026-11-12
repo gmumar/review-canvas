@@ -4,8 +4,10 @@ import type { TreeDto, TreeLink, TreeNode } from '../api.ts';
  * `hidden`: `collapsed` for a hidden box drawn as a closed stub, `kept` for a hidden box left open because it holds
  * something the current step or trace is about. `hiddenLinks`: how many links of a visible box lead to hidden boxes.
  */
-export type ShownNode = TreeNode & { hidden?: 'collapsed' | 'kept'; hiddenLinks?: number };
-export interface ShownTree { nodes: ShownNode[]; links: TreeLink[] }
+export type ShownNode = TreeNode & { hidden?: 'collapsed' | 'kept'; hiddenLinks?: number; inHidden?: boolean };
+/** `toHidden`: a link that stays only because its hidden end holds the current step or trace; drawn faint and dotted. */
+export type ShownLink = TreeLink & { toHidden?: boolean };
+export interface ShownTree { nodes: ShownNode[]; links: ShownLink[] }
 
 /**
  * The tree as the canvas draws it with some boxes hidden. A hidden box stays as a closed stub and everything inside
@@ -30,11 +32,14 @@ export function applyHidden(tree: TreeDto, hidden: ReadonlySet<string>, keep: re
     return found;
   };
 
+  /** Inside (or itself) a hidden box kept open for the current step or trace. */
+  const inKept = (id: string): boolean => { for (let a: string | null = id; a !== null; a = parentOf(a)) if (kept.has(a)) return true; return false; };
+
   const counts = new Map<string, number>();
-  const links: TreeLink[] = [];
+  const links: ShownLink[] = [];
   for (const l of tree.links) {
     const s = stubOf(l.src); const d = stubOf(l.dst);
-    if (s === null && d === null) { links.push(l); continue; }
+    if (s === null && d === null) { links.push(inKept(l.src) || inKept(l.dst) ? { ...l, toHidden: true } : l); continue; }
     if (s === null) counts.set(l.src, (counts.get(l.src) ?? 0) + l.count);
     if (d === null) counts.set(l.dst, (counts.get(l.dst) ?? 0) + l.count);
   }
@@ -46,6 +51,7 @@ export function applyHidden(tree: TreeDto, hidden: ReadonlySet<string>, keep: re
     const extra: Partial<ShownNode> = {};
     if (stub === n.id) Object.assign(extra, { open: false, hidden: 'collapsed' });
     else if (kept.has(n.id)) extra.hidden = 'kept';
+    else if (inKept(n.id)) extra.inHidden = true;
     const c = counts.get(n.id);
     if (c !== undefined) extra.hiddenLinks = c;
     nodes.push(Object.keys(extra).length === 0 ? n : { ...n, ...extra });

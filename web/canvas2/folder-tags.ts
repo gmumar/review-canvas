@@ -6,7 +6,7 @@ const FN_TAG_MAX_W = 280;
 const TAG_H = 22;
 const tagWidth = (text: string): number => text.length * 7.2 + 20; // 12 px Atkinson Hyperlegible Next, plus padding
 
-export interface TagBox { id: string; text: string; x: number; y: number; w: number; depth: number; boxW: number; boxH: number; changed: boolean; fn?: 'kept' | 'at'; file?: boolean }
+export interface TagBox { id: string; text: string; x: number; y: number; w: number; depth: number; boxW: number; boxH: number; changed: boolean; fn?: 'kept' | 'at'; file?: boolean; hid?: boolean }
 
 /**
  * Name tags for folders at the top left of their boxes, in view pixels. Outer folders go first; a tag that would

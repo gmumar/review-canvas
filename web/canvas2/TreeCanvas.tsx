@@ -13,7 +13,7 @@ import { rowName } from './page-layout.ts';
 import { follow, nudge, onScreen, pickView, readableUnion, type Viewport } from './view-pick.ts';
 import { labelPoint } from './route.ts';
 import { layoutTree, linkKey, union, type Box, type Layout } from './tree-layout.ts';
-import type { ShownNode, ShownTree } from './hide.ts';
+import type { ShownLink, ShownNode, ShownTree } from './hide.ts';
 import { EyeOff } from '../shell/HiddenChip.tsx';
 import { DURATION_MS, easeOut, useTween, type Frame } from './tween.ts';
 import { FN_TAG_ZOOM, FOLDER_TAG_ZOOM, placeTags, type TagBox } from './folder-tags.ts';
@@ -122,7 +122,7 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
       </div>
     );
   }
-  const cls = `bx k-${kind}${look === 'page' ? ' page' : ''} ${n.open ? 'open' : 'closed'}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
+  const cls = `bx k-${kind}${look === 'page' ? ' page' : ''}${n.hidden === 'kept' ? ' hid' : ''} ${n.open ? 'open' : 'closed'}${n.kind === 'more' ? ' more' : changed ? ' changed' : ' plain'}${n.kept ? ' kept' : ''}${leaving ? ' leaving' : ''}`;
   return (
     <div className={cls} style={{ opacity }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)}>
       <button className="bx-head nodrag nopan" onClick={() => onClick(n)} aria-expanded={n.kind === 'symbol' ? undefined : n.open} title={`${KIND_NAME[kind]} ${n.label}${n.desc !== undefined ? ` — ${n.desc.text}` : ''}`} tabIndex={leaving ? -1 : 0}>
@@ -176,7 +176,7 @@ function EdgeLabels({ items, settled }: { items: LabelItem[]; settled: boolean }
  * Folder names, open file names and highlighted function names that stay readable at every zoom:
  * when the boxes' own text is too small, a tag sits over it.
  */
-function FolderTags({ frame, nodeOf, depth, focus }: { frame: Frame; nodeOf: (id: string) => TreeNode | undefined; depth: (id: string) => number; focus: string | null }) {
+function FolderTags({ frame, nodeOf, depth, focus }: { frame: Frame; nodeOf: (id: string) => ShownNode | undefined; depth: (id: string) => number; focus: string | null }) {
   const [tx, ty, k] = useStore((st) => st.transform, sameView);
   const size = useStore((st) => ({ w: st.width, h: st.height }), (a, b) => a.w === b.w && a.h === b.h);
   const tags = useMemo(() => {
@@ -187,14 +187,14 @@ function FolderTags({ frame, nodeOf, depth, focus }: { frame: Frame; nodeOf: (id
       if (p.leaving || p.opacity < 0.5 || n === undefined || n.kind === 'root') continue;
       const at = { x: p.box.x * k + tx, y: p.box.y * k + ty, w: 0, depth: depth(id), boxW: p.box.w * k, boxH: p.box.h * k, changed: n.tone === 'changed' };
       if (n.kind === 'symbol' && (n.kept || id === focus)) boxes.push({ id, text: rowName(n), ...at, fn: id === focus ? 'at' : 'kept' });
-      else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'folder') boxes.push({ id, text: n.label === '.' ? 'root files' : n.label, ...at });
-      else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'file' && n.open) boxes.push({ id, text: n.label, ...at, file: true });
+      else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'folder') boxes.push({ id, text: `${n.label === '.' ? 'root files' : n.label}${n.hidden !== undefined ? ' · hidden' : ''}`, ...at, hid: n.hidden !== undefined });
+      else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'file' && n.open) boxes.push({ id, text: `${n.label}${n.hidden !== undefined ? ' · hidden' : ''}`, ...at, file: true, hid: n.hidden !== undefined });
     }
     return placeTags(boxes, size.w, size.h);
   }, [frame, nodeOf, depth, focus, tx, ty, k, size]);
   return (
     <div className="folder-layer" aria-hidden="true">
-      {tags.map((t) => <div key={t.id} className={`folder-tag${t.fn !== undefined ? ` fn ${t.fn}` : ''}${t.file === true ? ' file' : ''}${t.fn === undefined && t.changed ? ' changed' : ''}`} style={{ left: t.x, top: t.y, width: t.w }}>{t.text}</div>)}
+      {tags.map((t) => <div key={t.id} className={`folder-tag${t.fn !== undefined ? ` fn ${t.fn}` : ''}${t.file === true ? ' file' : ''}${t.fn === undefined && t.changed ? ' changed' : ''}${t.hid === true ? ' hid' : ''}`} style={{ left: t.x, top: t.y, width: t.w }}>{t.text}</div>)}
     </div>
   );
 }
@@ -360,7 +360,7 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
       nodes.push({
         id, type: 'box', position: { x: placed.box.x, y: placed.box.y }, width: placed.box.w, height: placed.box.h,
         zIndex: depth(id), focusable: false, selectable: false, draggable: false,
-        data: { n, look: lookOf(n), at: n.kind === 'symbol' && id === focus, opacity: placed.opacity * (faded.has(id) || n.hidden === 'kept' ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox, onHide, onUnhide } satisfies BoxData,
+        data: { n, look: lookOf(n), at: n.kind === 'symbol' && id === focus, opacity: placed.opacity * (faded.has(id) || n.hidden === 'kept' || (n.inHidden === true && !n.kept) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox, onHide, onUnhide } satisfies BoxData,
       } as Node);
     }
     return nodes;
@@ -397,7 +397,7 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
     const canvasItems: CanvasLinkItem[] = drawnLinks.map(({ l, route }) => {
       const sp = nodeOf(l.src)?.parent ?? null;
       const look = looks.get(linkKey(l));
-      return { id: linkKey(l), route, bounds: routeBounds(route), link: l, bright: look?.bright ?? false, pointer: look?.force ?? false, inPage: sp !== null && sp === nodeOf(l.dst)?.parent && isPage(nodeOf(sp)) };
+      return { id: linkKey(l), route, bounds: routeBounds(route), link: l, bright: look?.bright ?? false, pointer: look?.force ?? false, toHidden: (l as ShownLink).toHidden === true, inPage: sp !== null && sp === nodeOf(l.dst)?.parent && isPage(nodeOf(sp)) };
     });
     // A link inside one open file runs along the page's gutter: it has no room for a label.
     const inPage = new Set(canvasItems.filter((c) => c.inPage).map((c) => c.id));

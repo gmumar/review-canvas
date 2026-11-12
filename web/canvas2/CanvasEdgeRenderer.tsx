@@ -10,6 +10,8 @@ export interface CanvasLinkItem extends BoundedRoute {
   inPage: boolean;
   /** Lit by the pointer (a hovered box, edge, or call in the drawer): drawn as a moving dashed line. */
   pointer?: boolean;
+  /** Leads to a hidden card kept open for the current step or trace: drawn faint and dotted. */
+  toHidden?: boolean;
 }
 
 interface CanvasEdgeRendererProps {
@@ -102,6 +104,7 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
       const maxY = (-ty + height) / zoom + 50;
 
       // Group routes by visual style for single-pass GPU batch drawing
+      const hiddenRoutes: Pt[][] = [];
       const faintSolid: Pt[][] = [];
       const faintAi: Pt[][] = [];
       const brightSolid: Pt[][] = [];
@@ -125,6 +128,8 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         } else if (item.link.flow) {
           hasFlow = true;
           flowRoutes.push(item.route);
+        } else if (item.toHidden === true) {
+          hiddenRoutes.push(item.route);
         } else if (item.bright) {
           if (item.link.trust === 'ai') brightAi.push(item.route);
           else brightSolid.push(item.route);
@@ -163,6 +168,7 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         ctx.restore();
       };
 
+      strokeBatch(hiddenRoutes, FAINT_COLOR, 1, 0.2, [1.5, 4]);
       strokeBatch(faintSolid, FAINT_COLOR, 1.25, 0.35);
       strokeBatch(faintAi, FAINT_COLOR, 1.25, 0.35, [6, 5]);
       strokeBatch(inPageRoutes, IN_PAGE_COLOR, 1, 1);
