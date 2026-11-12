@@ -90,8 +90,30 @@ describe('drawRoutePath and drawArrowhead', () => {
   });
 });
 
-it('links to hidden cards are drawn plain and fainter than ordinary links, never dashed (dashes are slow to redraw every frame)', async () => {
-  const { HIDDEN_LINK_STYLE } = await import('../../web/canvas2/edge-canvas.ts');
-  expect(HIDDEN_LINK_STYLE.dash).toBeUndefined();
-  expect(HIDDEN_LINK_STYLE.opacity).toBeLessThan(0.35);
+it('links to hidden cards are drawn as plain stubs, never dashed (dashes are slow to redraw every frame)', async () => {
+  const { HIDDEN_STUB_STYLE } = await import('../../web/canvas2/edge-canvas.ts');
+  expect(HIDDEN_STUB_STYLE.dash).toBeUndefined();
+  expect(HIDDEN_STUB_STYLE.length).toBeGreaterThan(0);
+});
+
+describe('hiddenStub', () => {
+  it('keeps the part of the route next to the visible end, up to the given length', async () => {
+    const { hiddenStub } = await import('../../web/canvas2/edge-canvas.ts');
+    const route = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 300 }];
+    // Hidden at the end: the stub starts at the visible start and stops 150 along.
+    expect(hiddenStub(route, 'end', 150)).toEqual({ path: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }], cut: { x: 100, y: 50 }, dir: { x: 0, y: 1 } });
+    // Hidden at the start: walk back from the visible end.
+    expect(hiddenStub(route, 'start', 100)).toEqual({ path: [{ x: 100, y: 300 }, { x: 100, y: 200 }], cut: { x: 100, y: 200 }, dir: { x: 0, y: -1 } });
+  });
+  it('never goes past 60% of a short route, so the break sits clear of the hidden card', async () => {
+    const { hiddenStub } = await import('../../web/canvas2/edge-canvas.ts');
+    expect(hiddenStub([{ x: 0, y: 0 }, { x: 50, y: 0 }], 'end', 150).cut).toEqual({ x: 30, y: 0 });
+  });
+});
+
+it('routeEndAt picks the route end next to a box, whichever way the route runs', async () => {
+  const { routeEndAt } = await import('../../web/canvas2/edge-canvas.ts');
+  const box = { x: 200, y: -10, w: 50, h: 20 };
+  expect(routeEndAt([{ x: 0, y: 0 }, { x: 199, y: 0 }], box)).toBe('end');
+  expect(routeEndAt([{ x: 199, y: 0 }, { x: 0, y: 0 }], box)).toBe('start');
 });

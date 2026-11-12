@@ -24,9 +24,9 @@ test('a hidden box collapses: its children go, it stays as a closed stub', () =>
   expect(t.nodes.find((n) => n.id === 'tests')).toMatchObject({ open: false, hidden: 'collapsed' });
 });
 
-test('links to a hidden box or anything inside it are dropped and counted on the visible end', () => {
+test('links to a hidden box or anything inside it end at the stub, one per pair, marked with the hidden end; the visible end counts them', () => {
   const t = applyHidden(tree, new Set(['tests']), []);
-  expect(t.links.map((l) => `${l.src}>${l.dst}`)).toEqual(['app/a>lib']);
+  expect(t.links.map((l) => `${l.src}>${l.dst}:${l.hiddenEnd ?? '-'}:${l.count}`)).toEqual(['tests>app/a:src:2', 'tests>app/b:src:1', 'app/a>lib:-:1', 'lib>tests:dst:1']);
   const by = new Map(t.nodes.map((n) => [n.id, n.hiddenLinks ?? 0]));
   expect(by.get('app/a')).toBe(2);
   expect(by.get('app/b')).toBe(1);
@@ -34,24 +34,32 @@ test('links to a hidden box or anything inside it are dropped and counted on the
   expect(by.get('tests')).toBe(0);
 });
 
-test('a hidden leaf drops only its own links', () => {
-  const t = applyHidden(tree, new Set(['lib']), []);
-  expect(t.links.map((l) => `${l.src}>${l.dst}`)).toEqual(['tests/t1>app/a', 'tests/t2>app/b', 'tests/t1>tests/t2']);
-  expect(t.nodes.find((n) => n.id === 'app/a')?.hiddenLinks).toBe(1);
-  expect(t.nodes.find((n) => n.id === 'tests')?.hiddenLinks).toBe(1);
+test('two links from the same visible box into one hidden box become one stub', () => {
+  const t2: TreeDto = { nodes: tree.nodes, links: [link('app/a', 'tests/t1'), link('app/a', 'tests/t2', 3)] };
+  expect(applyHidden(t2, new Set(['tests']), []).links).toMatchObject([{ src: 'app/a', dst: 'tests', count: 4, hiddenEnd: 'dst' }]);
 });
 
-test('a hidden box holding a kept item (a step or traced flow) stays open and keeps its links, marked as hidden', () => {
+test('a hidden leaf keeps its links as stubs', () => {
+  const t = applyHidden(tree, new Set(['lib']), []);
+  expect(t.links.map((l) => `${l.src}>${l.dst}:${l.hiddenEnd ?? '-'}`)).toEqual(['tests/t1>app/a:-', 'tests/t2>app/b:-', 'tests/t1>tests/t2:-', 'app/a>lib:dst', 'lib>tests:src']);
+  expect(t.nodes.find((n) => n.id === 'app/a')?.hiddenLinks).toBe(1);
+});
+
+test('a hidden box holding a kept item (a step or traced flow) stays open; its links become stubs', () => {
   const t = applyHidden(tree, new Set(['tests']), ['tests/t1']);
   expect(t.nodes.map((n) => n.id)).toContain('tests/t1');
   expect(t.nodes.find((n) => n.id === 'tests')).toMatchObject({ open: true, hidden: 'kept' });
-  expect(t.links).toHaveLength(5);
-  // Links touching the hidden box are marked, the rest are not; its other contents are marked as inside it.
-  expect(t.links.filter((l) => l.toHidden === true).map((l) => `${l.src}>${l.dst}`)).toEqual(['tests/t1>app/a', 'tests/t2>app/b', 'tests/t1>tests/t2', 'lib>tests']);
+  // Links with one end inside the hidden box are stubs; a link with both ends inside it is not drawn.
+  expect(t.links.map((l) => `${l.src}>${l.dst}:${l.hiddenEnd ?? '-'}`)).toEqual(['tests/t1>app/a:src', 'tests/t2>app/b:src', 'app/a>lib:-', 'lib>tests:dst']);
   expect(t.nodes.find((n) => n.id === 'tests/t2')?.inHidden).toBe(true);
   expect(t.nodes.find((n) => n.id === 'app/a')?.inHidden).toBeUndefined();
 });
 
 test('hidden ids that are not in the tree are ignored', () => {
   expect(applyHidden(tree, new Set(['nope']), [])).toEqual(tree);
+});
+
+test('trace links into a hidden box kept open for the trace stay whole', () => {
+  const flowTree: TreeDto = { nodes: tree.nodes, links: [{ ...link('app/a', 'tests/t1'), flow: true }] };
+  expect(applyHidden(flowTree, new Set(['tests']), ['tests/t1']).links).toEqual(flowTree.links);
 });

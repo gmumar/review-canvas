@@ -111,7 +111,42 @@ export function findHitEdge(items: BoundedRoute[], px: number, py: number, thres
 }
 
 /**
- * Links to a hidden card kept open for a step or trace: plain, thin and very faint. Never dashed: these can be hundreds
- * of long routes redrawn every frame while a trace animates, and dashed strokes are far slower to draw.
+ * The visible part of a link whose other end is hidden: from the visible end of the route (the end away from
+ * `hiddenAt`) along it for `maxLen`, at most 60% of the route. `cut` is where it stops and `dir` the unit direction it
+ * was heading, for the break mark and label.
  */
-export const HIDDEN_LINK_STYLE: { width: number; opacity: number; dash?: number[] } = { width: 1, opacity: 0.12 };
+export function hiddenStub(route: Pt[], hiddenAt: 'start' | 'end', maxLen: number): { path: Pt[]; cut: Pt; dir: Pt } {
+  const pts = hiddenAt === 'end' ? route : [...route].reverse();
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y);
+  let left = Math.min(maxLen, total * 0.6);
+  const path: Pt[] = [pts[0]!];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!; const b = pts[i]!;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len === 0) continue;
+    const dir = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    if (len >= left) {
+      const cut = { x: a.x + dir.x * left, y: a.y + dir.y * left };
+      path.push(cut);
+      return { path, cut, dir };
+    }
+    path.push(b);
+    left -= len;
+  }
+  const a = pts[pts.length - 2] ?? pts[0]!; const b = pts[pts.length - 1]!;
+  const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  return { path, cut: b, dir: { x: (b.x - a.x) / len, y: (b.y - a.y) / len } };
+}
+
+/** Which end of a route touches `box`: the end nearer to it. Layout may route an edge from its target to its source. */
+export function routeEndAt(route: Pt[], box: { x: number; y: number; w: number; h: number }): 'start' | 'end' {
+  const d = (p: Pt): number => Math.hypot(Math.max(box.x - p.x, 0, p.x - (box.x + box.w)), Math.max(box.y - p.y, 0, p.y - (box.y + box.h)));
+  return d(route[0]!) <= d(route[route.length - 1]!) ? 'start' : 'end';
+}
+
+/**
+ * A link to a hidden card is drawn as a short plain stub from the visible end, a `//` break and the word "hidden".
+ * Never dashed: there can be hundreds of these, redrawn every frame while a trace animates, and dashes are slow.
+ */
+export const HIDDEN_STUB_STYLE: { width: number; opacity: number; length: number; dash?: number[] } = { width: 1.25, opacity: 0.85, length: 140 };

@@ -4,7 +4,7 @@ import '@xyflow/react/dist/style.css';
 import type { TreeDto, TreeNode } from '../api.ts';
 import { edgeFocus, type EdgeInfo } from './edge-focus.ts';
 import { CanvasEdgeRenderer, type CanvasLinkItem } from './CanvasEdgeRenderer.tsx';
-import { findHitEdge, routeBounds } from './edge-canvas.ts';
+import { findHitEdge, routeBounds, routeEndAt } from './edge-canvas.ts';
 import { linkLabel, linkTitle } from './link-label.ts';
 import { compactPrs } from './pills.ts';
 import { boxKind, KIND_NAME } from './box-kind.ts';
@@ -12,7 +12,7 @@ import { KindIcon } from './KindIcon.tsx';
 import { rowName } from './page-layout.ts';
 import { follow, nudge, onScreen, pickView, readableUnion, type Viewport } from './view-pick.ts';
 import { labelPoint } from './route.ts';
-import { layoutTree, linkKey, union, type Box, type Layout } from './tree-layout.ts';
+import { layoutTree, linkKey, union, type Box, type Layout, type Pt } from './tree-layout.ts';
 import type { ShownLink, ShownNode, ShownTree } from './hide.ts';
 import { EyeOff } from '../shell/HiddenChip.tsx';
 import { DURATION_MS, easeOut, useTween, type Frame } from './tween.ts';
@@ -394,16 +394,25 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
     for (const [id, box] of target) if (nodeOf(id)?.open === false) blocks.push(box);
     const looks = edgeFocus(infos, { hoverBox, hoverEdge: lit, at: focus, kept, only, blocks });
 
+    // A link to a hidden card: which route end is at that card (layout may run a route either way), and whether it points in.
+    const stubLook = (l: ShownLink, route: Pt[]): Pick<CanvasLinkItem, 'hiddenAt' | 'arrowIn'> => {
+      if (l.hiddenEnd === undefined) return {};
+      const box = target?.get(l.hiddenEnd === 'src' ? l.src : l.dst);
+      const hiddenAt = box === undefined ? (l.hiddenEnd === 'src' ? 'start' : 'end') : routeEndAt(route, box);
+      return { hiddenAt, arrowIn: l.hiddenEnd === 'src' };
+    };
     const canvasItems: CanvasLinkItem[] = drawnLinks.map(({ l, route }) => {
       const sp = nodeOf(l.src)?.parent ?? null;
       const look = looks.get(linkKey(l));
-      return { id: linkKey(l), route, bounds: routeBounds(route), link: l, bright: look?.bright ?? false, pointer: look?.force ?? false, toHidden: (l as ShownLink).toHidden === true, inPage: sp !== null && sp === nodeOf(l.dst)?.parent && isPage(nodeOf(sp)) };
+      return { id: linkKey(l), route, bounds: routeBounds(route), link: l, bright: look?.bright ?? false, pointer: look?.force ?? false, ...stubLook(l as ShownLink, route), inPage: sp !== null && sp === nodeOf(l.dst)?.parent && isPage(nodeOf(sp)) };
     });
     // A link inside one open file runs along the page's gutter: it has no room for a label.
     const inPage = new Set(canvasItems.filter((c) => c.inPage).map((c) => c.id));
+    // A stub to a hidden card says "hidden" itself: no edge label.
+    const stubbed = new Set(canvasItems.filter((c) => c.hiddenAt !== undefined).map((c) => c.id));
     const labels: LabelItem[] = infos.flatMap((e) => {
       const look = looks.get(e.id);
-      return look?.label === true && !inPage.has(e.id) ? [{ id: e.id, x: e.cx, y: e.cy, text: e.text, flow: e.flow, force: look.force }] : [];
+      return look?.label === true && !inPage.has(e.id) && !stubbed.has(e.id) ? [{ id: e.id, x: e.cx, y: e.cy, text: e.text, flow: e.flow, force: look.force }] : [];
     });
     return { canvasItems, labels };
   }, [target, routes, tree, focus, hoverBox, lit, nodeOf]);

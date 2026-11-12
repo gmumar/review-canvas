@@ -2,7 +2,7 @@ import { memo, useEffect, useRef } from 'react';
 import { useStoreApi } from '@xyflow/react';
 import type { Pt } from './tree-layout.ts';
 import type { TreeLink } from '../api.ts';
-import { drawArrowhead, drawRoutePath, HIDDEN_LINK_STYLE, type BoundedRoute } from './edge-canvas.ts';
+import { drawArrowhead, drawRoutePath, HIDDEN_STUB_STYLE, hiddenStub, type BoundedRoute } from './edge-canvas.ts';
 
 export interface CanvasLinkItem extends BoundedRoute {
   link: TreeLink;
@@ -10,8 +10,10 @@ export interface CanvasLinkItem extends BoundedRoute {
   inPage: boolean;
   /** Lit by the pointer (a hovered box, edge, or call in the drawer): drawn as a moving dashed line. */
   pointer?: boolean;
-  /** Leads to a hidden card kept open for the current step or trace: drawn very faint (see HIDDEN_LINK_STYLE). */
-  toHidden?: boolean;
+  /** Which end of the route is at a hidden card: only a stub from the other end is drawn, ending in a break and "hidden"
+   *  (HIDDEN_STUB_STYLE). `arrowIn`: the link points at the visible end, so the stub gets an arrowhead there. */
+  hiddenAt?: 'start' | 'end';
+  arrowIn?: boolean;
 }
 
 interface CanvasEdgeRendererProps {
@@ -29,6 +31,7 @@ const BRIGHT_COLOR = '#A7AFCC';
 const HOVER_COLOR = '#ECEEF3';
 const FLOW_COLOR = '#93A2FF';
 const IN_PAGE_COLOR = '#485069';
+const STUB_COLOR = '#8A92B0';
 
 function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: CanvasEdgeRendererProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -104,7 +107,7 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
       const maxY = (-ty + height) / zoom + 50;
 
       // Group routes by visual style for single-pass GPU batch drawing
-      const hiddenRoutes: Pt[][] = [];
+      const hiddenStubs: { route: Pt[]; at: 'start' | 'end'; arrowIn: boolean }[] = [];
       const faintSolid: Pt[][] = [];
       const faintAi: Pt[][] = [];
       const brightSolid: Pt[][] = [];
@@ -128,8 +131,8 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         } else if (item.link.flow) {
           hasFlow = true;
           flowRoutes.push(item.route);
-        } else if (item.toHidden === true) {
-          hiddenRoutes.push(item.route);
+        } else if (item.hiddenAt !== undefined) {
+          hiddenStubs.push({ route: item.route, at: item.hiddenAt, arrowIn: item.arrowIn === true });
         } else if (item.bright) {
           if (item.link.trust === 'ai') brightAi.push(item.route);
           else brightSolid.push(item.route);
@@ -168,7 +171,36 @@ function CanvasEdgeRendererImpl({ host, items, hoverEdge, settled, reduced }: Ca
         ctx.restore();
       };
 
-      strokeBatch(hiddenRoutes, FAINT_COLOR, HIDDEN_LINK_STYLE.width, HIDDEN_LINK_STYLE.opacity, HIDDEN_LINK_STYLE.dash);
+      if (hiddenStubs.length > 0) {
+        // Stub line, then a `//` break across it, then "hidden"; an arrowhead at the visible end when the hidden end calls it.
+        ctx.save();
+        ctx.strokeStyle = STUB_COLOR; ctx.fillStyle = STUB_COLOR;
+        ctx.lineWidth = HIDDEN_STUB_STYLE.width; ctx.globalAlpha = HIDDEN_STUB_STYLE.opacity;
+        const stubs = hiddenStubs.map((h) => ({ ...hiddenStub(h.route, h.at, HIDDEN_STUB_STYLE.length), arrowIn: h.arrowIn }));
+        ctx.beginPath();
+        for (const s of stubs) {
+          drawRoutePath(ctx, s.path);
+          const n = { x: -s.dir.y, y: s.dir.x };
+          const slash = { x: n.x * 0.85 + s.dir.x * 0.5, y: n.y * 0.85 + s.dir.y * 0.5 };
+          for (const off of [-2.5, 2.5]) {
+            const c = { x: s.cut.x + s.dir.x * (off + 4), y: s.cut.y + s.dir.y * (off + 4) };
+            ctx.moveTo(c.x - slash.x * 6, c.y - slash.y * 6);
+            ctx.lineTo(c.x + slash.x * 6, c.y + slash.y * 6);
+          }
+        }
+        ctx.stroke();
+        ctx.beginPath();
+        for (const s of stubs) if (s.arrowIn && s.path.length >= 2) drawArrowhead(ctx, s.path[1]!, s.path[0]!);
+        ctx.fill();
+        ctx.font = '11px system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        for (const s of stubs) {
+          ctx.textAlign = s.dir.x < -0.3 ? 'right' : s.dir.x > 0.3 ? 'left' : 'center';
+          const gap = Math.abs(s.dir.x) > 0.3 ? 14 : 18;
+          ctx.fillText('hidden', s.cut.x + s.dir.x * gap, s.cut.y + s.dir.y * gap);
+        }
+        ctx.restore();
+      }
       strokeBatch(faintSolid, FAINT_COLOR, 1.25, 0.35);
       strokeBatch(faintAi, FAINT_COLOR, 1.25, 0.35, [6, 5]);
       strokeBatch(inPageRoutes, IN_PAGE_COLOR, 1, 1);
