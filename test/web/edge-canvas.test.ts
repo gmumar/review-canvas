@@ -93,21 +93,21 @@ describe('drawRoutePath and drawArrowhead', () => {
 it('links to hidden cards are drawn as plain stubs, never dashed (dashes are slow to redraw every frame)', async () => {
   const { HIDDEN_STUB_STYLE } = await import('../../web/canvas2/edge-canvas.ts');
   expect(HIDDEN_STUB_STYLE.dash).toBeUndefined();
-  expect(HIDDEN_STUB_STYLE.length).toBeGreaterThan(0);
+  expect(HIDDEN_STUB_STYLE.gap).toBeGreaterThan(0);
 });
 
 describe('hiddenStub', () => {
-  it('keeps the part of the route next to the visible end, up to the given length', async () => {
+  it('runs from the visible end to `gap` short of the hidden end, so the break sits by the hidden card', async () => {
     const { hiddenStub } = await import('../../web/canvas2/edge-canvas.ts');
     const route = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 300 }];
-    // Hidden at the end: the stub starts at the visible start and stops 150 along.
-    expect(hiddenStub(route, 'end', 150)).toEqual({ path: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }], cut: { x: 100, y: 50 }, dir: { x: 0, y: 1 } });
-    // Hidden at the start: walk back from the visible end.
-    expect(hiddenStub(route, 'start', 100)).toEqual({ path: [{ x: 100, y: 300 }, { x: 100, y: 200 }], cut: { x: 100, y: 200 }, dir: { x: 0, y: -1 } });
+    // Hidden at the end (400 long): stops 20 short of it.
+    expect(hiddenStub(route, 'end', 20)).toEqual({ path: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 280 }], cut: { x: 100, y: 280 }, dir: { x: 0, y: 1 } });
+    // Hidden at the start: walk back from the visible end and stop 20 short of the start.
+    expect(hiddenStub(route, 'start', 20)).toEqual({ path: [{ x: 100, y: 300 }, { x: 100, y: 0 }, { x: 20, y: 0 }], cut: { x: 20, y: 0 }, dir: { x: -1, y: 0 } });
   });
-  it('never goes past 60% of a short route, so the break sits clear of the hidden card', async () => {
+  it('keeps at least 40% of a short route', async () => {
     const { hiddenStub } = await import('../../web/canvas2/edge-canvas.ts');
-    expect(hiddenStub([{ x: 0, y: 0 }, { x: 50, y: 0 }], 'end', 150).cut).toEqual({ x: 30, y: 0 });
+    expect(hiddenStub([{ x: 0, y: 0 }, { x: 30, y: 0 }], 'end', 20).cut).toEqual({ x: 12, y: 0 });
   });
 });
 
