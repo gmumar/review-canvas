@@ -453,7 +453,7 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
     <div className={`tree-canvas${settled ? ' settled' : ''}`} ref={host}>
       <CanvasEdgeRenderer host={host} items={canvasItems} hoverEdge={lit} settled={settled} reduced={reduced} />
       <ReactFlow<Node, Edge> nodes={nodes} edges={NO_EDGES} nodeTypes={nodeTypes} minZoom={0.05} maxZoom={1.5}
-        panOnDrag zoomOnScroll nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
+        panOnDrag panOnScroll zoomOnScroll={false} zoomOnPinch nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
         zoomOnDoubleClick={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }} colorMode="dark" />
       <EdgeLabels items={labels} settled={settled} />
       <FolderTags frame={frame} nodeOf={nodeOf} depth={depth} focus={focus} />
