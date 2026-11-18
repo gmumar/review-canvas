@@ -5,6 +5,7 @@ describe('boxKind', () => {
   it('tells folders, file groups, files and each kind of symbol apart', () => {
     expect(boxKind({ kind: 'dir', id: 'dir:src' })).toBe('folder');
     expect(boxKind({ kind: 'area', id: 'area:backend' })).toBe('folder');
+    expect(boxKind({ kind: 'area', id: 'area:.' })).toBe('group'); // root files: not a real folder
     expect(boxKind({ kind: 'files', id: 'files:src' })).toBe('group');
     expect(boxKind({ kind: 'file', id: 'file:src/a.ts' })).toBe('file');
     expect(boxKind({ kind: 'more', id: 'more:dir:src' })).toBe('more');

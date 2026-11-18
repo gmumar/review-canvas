@@ -126,7 +126,7 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
   return (
     <div className={cls} style={{ opacity }} onMouseEnter={() => onHover(n.id)} onMouseLeave={() => onHover(null)}>
       <button className="bx-head nodrag nopan" onClick={() => onClick(n)} aria-expanded={n.kind === 'symbol' ? undefined : n.open} title={`${KIND_NAME[kind]} ${n.label}${n.desc !== undefined ? ` — ${n.desc.text}` : ''}`} tabIndex={leaving ? -1 : 0}>
-        <span className={`cd-dot${changed ? '' : ' off'}`} />
+        {n.id !== 'area:.' && <span className={`cd-dot${changed ? '' : ' off'}`} />}
         <KindIcon kind={kind} />
         <span className="bx-label">{n.label}</span>
         {n.open && n.risk !== undefined && (look === 'page' ? <span className="cd-badge icon-only" title={n.risk}><Warn /></span> : <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>)}
@@ -187,7 +187,7 @@ function FolderTags({ frame, nodeOf, depth, focus }: { frame: Frame; nodeOf: (id
       if (p.leaving || p.opacity < 0.5 || n === undefined || n.kind === 'root') continue;
       const at = { x: p.box.x * k + tx, y: p.box.y * k + ty, w: 0, depth: depth(id), boxW: p.box.w * k, boxH: p.box.h * k, changed: n.tone === 'changed' };
       if (n.kind === 'symbol' && (n.kept || id === focus)) boxes.push({ id, text: rowName(n), ...at, fn: id === focus ? 'at' : 'kept' });
-      else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'folder') boxes.push({ id, text: `${n.label === '.' ? 'root files' : n.label}${n.hidden !== undefined ? ' · hidden' : ''}`, ...at, hid: n.hidden !== undefined });
+      else if (k < FOLDER_TAG_ZOOM && (boxKind(n) === 'folder' || id === 'area:.')) boxes.push({ id, text: `${n.label === '.' ? 'root files' : n.label}${n.hidden !== undefined ? ' · hidden' : ''}`, ...at, hid: n.hidden !== undefined });
       else if (k < FOLDER_TAG_ZOOM && boxKind(n) === 'file' && n.open) boxes.push({ id, text: `${n.label}${n.hidden !== undefined ? ' · hidden' : ''}`, ...at, file: true, hid: n.hidden !== undefined });
     }
     return placeTags(boxes, size.w, size.h);

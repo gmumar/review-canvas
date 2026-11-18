@@ -3,6 +3,8 @@ export type BoxKind = 'folder' | 'group' | 'file' | 'function' | 'class' | 'type
 
 /** The look for a tree node. A symbol's kind is the last `:kind` of its id (`sym:path#name:function~2`). */
 export function boxKind(n: { kind: string; id: string }): BoxKind {
+  // The root area ("root files") is the loose files at the top, not a real folder.
+  if (n.id === 'area:.') return 'group';
   switch (n.kind) {
     case 'dir': case 'area': case 'root': return 'folder';
     case 'files': return 'group';
