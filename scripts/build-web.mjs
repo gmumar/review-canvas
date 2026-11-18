@@ -22,3 +22,4 @@ await build({
   logLevel: 'warning',
 });
 await copyFile(resolve(root, 'web/index.html'), resolve(out, 'index.html'));
+await copyFile(resolve(root, 'web/favicon.svg'), resolve(out, 'favicon.svg'));
