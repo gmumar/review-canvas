@@ -24,15 +24,14 @@ export function buildAreas(paths: string[], opts: { maxFiles?: number; minFiles?
         else bySub.set(sub, [f]);
       }
     }
-    // A small root still splits one level when its subdirectories are big enough to be areas of their own.
-    const splitRoot = dir === '.' && [...bySub.values()].some(f => f.length >= minFiles);
-    if ((files.length <= maxFiles && !splitRoot) || bySub.size === 0) {
+    // The root always splits: its area ("root files") holds only the files at the top level, never a folder's files.
+    if (dir !== '.' && (files.length <= maxFiles || bySub.size === 0)) {
       areas.push({ id: `area:${dir}`, dir, files });
       return;
     }
     const rest = [...own];
     for (const [sub, subFiles] of bySub) {
-      if (subFiles.length >= minFiles) split(sub, subFiles);
+      if (dir === '.' || subFiles.length >= minFiles) split(sub, subFiles);
       else rest.push(...subFiles);
     }
     if (rest.length > 0) areas.push({ id: `area:${dir}`, dir, files: rest });

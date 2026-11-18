@@ -5,21 +5,27 @@ import type { CommitGraph } from '../../src/graph/load.ts';
 const many = (dir: string, n: number) => Array.from({ length: n }, (_, i) => `${dir}/f${i}.ts`);
 
 test('buildAreas splits big dirs and groups small ones', () => {
-  const paths = [...many('src/a', 200), ...many('src/b', 200), ...many('src/c', 3), 'README.md'];
+  const paths = [...many('src/a', 200), ...many('src/b', 200), ...many('src/c', 3), ...many('docs', 2), 'README.md'];
   const areas = buildAreas(paths);
-  expect(areas.map((a) => a.id)).toEqual(['area:.', 'area:src', 'area:src/a', 'area:src/b']);
+  expect(areas.map((a) => a.id)).toEqual(['area:.', 'area:docs', 'area:src', 'area:src/a', 'area:src/b']);
   expect(areas.find((a) => a.id === 'area:src')!.files.sort()).toEqual(many('src/c', 3).sort());
   expect(areas.find((a) => a.id === 'area:.')!.files).toEqual(['README.md']);
 });
 
-test('buildAreas keeps small repo as one area', () => {
-  const areas = buildAreas(['a/x.ts', 'b/y.ts']);
-  expect(areas).toEqual([{ id: 'area:.', dir: '.', files: ['a/x.ts', 'b/y.ts'] }]);
+test('the root area never holds a folder\'s files, even in a small repo', () => {
+  const areas = buildAreas(['a/x.ts', 'b/y.ts', 'top.ts']);
+  expect(areas).toEqual([
+    { id: 'area:.', dir: '.', files: ['top.ts'] },
+    { id: 'area:a', dir: 'a', files: ['a/x.ts'] },
+    { id: 'area:b', dir: 'b', files: ['b/y.ts'] },
+  ]);
+  expect(buildAreas(['a/x.ts', 'b/y.ts']).map((a) => a.id)).toEqual(['area:a', 'area:b']);
 });
 
 test('areaOf maps file to area id', () => {
-  const m = areaOf(buildAreas(['a/x.ts']));
-  expect(m.get('a/x.ts')).toBe('area:.');
+  const m = areaOf(buildAreas(['a/x.ts', 'top.ts']));
+  expect(m.get('a/x.ts')).toBe('area:a');
+  expect(m.get('top.ts')).toBe('area:.');
 });
 
 test('areaEdges counts only cross-area edges', () => {
