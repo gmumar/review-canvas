@@ -16,7 +16,7 @@ export interface SymbolFact {
  * `enclosing` is an index into symbols. `receiver` is set on member refs only: the dotted name the member is read from
  * (`services`, `os.environ`, `self`), or `?` when that is not a plain dotted name (`make().run()`).
  */
-export interface RefFact { name: string; kind: 'call' | 'type' | 'class' | 'implementation'; line: number; enclosing: number | null; member: boolean; receiver?: string }
+export interface RefFact { name: string; kind: 'call' | 'type' | 'class' | 'implementation' | 'use'; line: number; enclosing: number | null; member: boolean; receiver?: string }
 export interface ImportFact { source: string; line: number } // quotes and <> stripped
 export interface EntryFact { name: string | null; line: number; kind: 'main' | 'registered' } // name null = the file itself
 export interface FileFacts { symbols: SymbolFact[]; refs: RefFact[]; imports: ImportFact[]; entries: EntryFact[] }

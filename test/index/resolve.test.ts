@@ -97,3 +97,30 @@ test('unresolved member calls keep their receiver', async () => {
   const r = resolveGraph([await mk('m.py', 'def f(d):\n    d.get(1)\n')]);
   expect(r.unresolved).toEqual([{ src: 'sym:m.py#f:function', name: 'get', kind: 'call', path: 'm.py', line: 2, member: true, receiver: 'd' }]);
 });
+
+test('a type named anywhere links as a reference, in every language', async () => {
+  const cases: [string, string, string, string][] = [
+    ['m.py', 'class Base:\n    pass\n\nclass Client(Base):\n    pass\n', 'sym:m.py#Client:class', 'sym:m.py#Base:class'],
+    ['m.py', 'class Base:\n    pass\n\ndef f(x: Base):\n    pass\n', 'sym:m.py#f:function', 'sym:m.py#Base:class'],
+    ['m.js', 'class Base {}\nclass Client extends Base {}\n', 'sym:m.js#Client:class', 'sym:m.js#Base:class'],
+    ['m.ts', 'interface Base {}\nfunction f(x: Array<Base>) {}\n', 'sym:m.ts#f:function', 'sym:m.ts#Base:interface'],
+    ['m.rs', 'struct Base {}\nfn f(x: Vec<Base>) {}\n', 'sym:m.rs#f:function', 'sym:m.rs#Base:class'],
+    ['M.java', 'class Base<T> {}\nclass Client extends Base<String> {}\n', 'sym:M.java#Client:class', 'sym:M.java#Base:class'],
+  ];
+  for (const [path, src, from, to] of cases) {
+    const r = resolveGraph([await mk(path, src)]);
+    expect(has(r, from, to, 'references', 'certain'), `${path}: ${src}`).toBe(true);
+  }
+});
+
+test('type uses skip imports, own containers, non-types and unknown names', async () => {
+  const r = resolveGraph([
+    await mk('a.py', 'from b import Base\n\nclass Client(Base):\n    def copy(self) -> Client:\n        Other = 1\n        return Other\n\ndef Helper():\n    pass\n\ndef g():\n    return Helper, Missing\n'),
+    await mk('b.py', 'class Base:\n    pass\n'),
+  ]);
+  expect(has(r, 'sym:a.py#Client:class', 'sym:b.py#Base:class', 'references', 'likely')).toBe(true);
+  expect(r.edges.some((e) => e.src === 'file:a.py' && e.kind === 'references')).toBe(false); // the import line
+  expect(r.edges.some((e) => e.src === 'sym:a.py#Client.copy:function' && e.kind === 'references')).toBe(false); // own class
+  expect(r.edges.some((e) => e.src === 'sym:a.py#g:function' && e.kind === 'references')).toBe(false); // a function, not a type
+  expect(r.unresolved.filter((u) => u.kind === 'use')).toEqual([]);
+});

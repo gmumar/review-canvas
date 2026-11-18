@@ -34,7 +34,12 @@ interface Sym {
   id: string;
   path: string;
   name: string;
+  kind: string;
+  qualifiedName: string;
 }
+
+/** Symbol kinds a 'use' ref may link to: a bare name elsewhere is too often a local of the same name. */
+const TYPE_KINDS: ReadonlySet<string> = new Set(['class', 'interface', 'type']);
 
 export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved: UnresolvedRef[] } {
   const edgeMap = new Map<string, Edge>();
@@ -66,7 +71,7 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
     const fam = family(f.lang);
     const m = byName.get(fam) ?? byName.set(fam, new Map()).get(fam)!;
     f.facts.symbols.forEach((s, i) => {
-      (m.get(s.name) ?? m.set(s.name, []).get(s.name)!).push({ id: ids[i]!, path: f.path, name: s.name });
+      (m.get(s.name) ?? m.set(s.name, []).get(s.name)!).push({ id: ids[i]!, path: f.path, name: s.name, kind: s.kind, qualifiedName: s.qualifiedName });
     });
   }
 
@@ -116,7 +121,12 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
     for (const ref of f.facts.refs) {
       const src = ref.enclosing === null ? fid : (ids[ref.enclosing] ?? fid);
       const kind: EdgeKind = ref.kind === 'call' ? 'calls' : 'references';
-      const cands = names?.get(ref.name) ?? [];
+      const isUse = ref.kind === 'use';
+      const encQn = ref.enclosing === null ? null : f.facts.symbols[ref.enclosing]?.qualifiedName;
+      const cands = (names?.get(ref.name) ?? []).filter(
+        // A use links only to a type, and never from a member up to its own container (`Client.copy` naming `Client`).
+        (c) => !isUse || (TYPE_KINDS.has(c.kind) && !(c.path === f.path && encQn?.startsWith(`${c.qualifiedName}.`))),
+      );
       const receiver = ref.member ? (ref.receiver ?? '?') : null;
       if (receiver !== null && !SELF_RECEIVERS.has(receiver.split('.')[0]!)) {
         // `services.job_status()`: when the receiver names an imported module, look only there.
@@ -146,6 +156,7 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
         add(src, cands[0]!.id, kind, 'likely', 'rule');
         continue;
       }
+      if (isUse) continue; // most capitalized names are not ours (builtins, library types): not worth a gap
       unresolved.push({ src, name: ref.name, kind: ref.kind, path: f.path, line: ref.line, member: ref.member, receiver });
     }
   }

@@ -6,6 +6,13 @@ import type { LoadedLanguage } from '../lang/registry.ts';
 const SYMBOL_KINDS = new Set<string>(['function', 'method', 'class', 'interface', 'type', 'module', 'constant', 'macro']);
 const REF_KINDS = new Set<string>(['call', 'type', 'class', 'implementation']);
 
+/** Leaves that may name a type in any grammar. A plain `identifier` counts only when capitalized, like a class name. */
+const USE_LEAF = new Set(['identifier', 'type_identifier']);
+const CAPITALIZED = /^[A-Z]/;
+/** Ancestors whose names are bindings, not uses: imports (`from x import Client`) and includes. */
+const NOT_USE = /import|use_declaration|preproc_include/;
+const SELF = new Set(['self', 'this', 'cls', 'super']);
+
 interface Def {
   node: Parser.SyntaxNode;
   name: string;
@@ -63,7 +70,7 @@ function collectDefs(matches: Parser.QueryMatch[]): Map<string, Def> {
 function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
   const tagMatches = lang.tags.matches(root);
   const defsByKey = collectDefs(tagMatches);
-  const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; line: number; member: boolean; receiver?: string }>();
+  const rawRefs = new Map<string, { name: string; kind: RefFact['kind']; node: Parser.SyntaxNode; nameNode: Parser.SyntaxNode; line: number; member: boolean; receiver?: string }>();
 
   for (const m of tagMatches) {
     const nameCap = m.captures.find((c) => c.name === 'name');
@@ -80,12 +87,27 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
           name: nameCap.node.text,
           kind: k as RefFact['kind'],
           node: c.node,
+          nameNode: nameCap.node,
           line,
           member,
           ...(member ? { receiver: receiverOf(nameCap.node) } : {}),
         });
       }
     }
+  }
+
+  // Every other leaf that may name a type becomes a 'use' ref. The resolver keeps only those naming a class, interface or type,
+  // so inheritance, annotations and generics link in every language without a query per grammar.
+  const taken = new Set([...defsByKey.values()].map((d) => posKey(d.nameNode)));
+  for (const r of rawRefs.values()) taken.add(posKey(r.nameNode));
+  for (const node of typeUses(root)) {
+    const key = posKey(node);
+    if (taken.has(key)) continue;
+    taken.add(key);
+    const member = MEMBER_PREV.has(node.previousSibling?.type ?? '');
+    const receiver = member ? receiverOf(node) : undefined;
+    if (receiver !== undefined && SELF.has(receiver.split('.')[0]!)) continue;
+    rawRefs.set(`use|${key}`, { name: node.text, kind: 'use', node, nameNode: node, line: node.startPosition.row + 1, member, ...(receiver === undefined ? {} : { receiver }) });
   }
 
   // Outer definitions first, then by start position.
@@ -130,12 +152,19 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
   }
 
   const refs: RefFact[] = [];
+  const seenUses = new Set<string>();
   for (const r of rawRefs.values()) {
     let enclosing: number | null = null;
     // defs are sorted outer-first, so the last containing def is the innermost.
     for (let i = 0; i < defs.length; i++) {
       const d = defs[i].node;
       if (d.startIndex <= r.node.startIndex && r.node.endIndex <= d.endIndex) enclosing = i;
+    }
+    if (r.kind === 'use') {
+      // One use per name per symbol is enough to draw the link.
+      const k = `${enclosing}|${r.name}|${r.receiver ?? ''}`;
+      if (seenUses.has(k)) continue;
+      seenUses.add(k);
     }
     refs.push({ name: r.name, kind: r.kind, line: r.line, enclosing, member: r.member, ...(r.receiver === undefined ? {} : { receiver: r.receiver }) });
   }
@@ -180,6 +209,27 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
   }
 
   return { symbols, refs, imports, entries };
+}
+
+/** Leaves that may name a type, outside imports. */
+function typeUses(root: Parser.SyntaxNode): Parser.SyntaxNode[] {
+  const out: Parser.SyntaxNode[] = [];
+  const cursor = root.walk();
+  let done = false;
+  while (!done) {
+    const node = cursor.currentNode;
+    const skip = NOT_USE.test(node.type);
+    if (!skip && node.childCount === 0 && USE_LEAF.has(node.type) && (node.type === 'type_identifier' || CAPITALIZED.test(node.text))) out.push(node);
+    if (!skip && cursor.gotoFirstChild()) continue;
+    while (!cursor.gotoNextSibling()) {
+      if (!cursor.gotoParent()) {
+        done = true;
+        break;
+      }
+    }
+  }
+  cursor.delete();
+  return out;
 }
 
 function ownLeaves(def: Parser.SyntaxNode, defKeys: Set<string>, nameKey: string): { all: string[]; code: string[] } {
