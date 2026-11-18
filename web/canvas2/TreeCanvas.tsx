@@ -55,12 +55,12 @@ const FADED = 0.45;
 
 /** `look`: a box, an open file drawn as a page, or a row on a page (a symbol in an open file). */
 const num = (n: number): string => n.toLocaleString('en');
-/** Lines added over lines removed, stacked (green +N above red −N); nothing when neither changed. */
-function LineCounts({ n }: { n: TreeNode }): React.JSX.Element | null {
+/** Lines added and removed (green +N, red −N): stacked on a closed box, side by side (`inline`) in an open header; nothing when neither changed. */
+function LineCounts({ n, inline = false }: { n: TreeNode; inline?: boolean }): React.JSX.Element | null {
   const added = n.added ?? 0; const removed = n.removed ?? 0;
   if (added + removed === 0) return null;
   return (
-    <span className="bx-ar" title={`${num(added)} ${added === 1 ? 'line' : 'lines'} added, ${num(removed)} removed`}>
+    <span className={`bx-ar${inline ? ' inline' : ''}`} title={`${num(added)} ${added === 1 ? 'line' : 'lines'} added, ${num(removed)} removed`}>
       <span className={`ar-add${added === 0 ? ' zero' : ''}`}>+{num(added)}</span>
       <span className={`ar-del${removed === 0 ? ' zero' : ''}`}>−{num(removed)}</span>
     </span>
@@ -132,7 +132,7 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
         {n.open && n.risk !== undefined && (look === 'page' ? <span className="cd-badge icon-only" title={n.risk}><Warn /></span> : <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>)}
         {n.open && look !== 'page' && n.steps > 0 && <span className="pill pill-steps">{plural(n.steps, 'step')}</span>}
         {n.open && look !== 'page' && compactPrs(n.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
-        {n.open ? n.lines !== undefined && <span className="bx-lines" title={`${n.lines.toLocaleString('en')} ${n.lines === 1 ? 'line' : 'lines'} changed`}>{n.lines.toLocaleString('en')} {n.lines === 1 ? 'line' : 'lines'} changed</span> : <LineCounts n={n} />}
+        <LineCounts n={n} inline={n.open} />
         <HiddenLinks n={n} />
       </button>
       <HideToggle n={n} leaving={leaving} onHide={onHide} onUnhide={onUnhide} />

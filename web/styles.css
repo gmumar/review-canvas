@@ -357,9 +357,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .bx-ar { margin-left: auto; flex: none; display: flex; flex-direction: column; align-items: flex-end; font: 500 10px/12px var(--mono); font-variant-numeric: tabular-nums; }
 .ar-add { color: var(--add); }
 .ar-del { color: var(--del); }
+.bx-ar.inline { flex-direction: row; gap: 6px; font-size: 11px; line-height: 14px; }
 .bx-ar .zero { color: var(--muted); opacity: 0.5; }
-.bx-lines { margin-left: auto; flex: none; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.bx.open .bx-lines { font-size: 11px; }
 .bx.open .bx-label { flex: none; }
 .pill-steps { font-weight: 600; background: var(--accent-soft); color: var(--accent); }
 .pill { flex: none; white-space: nowrap; }
