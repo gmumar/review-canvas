@@ -29,8 +29,13 @@ All arguments are optional. With none, it compares the checked-out branch with `
 or your current uncommitted changes, untracked files included. The work tree is read through a
 temporary index, so your index, refs and files are never touched. Only one comparison loads at a time.
 
-It prints `review-canvas: open http://127.0.0.1:<port>/` and opens that page in your
+It prints `review-canvas: open http://127.0.0.1:<port>/?token=<token>` and opens that link in your
 default browser. Use `--no-open` or `REVIEW_CANVAS_NO_OPEN=1` to skip that. Stop it with Ctrl-C.
+The page itself holds no secret: it gets its token from that link and keeps it for reloads. If the page
+says "Not signed in", open the printed link again.
+
+**Config.** Without `--config`, `.review-canvas.json` is read from the base branch, not from the changes you
+review, so a branch cannot hide its own changes. The page notes it when the reviewed changes edit that file.
 
 ## Using the canvas
 
@@ -49,18 +54,30 @@ waiting) and press Run, or press Test to check that your agent starts. Asking a 
 also runs the agent. It never runs on its own otherwise. One run is one process, and a
 second request waits for the first.
 
-The command that starts your agent is saved per user, in `agent.json` in the review-canvas
-home (`REVIEW_CANVAS_HOME`, or `~/.cache/review-canvas`). A repo cannot change it. The default is:
+The command that starts your agent is set per user, in `agent.json` in the review-canvas
+home (`REVIEW_CANVAS_HOME`, or `~/.cache/review-canvas`). Edit that file to change it: the page
+shows the command but cannot change it, and neither can a repo. The default is:
 
 ```
-claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas --setting-sources user
+claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --tools '' --allowedTools mcp__review-canvas --setting-sources user
 ```
 
-The `--setting-sources user` flag keeps the reviewed repo's own Claude settings and hooks from loading.
+- `--tools ''` turns off all of Claude's built-in tools (Bash, Read, Edit, WebFetch and so on), so the agent
+  can only use the review-canvas MCP tools. Keep it: the agent reads text written by the branch's author.
+- `--setting-sources user` keeps the reviewed repo's own Claude settings and hooks from loading.
 
-It is split into arguments and run without a shell. These placeholders are filled in:
+It is split into arguments and run without a shell, in an empty private folder (not the repo), in its own
+process group: Stop and the timeout end everything it started. These placeholders are filled in:
 `{prompt}`, `{mcp_config}` (a ready MCP config file), `{mcp_url}`, `{token}` and `{repo}`.
 If there is no `{prompt}`, the prompt is sent on stdin.
+
+The agent gets its own token, which works on `/mcp` only. It sees only a short list of environment
+variables (`PATH`, `HOME`, locale, proxy, `ANTHROPIC_*`, `CLAUDE_*` and a few more). To pass more, say for
+Bedrock, list their names in `agent.json`:
+
+```json
+{ "command": "claude -p {prompt} ...", "env": ["AWS_PROFILE", "AWS_REGION", "CLAUDE_CODE_USE_BEDROCK"] }
+```
 
 You can still drive it by hand. With `serve` running, add the MCP bridge to your client:
 
@@ -81,5 +98,15 @@ a symbol or file from the terminal with `review-canvas ask <target> <question...
 
 The server listens on 127.0.0.1 only. Every `/api/*` and `/mcp` call needs a bearer token
 and passes Host and Origin checks. The page loads only same-origin assets: no CDN, no web
-fonts, no external URLs. Git hosting is used only if `gh` is available, and `serve --no-fetch`
-never touches the network.
+fonts, no external URLs. Git hosting is used only if `gh` is available. With `--no-fetch`,
+neither `git fetch` nor `gh` runs, and git may not download missing objects in a partial
+clone (`GIT_NO_LAZY_FETCH=1`, git 2.44 or newer).
+
+Reviewing current changes copies your edited and new files into a private temp object folder,
+never into `.git/objects`. The folder is removed when `serve` exits.
+
+## Trust
+
+review-canvas is for one user on their own machine. Its files under `~/.cache/review-canvas` are
+private to you (0700). It runs git in the repo you point it at, so that repo's `.git/config` and hooks
+are trusted, as they are for any git command you run there.

@@ -23,11 +23,9 @@ export const DEFAULT_DIST = resolve(dirname(fileURLToPath(import.meta.url)), '..
 
 const CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-const escapeAttr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-
 /**
- * Serves the built web app as the fallback for GET requests no API route matches. `index.html` gets the bearer
- * token injected as a meta tag; it needs no token itself (a cross-origin page cannot read the response).
+ * Serves the built web app as the fallback for GET requests no API route matches. Nothing served here holds a secret:
+ * the page gets its token from the `?token=` link that serve prints, so any local process may load it and learn nothing.
  */
 export function registerStatic(distDir: string = DEFAULT_DIST): void {
   const root = resolve(distDir);
@@ -46,13 +44,8 @@ export function registerStatic(distDir: string = DEFAULT_DIST): void {
     const type = TYPES[extname(file).toLowerCase()];
     if (type === undefined) return notFound();
     if (rel === 'index.html') {
-      const source = data.toString('utf8');
-      if (!source.includes('</head>')) return sendJson(res, 500, { error: 'index.html has no </head>' });
-      const meta = `<meta name="rc-token" content="${escapeAttr(ctx.token)}">`;
-      // A function replacer: '$' in the token must not be read as a replacement pattern.
-      const html = source.replace('</head>', () => `${meta}</head>`);
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP });
-      return void res.end(html);
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': CSP, 'referrer-policy': 'no-referrer' });
+      return void res.end(data);
     }
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
     res.end(data);

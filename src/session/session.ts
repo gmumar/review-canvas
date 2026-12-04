@@ -5,7 +5,8 @@ import { analyzeStack, type StackAnalysis } from '../analysis/analyze.ts';
 import type { ChangeGroup } from '../analysis/groups.ts';
 import type { ReadingOrder } from '../analysis/reading.ts';
 import type { ReviewStep } from '../analysis/steps.ts';
-import { loadConfig, type Config } from '../config/config.ts';
+import { loadReviewConfig, type Config } from '../config/config.ts';
+import { baseFor, defaultBase } from '../stack/ancestry.ts';
 import { traceFlow } from '../flow/trace.ts';
 import { openRepo, type Repo } from '../git/repo.ts';
 import { loadGraph, type CommitGraph } from '../graph/load.ts';
@@ -80,13 +81,16 @@ export async function openSession(opts: {
   /** Names the top layer when `top` is a sha (a snapshot or a fetched PR head) rather than a branch. */
   topLabel?: string;
 }): Promise<ReviewSession> {
-  const cfg = await loadConfig(opts.repoDir, opts.configFile);
   const repo = await openRepo(opts.repoDir);
+  const { cfg, note } = await loadReviewConfig(repo.dir, {
+    file: opts.configFile, top: opts.top, base: await baseFor(repo, opts.top, opts.base ?? (await defaultBase(repo))),
+  });
   const store = openStore(await storePathFor(repo.dir));
   try {
     const analysis = await analyzeStack(repo, store, {
       top: opts.top, base: opts.base, fetch: opts.fetch, gh: opts.gh, specPath: opts.specPath, cfg, order: opts.order ?? 'steps',
     });
+    if (note !== null) analysis.report.notes.push(note);
     const top = analysis.report.layers.at(-1);
     if (opts.topLabel !== undefined && top) top.branch = opts.topLabel;
     return buildSession({ repo, store, cfg, analysis, specPath: opts.specPath ?? null });

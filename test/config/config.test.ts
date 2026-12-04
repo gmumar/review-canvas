@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { matchGlob } from '../../src/config/glob.ts';
-import { DEFAULT_CONFIG, loadConfig } from '../../src/config/config.ts';
+import { DEFAULT_CONFIG, loadConfig, loadReviewConfig } from '../../src/config/config.ts';
+import { makeRepo } from '../helpers/repo.ts';
 
 describe('matchGlob', () => {
   const rows: [string, string, boolean][] = [
@@ -76,9 +77,61 @@ describe('loadConfig validation', () => {
   ])('rejects %s', async (json, key) => {
     await expect(load(json)).rejects.toThrow(`invalid config value: ${key}`);
   });
+  it.each([
+    ['{"steps": {"maxItems": 0}}', 'steps.maxItems'],
+    ['{"steps": {"maxItems": 1.5}}', 'steps.maxItems'],
+    ['{"steps": {"maxLines": -1}}', 'steps.maxLines'],
+    ['{"steps": {"maxItems": "8"}}', 'steps.maxItems'],
+    ['{"maxTraceDepth": 1000000}', 'maxTraceDepth'],
+    ['{"tests": {"names": ["(a+)+$"]}}', 'tests.names'],
+    ['{"tests": {"names": ["(a)\\\\1"]}}', 'tests.names'],
+    ['{"tests": {"names": ["["]}}', 'tests.names'],
+    ['{"collapsed": ["*a*a*a*a*a*a*a*a*a*a*a*b"]}', 'collapsed'],
+  ])('rejects out-of-range or risky %s', async (json, key) => {
+    await expect(load(json)).rejects.toThrow(`invalid config value: ${key}`);
+  });
+  it('rejects unknown nested keys', async () => {
+    await expect(load('{"steps": {"max": 1}}')).rejects.toThrow('unknown config key: steps.max');
+  });
   it('accepts values of the right shape', async () => {
     const c = await load('{"maxEntryPaths": 1, "collapsed": ["a/**"], "steps": {"maxLines": 5}}');
     expect(c.maxEntryPaths).toBe(1);
     expect(c.steps).toEqual({ maxLines: 5, maxItems: 8 });
+  });
+});
+
+describe('loadReviewConfig', () => {
+  it('uses the base copy, not the reviewed one, and notes the change', async () => {
+    const r = await makeRepo();
+    try {
+      await r.write('.review-canvas.json', '{"steps": {"maxItems": 4}}');
+      await r.commit('base config');
+      await r.branch('feat');
+      await r.checkout('feat');
+      await r.write('.review-canvas.json', '{"collapsed": ["**"], "sensitivePaths": []}');
+      await r.commit('hide everything');
+      const { cfg, note } = await loadReviewConfig(r.dir, { base: 'main', top: 'feat' });
+      expect(cfg.steps.maxItems).toBe(4);
+      expect(cfg.collapsed).toEqual(DEFAULT_CONFIG.collapsed);
+      expect(note).toMatch(/changed in the reviewed code; using the main copy/);
+      expect((await loadReviewConfig(r.dir, { base: 'main', top: 'main' })).note).toBeNull();
+      const f = join(r.dir, 'mine.json');
+      await writeFile(f, '{"maxEntryPaths": 7}');
+      expect((await loadReviewConfig(r.dir, { file: f, base: 'main', top: 'feat' })).cfg.maxEntryPaths).toBe(7);
+    } finally { await r.cleanup(); }
+  });
+  it('defaults when the base has no config', async () => {
+    const r = await makeRepo();
+    try {
+      await r.write('a.txt', 'a');
+      await r.commit('a');
+      await r.branch('feat');
+      await r.checkout('feat');
+      await r.write('.review-canvas.json', '{"collapsed": ["**"]}');
+      await r.commit('add config');
+      const { cfg, note } = await loadReviewConfig(r.dir, { base: 'main', top: 'feat' });
+      expect(cfg).toEqual(DEFAULT_CONFIG);
+      expect(note).toMatch(/none: defaults/);
+    } finally { await r.cleanup(); }
   });
 });

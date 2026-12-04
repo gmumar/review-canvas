@@ -133,12 +133,17 @@ function resolveC(from: string, source: string, paths: ReadonlySet<string>): Res
   return hit ? likely(hit) : null;
 }
 
+/** No real import path is this long. */
+const MAX_IMPORT_LENGTH = 1000;
+
 export function resolveImport(
   fromPath: string,
   lang: LanguageId,
   source: string,
   paths: ReadonlySet<string>,
 ): ResolvedImport | null {
+  // Resolvers try every prefix or suffix of the import's segments: a long one costs its length squared.
+  if (source.length > MAX_IMPORT_LENGTH) return null;
   switch (lang) {
     case 'javascript':
     case 'typescript':

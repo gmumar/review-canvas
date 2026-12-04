@@ -91,10 +91,11 @@ export async function openRepo(startDir: string): Promise<Repo> {
   return {
     dir,
     async revParse(rev) {
-      return (await git('rev-parse', '--verify', `${rev}^{commit}`)).trim();
+      if (rev.startsWith('-')) throw new Error(`bad revision: ${rev}`);
+      return (await git('rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`)).trim();
     },
     async mergeBase(a, b) {
-      return (await git('merge-base', a, b)).trim();
+      return (await git('merge-base', '--end-of-options', a, b)).trim();
     },
     async listTree(commit) {
       const out = await git('ls-tree', '-r', '-l', '-z', commit);
@@ -168,8 +169,9 @@ export async function openRepo(startDir: string): Promise<Repo> {
       return refs;
     },
     async refExists(ref) {
+      if (ref.startsWith('-')) return false;
       try {
-        await git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
+        await git('rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`);
         return true;
       } catch {
         return false;
@@ -177,6 +179,7 @@ export async function openRepo(startDir: string): Promise<Repo> {
     },
     async remoteHeads(remote, names) {
       if (names.length === 0) return new Set();
+      if (remote.startsWith('-')) return null;
       try {
         const { stdout: out } = await run('git', ['-C', dir, 'ls-remote', '--heads', remote, '--', ...names], {
           maxBuffer: MAX_BUFFER,
@@ -213,8 +216,11 @@ export async function openRepo(startDir: string): Promise<Repo> {
       return diffLineNos(paths.length === 0 ? '' : await git('diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, head, '--', ...paths), 'old');
     },
     async fetch(remote, branches) {
+      // Branch names come from PR data: one starting with '-' must never be read as an option.
+      const safe = branches.filter(b => !b.startsWith('-'));
+      if (remote.startsWith('-') || safe.length === 0) return false;
       try {
-        await run('git', ['-C', dir, 'fetch', '--quiet', remote, ...branches], {
+        await run('git', ['-C', dir, 'fetch', '--quiet', '--end-of-options', remote, ...safe], {
           maxBuffer: MAX_BUFFER,
           timeout: 60_000,
           env: networkEnv(),

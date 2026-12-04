@@ -169,10 +169,22 @@ test('report keeps commits and PR body', async () => {
   try {
     const prs = [pr(1, 'feat-1', 'main'), pr(2, 'feat-2', 'feat-1'), pr(3, 'feat-3', 'feat-2')].map(p => ({ ...p, body: `body${p.number}` }));
     const gh = async (): Promise<string> => JSON.stringify(prs);
-    const report = await loadStack(await openRepo(r.dir), store, { top: 'feat-3', fetch: false, gh });
+    const report = await loadStack(await openRepo(r.dir), store, { top: 'feat-3', fetch: true, gh });
     for (const l of report.layers) {
       expect(l.commits.length).toBeGreaterThan(0);
       expect(l.pr?.body).toBe(`body${l.pr!.number}`);
     }
+  } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
+}, 60000);
+
+test('with fetch off, gh is never run: only cached PR data is used', async () => {
+  const { repo: r } = await makeThreeLayerStack();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-load-'));
+  const store = openStore(path.join(tmp, 'g.sqlite'));
+  try {
+    let calls = 0;
+    const gh = async (): Promise<string> => { calls++; return '[]'; };
+    await loadStack(await openRepo(r.dir), store, { top: 'feat-3', fetch: false, gh });
+    expect(calls).toBe(0);
   } finally { store.close(); await r.cleanup(); await fs.rm(tmp, { recursive: true, force: true }); }
 }, 60000);

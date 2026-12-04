@@ -59,13 +59,13 @@ test('{prompt} reaches the child as one argv entry', async () => {
 
 test('hostile text in a placeholder value reaches the child byte for byte', async () => {
   const token = 'a\'$(rm -rf ~) `ls` "q" ~\nb';
-  const { runner, configDir } = await setup(node('console.log(process.argv[1])', '{token}'), { token });
+  const read = 'JSON.parse(require("fs").readFileSync(process.argv[2], "utf8")).mcpServers["review-canvas"].headers.Authorization';
+  const { runner } = await setup(node(`console.log(process.argv[1]); console.log(JSON.stringify(${read}))`, '{token} {mcp_config}'), { token });
   runner.run({ test: true });
   await finished(runner, 1);
   expect(runner.state().last).toMatchObject({ ok: true, exitCode: 0 });
-  expect(runner.state().log).toEqual(token.split('\n'));
-  const cfg = JSON.parse(await fs.readFile(path.join(configDir, 'mcp.json'), 'utf8'));
-  expect(cfg.mcpServers['review-canvas'].headers.Authorization).toBe(`Bearer ${token}`);
+  expect(runner.state().log.slice(0, 2)).toEqual(token.split('\n'));
+  expect(JSON.parse(runner.state().log[2]!)).toBe(`Bearer ${token}`);
 });
 
 test('without {prompt} the child gets the prompt on stdin', async () => {
@@ -77,39 +77,59 @@ test('without {prompt} the child gets the prompt on stdin', async () => {
   expect(runner.state().log).toEqual(buildPrompt({ test: true }).split('\n'));
 });
 
-test('{mcp_config} is a 0600 file with the MCP config, removed on close', async () => {
-  const { runner } = await setup(node('console.log(process.argv[1])', '{mcp_config}'));
-  expect(runner.mcpConfigPath).toBe(path.join((runner as unknown as { o: RunnerOptions }).o.configDir, 'mcp.json'));
-  const st = await fs.stat(runner.mcpConfigPath);
-  expect(st.mode & 0o777).toBe(0o600);
-  expect(JSON.parse(await fs.readFile(runner.mcpConfigPath, 'utf8'))).toEqual({
+test('each run gets a private folder as its cwd, holding a 0600 mcp.json, removed when the run ends', async () => {
+  const script = 'const fs=require("fs");const st=fs.statSync(process.argv[1]);const d=fs.statSync(process.cwd());'
+    + 'console.log(JSON.stringify({cfg:process.argv[1],cwd:process.cwd(),mode:st.mode&0o777,dir:d.mode&0o777,body:JSON.parse(fs.readFileSync(process.argv[1],"utf8"))}))';
+  const { runner, configDir } = await setup(node(script, '{mcp_config}'));
+  runner.run({ test: true });
+  await finished(runner, 1);
+  runner.run({ test: true });
+  await finished(runner, 2);
+  expect(runner.state().last).toMatchObject({ ok: true, exitCode: 0 });
+  const got = JSON.parse(runner.state().log[0]!) as { cfg: string; cwd: string; mode: number; dir: number; body: unknown };
+  expect(got.mode).toBe(0o600);
+  expect(got.dir).toBe(0o700);
+  expect(path.basename(path.dirname(got.cfg))).toBe(path.basename(got.cwd));
+  expect(path.dirname(got.cwd)).toBe(await fs.realpath(configDir));
+  expect(got.body).toEqual({
     mcpServers: { 'review-canvas': { type: 'http', url: 'http://127.0.0.1:9999/mcp', headers: { Authorization: 'Bearer tok123' } } },
   });
-  runner.run({ test: true });
-  await finished(runner, 1);
-  expect(runner.state().log).toEqual([runner.mcpConfigPath]);
-  await runner.close();
-  await expect(fs.stat(runner.mcpConfigPath)).rejects.toThrow();
+  await expect(fs.stat(got.cwd)).rejects.toThrow();
+  expect(await fs.readdir(configDir)).toEqual([]);
 });
 
-test('each run rewrites the MCP config if something deleted it', async () => {
-  // Another serve on the same repo removes mcp.json when it exits.
-  const { runner } = await setup(node('console.log(require("fs").readFileSync(process.argv[1], "utf8"))', '{mcp_config}'));
-  await fs.rm(runner.mcpConfigPath);
-  runner.run({ test: true });
-  await finished(runner, 1);
-  expect(runner.state().last).toMatchObject({ ok: true, exitCode: 0 });
-  expect(JSON.parse(runner.state().log[0]!).mcpServers['review-canvas'].url).toBe('http://127.0.0.1:9999/mcp');
+test('child env is an allowlist plus the MCP url, token and repo', async () => {
+  process.env.RC_TEST_SECRET = 'leak';
+  process.env.RC_TEST_EXTRA = 'wanted';
+  try {
+    const show = node('const e=process.env;console.log(JSON.stringify(Object.fromEntries(["REVIEW_CANVAS_MCP_URL","REVIEW_CANVAS_TOKEN","REVIEW_CANVAS_REPO","REVIEW_CANVAS_HOME","PATH","RC_TEST_EXTRA","RC_TEST_SECRET"].map(k=>[k,e[k]]))))');
+    const { runner } = await setup(show, { loadSettings: async () => ({ command: show, env: ['RC_TEST_EXTRA'] }) });
+    runner.run({ test: true });
+    await finished(runner, 1);
+    const env = JSON.parse(runner.state().log[0]!) as Record<string, string>;
+    expect(env.REVIEW_CANVAS_MCP_URL).toBe('http://127.0.0.1:9999/mcp');
+    expect(env.REVIEW_CANVAS_TOKEN).toBe('tok123');
+    expect(await fs.realpath(env.REVIEW_CANVAS_REPO!)).toBe(await fs.realpath((runner as unknown as { o: RunnerOptions }).o.repoDir));
+    expect(env.PATH).toBe(process.env.PATH);
+    expect(env.RC_TEST_EXTRA).toBe('wanted');
+    expect(env.RC_TEST_SECRET).toBeUndefined();
+    expect(env.REVIEW_CANVAS_HOME).toBeUndefined();
+  } finally {
+    delete process.env.RC_TEST_SECRET;
+    delete process.env.RC_TEST_EXTRA;
+  }
 });
 
-test('child env has the MCP url and token; cwd is the repo', async () => {
-  const { runner } = await setup(node('console.log(process.env.REVIEW_CANVAS_MCP_URL, process.env.REVIEW_CANVAS_TOKEN, process.cwd())'));
+test('stop() also kills the agent\'s children', async () => {
+  const spawnKid = 'const k=require("child_process").spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});console.log(k.pid);setInterval(()=>{},1000)';
+  const { runner } = await setup(node(spawnKid));
   runner.run({ test: true });
+  await waitFor(() => runner.state().log.length > 0);
+  const kid = Number(runner.state().log[0]);
+  expect(() => process.kill(kid, 0)).not.toThrow();
+  runner.stop();
   await finished(runner, 1);
-  const [u, t, cwd] = runner.state().log[0]!.split(' ');
-  expect(u).toBe('http://127.0.0.1:9999/mcp');
-  expect(t).toBe('tok123');
-  expect(await fs.realpath(cwd!)).toBe(await fs.realpath((runner as unknown as { o: RunnerOptions }).o.repoDir));
+  await waitFor(() => { try { process.kill(kid, 0); return false; } catch { return true; } });
 });
 
 test('a missing program gives command not found', async () => {

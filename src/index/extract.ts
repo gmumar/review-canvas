@@ -195,13 +195,11 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
 
   const refs: RefFact[] = [];
   const seenUses = new Set<string>();
-  for (const r of rawRefs.values()) {
-    let enclosing: number | null = null;
-    // defs are sorted outer-first, so the last containing def is the innermost.
-    for (let i = 0; i < defs.length; i++) {
-      const d = defs[i].node;
-      if (d.startIndex <= r.node.startIndex && r.node.endIndex <= d.endIndex) enclosing = i;
-    }
+  const raw = [...rawRefs.values()].slice(0, MAX_REFS);
+  const enclosingOf = innermostDefs(defs.map((d) => d.node), raw.map((r) => r.node));
+  for (let k = 0; k < raw.length; k++) {
+    const r = raw[k]!;
+    const enclosing = enclosingOf[k]!;
     if (r.kind === 'use') {
       // One use per name per symbol is enough to draw the link.
       const k = `${enclosing}|${r.name}|${r.receiver ?? ''}`;
@@ -378,4 +376,36 @@ export function symbolBlocksMany(lang: LoadedLanguage, source: string, syms: Sym
 /** Line ranges of the top-level statements in one symbol's body (comments skipped), found by its rows and name. */
 export function symbolBlocks(lang: LoadedLanguage, source: string, sym: SymKey): Block[] {
   return symbolBlocksMany(lang, source, [sym])[0]!;
+}
+
+/** A file's refs past this many are dropped, so one crafted file cannot stall indexing. */
+const MAX_REFS = 100_000;
+
+type Span = { startIndex: number; endIndex: number };
+
+/**
+ * For each ref, the index of the innermost def that contains it (the last one in `defs` order), or null.
+ * `defs` are sorted outer-first by start and nest like the syntax tree, so one sweep with a stack of open defs does it:
+ * O((defs + refs) log refs) rather than defs × refs.
+ */
+export function innermostDefs(defs: readonly Span[], refs: readonly Span[]): (number | null)[] {
+  const out: (number | null)[] = new Array(refs.length).fill(null);
+  const order = refs.map((_, i) => i).sort((a, b) => refs[a]!.startIndex - refs[b]!.startIndex);
+  const open: number[] = [];
+  let next = 0;
+  for (const k of order) {
+    const r = refs[k]!;
+    // Defs that ended before this ref starts can contain no later ref either.
+    const closeBefore = (at: number): void => { while (open.length > 0 && defs[open.at(-1)!]!.endIndex <= at) open.pop(); };
+    while (next < defs.length && defs[next]!.startIndex <= r.startIndex) {
+      closeBefore(defs[next]!.startIndex);
+      open.push(next++);
+    }
+    closeBefore(r.startIndex);
+    for (let j = open.length - 1; j >= 0; j--) {
+      const d = defs[open[j]!]!;
+      if (d.startIndex <= r.startIndex && r.endIndex <= d.endIndex) { out[k] = open[j]!; break; }
+    }
+  }
+  return out;
 }

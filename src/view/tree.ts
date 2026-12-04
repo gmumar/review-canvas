@@ -70,8 +70,9 @@ export async function restSets(s: ReviewSession, path: string, changed: { added:
   const headFile = s.head.files.find((f) => f.path === path);
   const baseFile = s.base.files.find((f) => f.path === path);
   const symsOf = (g: typeof s.head): { startLine: number; endLine: number }[] => [...g.symbols.values()].filter((x) => x.path === path);
-  const head = headFile ? await outlineOf(s, lang, headFile.blobSha, symsOf(s.head)) : null;
-  const base = baseFile ? await outlineOf(s, lang, baseFile.blobSha, symsOf(s.base)) : null;
+  // Only files the indexer parsed: one it skipped (too large, binary) must not be parsed here instead.
+  const head = headFile?.status === 'parsed' ? await outlineOf(s, lang, headFile.blobSha, symsOf(s.head)) : null;
+  const base = baseFile?.status === 'parsed' ? await outlineOf(s, lang, baseFile.blobSha, symsOf(s.base)) : null;
   const side = (o: Outline | null, nos: number[], syms: typeof s.head): Record<'imports' | 'other', number[]> => {
     if (o === null) return { imports: [], other: [] };
     const imp = new Set(o.imports);

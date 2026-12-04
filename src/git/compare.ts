@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -38,13 +39,38 @@ export async function isDirty(dir: string): Promise<boolean> {
   return (await git(dir, ['status', '--porcelain', '--untracked-files=all'])).trim() !== '';
 }
 
+let snapshotObjects: string | null = null;
+
 /**
- * Snapshots the work tree as a commit on top of HEAD without touching the real index, refs or files: a temporary index
- * file is filled from HEAD, `add -A` brings in the edits and new files, and the tree is committed with no ref.
+ * A private object folder for snapshots, made once per process. Every git command this process runs afterwards sees
+ * it (through GIT_ALTERNATE_OBJECT_DIRECTORIES), but the repo does not: copies of untracked files never land in
+ * .git/objects, and the folder is removed when the process exits.
+ */
+async function snapshotObjectDir(): Promise<string> {
+  if (snapshotObjects !== null) return snapshotObjects;
+  const root = await mkdtemp(join(tmpdir(), 'rc-objects-'));
+  const objects = join(root, 'objects');
+  await mkdir(objects, { mode: 0o700 });
+  const prev = process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+  process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES = prev ? `${prev}${delimiter}${objects}` : objects;
+  process.once('exit', () => rmSync(root, { recursive: true, force: true }));
+  snapshotObjects = objects;
+  return objects;
+}
+
+/**
+ * Snapshots the work tree as a commit on top of HEAD without touching the real index, refs, files or object store: a
+ * temporary index file is filled from HEAD, `add -A` brings in the edits and new files, and the tree is committed with
+ * no ref. New objects go to a private temp folder (see snapshotObjectDir), never into .git/objects.
  */
 export async function snapshotWorktree(dir: string): Promise<string> {
+  const objects = await snapshotObjectDir();
+  const repoObjects = (await git(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'])).trim();
   const tmp = await mkdtemp(join(tmpdir(), 'rc-index-'));
   const env = {
+    GIT_OBJECT_DIRECTORY: objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: [repoObjects, ...(process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES ?? '').split(delimiter)]
+      .filter(d => d !== '' && d !== objects).join(delimiter),
     GIT_INDEX_FILE: join(tmp, 'index'),
     GIT_AUTHOR_NAME: 'review-canvas', GIT_AUTHOR_EMAIL: 'review-canvas@localhost',
     GIT_COMMITTER_NAME: 'review-canvas', GIT_COMMITTER_EMAIL: 'review-canvas@localhost',

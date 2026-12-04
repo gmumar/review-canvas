@@ -1,18 +1,19 @@
 import { DEFAULT_COMMAND } from '../agent/command.ts';
 import { JOB_KINDS, listJobs, type JobInfo, type JobKind, type RunRequest } from '../agent/jobs.ts';
 import type { AgentState } from '../agent/runner.ts';
-import { loadAgentSettings, saveAgentSettings } from '../agent/settings.ts';
+import { agentSettingsPath, loadAgentSettings } from '../agent/settings.ts';
 import { addRoute, type RouteContext } from './http.ts';
 import { BodyTooLargeError, readJson, sendJson } from './util.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-export interface AgentDto { command: string; defaultCommand: string; jobs: JobInfo[]; state: AgentState }
+/** `command` is read-only here: only editing agent.json (at `settingsPath`) changes it, never the page or the API. */
+export interface AgentDto { command: string; defaultCommand: string; settingsPath: string; jobs: JobInfo[]; state: AgentState }
 
 let registered = false;
 
 async function dto(ctx: RouteContext): Promise<AgentDto> {
   return {
-    command: (await loadAgentSettings()).command, defaultCommand: DEFAULT_COMMAND,
+    command: (await loadAgentSettings()).command, defaultCommand: DEFAULT_COMMAND, settingsPath: agentSettingsPath(),
     jobs: listJobs(ctx.session), state: ctx.agent!.state(),
   };
 }
@@ -53,17 +54,6 @@ export function registerAgentRoutes(): void {
     };
 
   addRoute('GET', '/api/agent', guard(async (_req, res, ctx) => sendJson(res, 200, await dto(ctx))));
-
-  addRoute('POST', '/api/agent/command', guard(async (req, res, ctx) => {
-    const v = await body(req, res);
-    if (v === undefined) return;
-    const command = (v as { command?: unknown } | null)?.command;
-    if (typeof command !== 'string') return sendJson(res, 400, { error: 'body must be {command: string}' });
-    try { await saveAgentSettings({ command }); } catch (err) {
-      return sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
-    }
-    sendJson(res, 200, await dto(ctx));
-  }));
 
   addRoute('POST', '/api/agent/run', guard(async (req, res, ctx) => {
     const v = await body(req, res);

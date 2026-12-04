@@ -79,7 +79,7 @@ test('serve shutdown leaves a server.json that belongs to another pid', async ()
   }
 }, 90000);
 
-test('serve prints the open line, serves the page with the token, and /api/view returns nodes', async () => {
+test('serve prints the open link with the token, serves a page without it, and /api/view returns nodes', async () => {
   const { repo: r } = await makeThreeLayerStack();
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'rc-serve-'));
   const env = { ...process.env, REVIEW_CANVAS_HOME: path.join(tmp, 'home'), REVIEW_CANVAS_GH: '/usr/bin/false', REVIEW_CANVAS_NO_OPEN: '1' };
@@ -89,14 +89,16 @@ test('serve prints the open line, serves the page with the token, and /api/view 
     const [url, token] = await new Promise<[string, string]>((resolve, reject) => {
       child.stdout.on('data', d => {
         out += d;
-        const m = /token: (\S+)[\s\S]*review-canvas: open (http:\/\/127\.0\.0\.1:\d+)\/\n/.exec(out);
+        const m = /token: (\S+)[\s\S]*review-canvas: open (http:\/\/127\.0\.0\.1:\d+)\/\?token=(\S+)\n/.exec(out);
+        if (m) expect(m[3]).toBe(m[1]);
         if (m) resolve([m[2]!, m[1]!]);
       });
       child.once('exit', c => reject(new Error(`serve exited early (${c})`)));
     });
     expect(out).toContain('review-canvas: open http://127.0.0.1:');
     const page = await (await fetch(`${url}/`)).text();
-    expect(page).toContain(`<meta name="rc-token" content="${token}">`);
+    expect(page).not.toContain(token);
+    expect(page).not.toContain('rc-token');
     const view = await fetch(`${url}/api/view`, { headers: { Authorization: `Bearer ${token}` } });
     expect(view.status).toBe(200);
     const body = await view.json() as { nodes: unknown[] };
@@ -140,7 +142,7 @@ test('serve runs the opener unless --no-open is given', async () => {
     await run(['--no-open']);
     await expect(fs.access(marker)).rejects.toThrow();
     await run([]);
-    expect((await fs.readFile(marker, 'utf8')).trim()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    expect((await fs.readFile(marker, 'utf8')).trim()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{32}$/);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }

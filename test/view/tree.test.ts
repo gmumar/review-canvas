@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from '../../src/config/config.ts';
 import type { CommitGraph } from '../../src/graph/load.ts';
 import type { Edge, GraphSymbol, Trust } from '../../src/graph/types.ts';
 import type { ReviewSession } from '../../src/session/session.ts';
-import { buildTree, MAX_NODES, OTHER_LAST } from '../../src/view/tree.ts';
+import { buildTree, MAX_NODES, OTHER_LAST, restSets } from '../../src/view/tree.ts';
 
 const stack = { kind: 'stack' } as const;
 const mkSym = (path: string, name: string): GraphSymbol => ({
@@ -18,7 +18,7 @@ const graph = (files: string[], syms: GraphSymbol[], edges: Edge[]): CommitGraph
     out.set(e.src, [...(out.get(e.src) ?? []), e]);
     inn.set(e.dst, [...(inn.get(e.dst) ?? []), e]);
   }
-  return { commit: 'c', files: files.map((p) => ({ path: p })), symbols: new Map(syms.map((x) => [x.id, x])), out, in: inn, unresolved: [] } as unknown as CommitGraph;
+  return { commit: 'c', files: files.map((p) => ({ path: p, status: 'parsed' })), symbols: new Map(syms.map((x) => [x.id, x])), out, in: inn, unresolved: [] } as unknown as CommitGraph;
 };
 /** areas: dir -> files; syms are the functions; the first of each is changed. */
 function fake(areas: Record<string, string[]>, syms: GraphSymbol[], changed: string[], edges: Edge[] = []): ReviewSession {
@@ -188,8 +188,8 @@ test('scope all shows unchanged folders and files too', async () => {
 /** `small()` with a real a/m.py: line 1 import, 2 comment, 3-4 fa, 5 blank, 6 top-level call; base has the import and the call too. */
 function withSource(head: string, base: string): ReviewSession {
   const s = small();
-  s.head.files.splice(0, s.head.files.length, { path: 'a/m.py', blobSha: 'h1' } as never);
-  s.base.files.splice(0, s.base.files.length, { path: 'a/m.py', blobSha: 'b1' } as never);
+  s.head.files.splice(0, s.head.files.length, { path: 'a/m.py', blobSha: 'h1', status: 'parsed' } as never);
+  s.base.files.splice(0, s.base.files.length, { path: 'a/m.py', blobSha: 'b1', status: 'parsed' } as never);
   for (const x of s.head.symbols.values()) if (x.path === 'a/m.py') { x.startLine = 3; x.endLine = 4; }
   for (const x of s.base.symbols.values()) if (x.path === 'a/m.py') { x.startLine = 3; x.endLine = 4; }
   const blobs: Record<string, string> = { h1: head, b1: base };
@@ -238,4 +238,14 @@ test('other lines show no line number and sit after every symbol', async () => {
 test('no rows for a file in no supported language', async () => {
   const s = small();
   expect(await rest(s)).toEqual([]);
+});
+
+test('a file the indexer skipped (too large, binary) is never outlined', async () => {
+  const s = withSource(SRC('2'), SRC(''));
+  s.head.files[0] = { ...s.head.files[0]!, status: 'skipped' } as never;
+  s.base.files[0] = { ...s.base.files[0]!, status: 'skipped' } as never;
+  let read = 0;
+  (s.repo as unknown as { readBlobs: unknown }).readBlobs = async function* () { read++; };
+  await restSets(s, 'a/m.py', { added: [1], removed: [] });
+  expect(read).toBe(0);
 });

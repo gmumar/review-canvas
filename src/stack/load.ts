@@ -27,7 +27,8 @@ export async function loadStack(
   opts: { top: string; base?: string; fetch: boolean; gh: GhRunner },
 ): Promise<StackReport> {
   const extraNotes: string[] = [];
-  let prs: PrMeta[] | null = await fetchOpenPrs(opts.gh);
+  // With fetch off, gh is not run either (it asks GitHub): only PR data cached by an earlier run is used.
+  let prs: PrMeta[] | null = opts.fetch ? await fetchOpenPrs(opts.gh) : null;
   if (prs !== null) {
     store.putPrCache(prs);
   } else {

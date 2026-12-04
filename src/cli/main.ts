@@ -9,7 +9,8 @@ import { loadStack } from '../stack/load.ts';
 import { analyzeStack } from '../analysis/analyze.ts';
 import type { ReadingOrder } from '../analysis/reading.ts';
 import { entryPaths, findEntries } from '../analysis/entries.ts';
-import { loadConfig } from '../config/config.ts';
+import { loadConfig, loadReviewConfig } from '../config/config.ts';
+import { baseFor, defaultBase } from '../stack/ancestry.ts';
 import { loadGraph } from '../graph/load.ts';
 import { diffSymbols } from '../diff/symbols.ts';
 import { getSymbols } from '../index/indexer.ts';
@@ -86,6 +87,10 @@ function guarded<A extends unknown[]>(fn: (...args: A) => Promise<void>) {
 }
 
 const program = new Command().name('review-canvas');
+// --no-fetch means no network at all: git must not lazily download missing objects in a partial clone either.
+program.hook('preAction', (_cmd, action) => {
+  if (action.opts().fetch === false) process.env.GIT_NO_LAZY_FETCH = '1';
+});
 
 program
   .command('index')
@@ -139,7 +144,10 @@ program
     const top = await topOf(topArg, opts.repo);
     if (!ORDERS.includes(opts.order)) throw new Error(`unknown order: ${opts.order} (use ${ORDERS.join(', ')})`);
     const repo = await openRepo(opts.repo);
-    const cfg = await loadConfig(repo.dir, opts.config);
+    const { cfg, note } = await loadReviewConfig(repo.dir, {
+      file: opts.config, top, base: await baseFor(repo, top, opts.base ?? (await defaultBase(repo))),
+    });
+    if (note !== null) console.error(`review-canvas: ${note}`);
     const store = openStore(await storePathFor(repo.dir));
     try {
       const result = await analyzeStack(repo, store, {
@@ -286,10 +294,12 @@ program
         },
       });
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
+      // The token rides in the link: the page itself carries none, so loading it without the link grants nothing.
+      const link = `${server.url}/?token=${server.token}`;
       console.log(`review-canvas serving ${server.url}`);
       console.log(`MCP: ${server.url}/mcp  token: ${server.token}`);
-      console.log(`review-canvas: open ${server.url}/`);
-      if (opts.open && process.env.REVIEW_CANVAS_NO_OPEN !== '1') openBrowser(`${server.url}/`);
+      console.log(`review-canvas: open ${link}`);
+      if (opts.open && process.env.REVIEW_CANVAS_NO_OPEN !== '1') openBrowser(link);
       await stop;
     } finally {
       try {
@@ -307,6 +317,15 @@ program
 
 const NO_SERVER = 'no review-canvas server running in this repo; run review-canvas serve first';
 
+/** server.json must point at this machine: never send the token anywhere else. */
+function loopbackOnly(url: string): void {
+  let u: URL;
+  try { u = new URL(url); } catch { throw new Error(`bad server url in server.json: ${url}`); }
+  if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) {
+    throw new Error(`server.json points at ${u.origin}, not this machine; refusing to send the token there`);
+  }
+}
+
 program
   .command('mcp')
   .description('Bridge stdio to the running review-canvas server (for an MCP client config)')
@@ -315,6 +334,7 @@ program
     const info = await readServerInfo(await toplevel(opts.repo));
     if (!info) throw new Error(NO_SERVER);
     if (!alive(info.pid)) throw new Error('review-canvas server in this repo is not running (stale server.json); run review-canvas serve');
+    loopbackOnly(info.url);
     await bridgeStdio(info);
   }));
 
@@ -327,6 +347,7 @@ program
   .action(guarded(async (target: string, question: string[], opts: { repo: string }) => {
     const info = await readServerInfo(await toplevel(opts.repo));
     if (!info) throw new Error(NO_SERVER);
+    loopbackOnly(info.url);
     let res: Response;
     try {
       res = await fetch(`${info.url}/api/questions`, {

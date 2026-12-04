@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ensurePrivateDirSync } from '../store/location.ts';
 import type { ReviewSession } from '../session/session.ts';
 import type { Annotation, Question } from '../annotations/store.ts';
 import { fillCommand, hasPlaceholder, parseCommand } from './command.ts';
@@ -13,6 +14,7 @@ export interface RunRecord {
 }
 export interface AgentState { running: RunRecord | null; queued: RunRequest[]; last: RunRecord | null; log: string[] }
 export interface RunnerOptions {
+  /** `token` is the MCP-only agent token: it is handed to the agent, so it must not open /api/*. */
   session: ReviewSession; repoDir: string; url: string; token: string; configDir: string;
   loadSettings?: () => Promise<AgentSettings>; maxRunMs?: number; killGraceMs?: number; autoAnswer?: boolean;
 }
@@ -23,6 +25,28 @@ const EMIT_INTERVAL_MS = 250;
 const DEFAULT_MAX_RUN_MS = 20 * 60_000;
 const DEFAULT_KILL_GRACE_MS = 5000;
 const CLOSE_WAIT_MS = 500;
+const GROUPS = process.platform !== 'win32';
+
+/** Environment variables the agent sees: what a CLI needs to start, sign in and reach its API. Nothing else is passed. */
+const AGENT_ENV = new Set([
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'TERM', 'TZ', 'COLORTERM',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+  'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  // Windows
+  'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH',
+]);
+const AGENT_ENV_PREFIXES = ['LC_', 'XDG_', 'ANTHROPIC_', 'CLAUDE_'];
+
+/** The agent's environment: the allowlist above plus `extra` names from agent.json, then the MCP url and token. */
+export function agentEnv(extra: readonly string[], add: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  const wanted = new Set(extra);
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    if (AGENT_ENV.has(k) || wanted.has(k) || AGENT_ENV_PREFIXES.some(p => k.startsWith(p))) env[k] = v;
+  }
+  return { ...env, ...add };
+}
 
 interface Current {
   record: RunRecord;
@@ -35,7 +59,6 @@ interface Current {
 }
 
 export class AgentRunner {
-  readonly mcpConfigPath: string;
   private readonly o: RunnerOptions;
   private readonly maxRunMs: number;
   private readonly killGraceMs: number;
@@ -59,15 +82,19 @@ export class AgentRunner {
     this.o = o;
     this.maxRunMs = o.maxRunMs ?? DEFAULT_MAX_RUN_MS;
     this.killGraceMs = o.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
-    this.mcpConfigPath = join(o.configDir, 'mcp.json');
-    this.writeMcpConfig();
     o.session.events.on('annotation', this.onAnnotation);
     if (o.autoAnswer) o.session.events.on('question', this.onQuestion);
   }
 
-  /** Written again before every run: another serve on this repo deletes it when it exits. */
-  private writeMcpConfig(): void {
-    mkdirSync(this.o.configDir, { recursive: true });
+  /**
+   * A private folder for one run: it holds that run's mcp.json and is the agent's working directory, so the agent
+   * does not pick up the reviewed repo's own CLAUDE.md, .claude/ or .mcp.json. Removed when the run ends.
+   */
+  private makeRunDir(): { dir: string; mcpConfig: string } {
+    ensurePrivateDirSync(this.o.configDir);
+    const dir = mkdtempSync(join(this.o.configDir, 'run-'));
+    if (GROUPS) chmodSync(dir, 0o700);
+    const mcpConfig = join(dir, 'mcp.json');
     const config = {
       mcpServers: {
         'review-canvas': {
@@ -75,8 +102,9 @@ export class AgentRunner {
         },
       },
     };
-    writeFileSync(this.mcpConfigPath, JSON.stringify(config), { mode: 0o600 });
-    chmodSync(this.mcpConfigPath, 0o600);
+    writeFileSync(mcpConfig, JSON.stringify(config), { mode: 0o600 });
+    chmodSync(mcpConfig, 0o600);
+    return { dir, mcpConfig };
   }
 
   state(): AgentState {
@@ -132,7 +160,6 @@ export class AgentRunner {
       await cur.done;
     }
     if (this.emitTimer) { clearTimeout(this.emitTimer); this.emitTimer = null; }
-    rmSync(this.mcpConfigPath, { force: true });
   }
 
   // ---- emitting ----
@@ -222,34 +249,40 @@ export class AgentRunner {
       // Not spawned yet (execute checks stopRequested) or already gone.
       return;
     }
-    if (!child.kill('SIGTERM')) return;
-    const t = setTimeout(() => { child.kill('SIGKILL'); }, this.killGraceMs);
-    child.once('exit', () => clearTimeout(t));
+    if (!signal(child, 'SIGTERM')) return;
+    // The whole group gets SIGKILL after the grace period, even if the leader left: its children may linger.
+    const t = setTimeout(() => { signal(child, 'SIGKILL'); }, this.killGraceMs);
+    child.once('close', () => clearTimeout(t));
   }
 
   private async execute(cur: Current, req: RunRequest): Promise<void> {
     let argv: string[];
+    let extraEnv: string[];
     try {
       const settings = await (this.o.loadSettings ?? loadAgentSettings)();
       argv = parseCommand(settings.command);
+      extraEnv = settings.env ?? [];
     } catch (e) {
       cur.finish(e instanceof Error ? e.message : String(e), null);
       return;
     }
     if (cur.stopRequested) { cur.finish('stopped', null); return; }
 
+    let run: { dir: string; mcpConfig: string };
     try {
-      this.writeMcpConfig();
+      run = this.makeRunDir();
     } catch (e) {
-      cur.finish(`could not write ${this.mcpConfigPath}: ${e instanceof Error ? e.message : String(e)}`, null);
+      cur.finish(`could not write the MCP config in ${this.o.configDir}: ${e instanceof Error ? e.message : String(e)}`, null);
       return;
     }
+    const finish = cur.finish;
+    cur.finish = (error, code) => { rmSync(run.dir, { recursive: true, force: true }); finish(error, code); };
 
     const prompt = buildPrompt(req);
     const mcpUrl = `${this.o.url}/mcp`;
     const useStdin = !hasPlaceholder(argv, 'prompt');
     const filled = fillCommand(argv, {
-      prompt, mcp_config: this.mcpConfigPath, mcp_url: mcpUrl, token: this.o.token, repo: this.o.repoDir,
+      prompt, mcp_config: run.mcpConfig, mcp_url: mcpUrl, token: this.o.token, repo: this.o.repoDir,
     });
     const [cmd, ...args] = filled as [string, ...string[]];
     const cmdName = argv[0]!;
@@ -257,10 +290,12 @@ export class AgentRunner {
     let child: ChildProcess;
     try {
       child = spawn(cmd, args, {
-        cwd: this.o.repoDir,
-        env: { ...process.env, REVIEW_CANVAS_MCP_URL: mcpUrl, REVIEW_CANVAS_TOKEN: this.o.token },
+        cwd: run.dir,
+        env: agentEnv(extraEnv, { REVIEW_CANVAS_MCP_URL: mcpUrl, REVIEW_CANVAS_TOKEN: this.o.token, REVIEW_CANVAS_REPO: this.o.repoDir }),
         stdio: [useStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         shell: false,
+        // Its own process group, so stop and timeout reach the agent's children too.
+        detached: GROUPS,
       });
     } catch (e) {
       cur.finish(`could not start ${cmdName}: ${e instanceof Error ? e.message : String(e)}`, null);
@@ -291,6 +326,8 @@ export class AgentRunner {
     });
     // 'close' waits for the pipes; a grandchild holding them must not hang us.
     child.on('exit', (code, signal) => {
+      // The agent is done: anything it left running in its group goes too.
+      if (GROUPS && child.pid !== undefined) { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* group already gone */ } }
       exitFallback = setTimeout(() => {
         child.stdout?.destroy(); child.stderr?.destroy();
         end(exitError(code, signal), code);
@@ -298,4 +335,12 @@ export class AgentRunner {
     });
     child.on('close', (code, signal) => end(exitError(code, signal), code));
   }
+}
+
+/** Signals the child's whole process group where there are groups, else the child. False when nothing was signalled. */
+function signal(child: ChildProcess, sig: NodeJS.Signals): boolean {
+  if (GROUPS && child.pid !== undefined) {
+    try { process.kill(-child.pid, sig); return true; } catch { /* group gone: try the child itself */ }
+  }
+  return child.kill(sig);
 }

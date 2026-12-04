@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { extractFile, symbolBlocks, symbolBlocksMany, symbolTokensMany } from '../../src/index/extract.ts';
+import { extractFile, innermostDefs, symbolBlocks, symbolBlocksMany, symbolTokensMany } from '../../src/index/extract.ts';
 import { symbolId } from '../../src/index/ids.ts';
 import { loadLanguage } from '../../src/lang/registry.ts';
 import type { LanguageId } from '../../src/graph/types.ts';
@@ -265,4 +265,29 @@ test('editing only the doc comment keeps codeHash', async () => {
   const b = extractFile(L, '// two\nfunction f() { return 1; }\n').symbols[0];
   expect(b.codeHash).toBe(a.codeHash);
   expect(b.tokensHash).not.toBe(a.tokensHash);
+});
+
+test('innermostDefs matches the plain scan, including refs that wrap a def', () => {
+  const sp = (startIndex: number, endIndex: number) => ({ startIndex, endIndex });
+  // Outer-first by start: a(0-100) > b(10-50) > c(20-30); d(60-90); e(60-90) has the same span as d.
+  const defs = [sp(0, 100), sp(10, 50), sp(20, 30), sp(60, 90), sp(60, 90), sp(200, 210)];
+  // The 5-55 ref wraps b (a call around a lambda); 25-26 sits inside c even so.
+  const refs = [sp(25, 26), sp(5, 55), sp(12, 14), sp(70, 71), sp(95, 99), sp(150, 160), sp(0, 100), sp(31, 40), sp(205, 206)];
+  const scan = refs.map((r) => {
+    let best: number | null = null;
+    defs.forEach((d, i) => { if (d.startIndex <= r.startIndex && r.endIndex <= d.endIndex) best = i; });
+    return best;
+  });
+  expect(innermostDefs(defs, refs)).toEqual(scan);
+  expect(scan).toEqual([2, 0, 1, 4, 0, null, 0, 1, 5]);
+});
+
+test('innermostDefs stays fast on a deeply crafted file', () => {
+  const n = 20_000;
+  const defs = Array.from({ length: n }, (_, i) => ({ startIndex: i * 10, endIndex: i * 10 + 5 }));
+  const refs = Array.from({ length: n }, (_, i) => ({ startIndex: i * 10 + 1, endIndex: i * 10 + 2 }));
+  const t = performance.now();
+  const out = innermostDefs(defs, refs);
+  expect(performance.now() - t).toBeLessThan(1000);
+  expect(out[123]).toBe(123);
 });

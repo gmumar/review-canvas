@@ -1,5 +1,9 @@
+/**
+ * `--tools ''` turns off every built-in tool (Bash, Read, Edit, WebFetch, ...), whatever the user's settings allow: the
+ * agent can use only the review-canvas MCP tools. It runs in an empty folder, not the repo.
+ */
 export const DEFAULT_COMMAND =
-  'claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas --setting-sources user';
+  "claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --tools '' --allowedTools mcp__review-canvas --setting-sources user";
 
 /** Split a command template into argv. No shell is involved. */
 export function parseCommand(template: string): string[] {

@@ -79,10 +79,31 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
-/** The bearer token, injected by the server as <meta name="rc-token">. */
+const TOKEN_KEY = 'rc-token';
+let cachedToken: string | null = null;
+
+/** Forgets the token read so far (tests). */
+export function resetToken(): void { cachedToken = null; }
+
+/**
+ * The bearer token. `review-canvas serve` opens (and prints) a link with `?token=…`; the page keeps it for later
+ * reloads and drops it from the address bar. The page itself carries no token, so loading it grants nothing.
+ */
 export function token(): string {
-  return document.querySelector('meta[name="rc-token"]')?.getAttribute('content') ?? '';
+  if (cachedToken !== null) return cachedToken;
+  if (typeof window === 'undefined') return '';
+  const fromUrl = new URLSearchParams(window.location.search).get('token');
+  if (fromUrl) {
+    cachedToken = fromUrl;
+    try { localStorage.setItem(TOKEN_KEY, fromUrl); } catch { /* storage off: this load still works */ }
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+  } else {
+    try { cachedToken = localStorage.getItem(TOKEN_KEY) ?? ''; } catch { cachedToken = ''; }
+  }
+  return cachedToken;
 }
+
+export const NO_TOKEN = 'Not signed in: open the link that review-canvas serve printed in your terminal.';
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -90,6 +111,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (init.body !== undefined && !headers.has('content-type')) headers.set('content-type', 'application/json');
   const res = await fetch(path, { ...init, headers });
   if (!res.ok) {
+    if (res.status === 401) throw new ApiError(401, NO_TOKEN);
     let msg = res.statusText;
     try { msg = ((await res.json()) as { error?: string }).error ?? msg; } catch { /* keep statusText */ }
     throw new ApiError(res.status, msg);
@@ -150,7 +172,6 @@ export const getHidden = (): Promise<{ hidden: Record<string, string> }> => api(
 export const postHidden = (hidden: Record<string, string>): Promise<{ hidden: Record<string, string> }> => post('/api/hidden', { hidden });
 export const postQuestion = (target: string, text: string): Promise<Question> => post('/api/questions', { target, text });
 export const getAgent = (): Promise<AgentDto> => api('/api/agent');
-export const postAgentCommand = (command: string): Promise<AgentDto> => post('/api/agent/command', { command });
 export const postAgentRun = (jobs: JobKind[]): Promise<AgentState> => post('/api/agent/run', { jobs });
 export const postAgentDescribe = (ids: string[]): Promise<AgentState> => post('/api/agent/run', { describe: ids });
 export const postAgentTest = (): Promise<AgentState> => post('/api/agent/run', { test: true });

@@ -140,3 +140,22 @@ test('snapshotWorktree leaves no ref behind and is a child of HEAD', async () =>
     expect(await repo.git('for-each-ref')).toBe(refsBefore);
   } finally { await repo.cleanup(); }
 }, 60000);
+
+test('snapshotWorktree writes no objects into the repo', async () => {
+  const { repo } = await makeThreeLayerStack();
+  try {
+    await repo.write('secret.env', 'TOKEN=only-here\n');
+    const objects = async () => (await repo.git('count-objects', '-v')).match(/^count: (\d+)$/m)![1];
+    const before = await objects();
+    const sha = await snapshotWorktree(repo.dir);
+    expect(await objects()).toBe(before);
+    // Still readable by this process, through the private object folder.
+    expect(await repo.git('show', `${sha}:secret.env`)).toBe('TOKEN=only-here\n');
+    const blob = (await repo.git('rev-parse', `${sha}:secret.env`)).trim();
+    const { execFile } = await import('node:child_process');
+    const plain = { ...process.env };
+    delete plain.GIT_ALTERNATE_OBJECT_DIRECTORIES;
+    // A git run outside this process (no alternates) does not have it.
+    await expect(new Promise((res, rej) => execFile('git', ['-C', repo.dir, 'cat-file', '-e', blob], { env: plain }, e => (e ? rej(e) : res(null))))).rejects.toBeTruthy();
+  } finally { await repo.cleanup(); }
+}, 60000);

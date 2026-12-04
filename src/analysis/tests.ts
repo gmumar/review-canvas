@@ -7,9 +7,17 @@ export function isTestPath(path: string, cfg: Config): boolean {
   return cfg.tests.paths.some((g) => matchGlob(path, g));
 }
 
+const compiled = new WeakMap<readonly string[], RegExp[]>();
+/** The `tests.names` patterns, compiled once per config list (not once per symbol). */
+function nameRegexes(names: readonly string[]): RegExp[] {
+  let res = compiled.get(names);
+  if (!res) { res = names.map((n) => new RegExp(n)); compiled.set(names, res); }
+  return res;
+}
+
 export function isTestSymbol(s: GraphSymbol, cfg: Config): boolean {
   if (isTestPath(s.path, cfg)) return true;
-  const res = cfg.tests.names.map((n) => new RegExp(n));
+  const res = nameRegexes(cfg.tests.names);
   return s.qualifiedName.split('.').some((seg) => res.some((re) => re.test(seg)));
 }
 

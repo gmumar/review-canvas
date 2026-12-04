@@ -10,7 +10,8 @@ import { createCompareState, type CompareHost, type CompareState } from './compa
 import { authorized, BodyTooLargeError, readJson, sendJson } from './util.ts';
 
 export interface RunningServer {
-  url: string; token: string; port: number; address: string; close(): Promise<void>;
+  /** `token` opens everything (the page, /api/* and /mcp). `agentToken` opens /mcp only: it is what the agent gets. */
+  url: string; token: string; agentToken: string; port: number; address: string; close(): Promise<void>;
   /** The live session: it changes when the reviewer picks another comparison. */
   readonly session: ReviewSession;
   /** Swaps in a new session: closes MCP clients and the agent of the old one, tells pages, then closes the old session. */
@@ -51,6 +52,10 @@ export function addStatic(handler: RouteHandler): void {
 
 const send = sendJson;
 
+/** Open MCP sessions are capped; an idle one is closed after MCP_IDLE_MS. */
+const MAX_MCP_SESSIONS = 32;
+const MCP_IDLE_MS = 30 * 60_000;
+
 function lookup(local: Map<string, Route>, method: string, path: string): { route: Route; rest?: string } | null {
   const exact = local.get(`${method} ${path}`) ?? extraExact.get(`${method} ${path}`);
   if (exact) return { route: exact };
@@ -64,14 +69,31 @@ function lookup(local: Map<string, Route>, method: string, path: string): { rout
 }
 
 export async function startServer(s: ReviewSession, opts: {
-  port?: number; token?: string; makeAgent?: (info: { url: string; token: string; session: ReviewSession }) => AgentRunner;
+  port?: number; token?: string;
+  /** Builds the agent. Its `token` is the MCP-only agent token, never the full one. */
+  makeAgent?: (info: { url: string; token: string; session: ReviewSession }) => AgentRunner;
+  /** MCP sessions idle this long are closed (default 30 minutes). */
+  mcpIdleMs?: number;
   /** Lets the reviewer pick what to compare in the app (the /api/compare routes). */
   compare?: CompareHost;
 } = {}): Promise<RunningServer> {
   let session = s;
   const compare = opts.compare ? createCompareState(opts.compare) : null;
   const token = opts.token ?? randomBytes(16).toString('hex');
+  // A separate token for the agent: a prompt-injected agent that leaks it can reach /mcp, but not /api/* (which
+  // runs the agent and switches comparisons).
+  let agentToken = randomBytes(16).toString('hex');
+  while (agentToken === token) agentToken = randomBytes(16).toString('hex');
   const transports = new Map<string, StreamableHTTPServerTransport>();
+  const lastUsed = new Map<string, number>();
+  const idleMs = opts.mcpIdleMs ?? MCP_IDLE_MS;
+  const sweep = setInterval(() => {
+    const now = Date.now();
+    for (const [id, at] of lastUsed) {
+      if (now - at > idleMs) void transports.get(id)?.close().catch(() => {});
+    }
+  }, Math.min(idleMs, 60_000));
+  sweep.unref();
   let port = 0;
   let agent: AgentRunner | null = null;
   let makeUrl = '';
@@ -82,13 +104,13 @@ export async function startServer(s: ReviewSession, opts: {
     transports.clear();
     await agent?.close().catch(() => {});
     session = next;
-    agent = opts.makeAgent?.({ url: makeUrl, token, session: next }) ?? null;
+    agent = opts.makeAgent?.({ url: makeUrl, token: agentToken, session: next }) ?? null;
     old.events.emit('compare', { state: 'done' });
     old.close();
   }
 
   const mcp = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!authorized(req, token)) return send(res, 401, { error: 'missing or invalid bearer token' });
+    if (!authorized(req, token) && !authorized(req, agentToken)) return send(res, 401, { error: 'missing or invalid bearer token' });
     let body: unknown;
     if (req.method === 'POST') {
       try { body = await readJson(req); } catch (err) { return err instanceof BodyTooLargeError ? send(res, 413, { error: 'body too large' }) : send(res, 400, { error: 'invalid JSON body' }); }
@@ -97,14 +119,16 @@ export async function startServer(s: ReviewSession, opts: {
     if (typeof sid === 'string') {
       const t = transports.get(sid);
       if (!t) return send(res, 404, { error: 'unknown MCP session' });
+      lastUsed.set(sid, Date.now());
       return t.handleRequest(req, res, body);
     }
     if (req.method !== 'POST') return send(res, 400, { error: 'missing Mcp-Session-Id header' });
+    if (transports.size >= MAX_MCP_SESSIONS) return send(res, 503, { error: 'too many MCP sessions' });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
-      onsessioninitialized: id => { transports.set(id, transport); },
+      onsessioninitialized: id => { transports.set(id, transport); lastUsed.set(id, Date.now()); },
     });
-    transport.onclose = () => { if (transport.sessionId) transports.delete(transport.sessionId); };
+    transport.onclose = () => { if (transport.sessionId) { transports.delete(transport.sessionId); lastUsed.delete(transport.sessionId); } };
     await createMcpServer(session).connect(transport);
     await transport.handleRequest(req, res, body);
   };
@@ -135,7 +159,9 @@ export async function startServer(s: ReviewSession, opts: {
       if (found.route.auth && !authorized(req, token)) return send(res, 401, { error: 'unauthorised' });
       await found.route.handler(req, res, ctx(found.rest === undefined ? {} : { rest: found.rest }, url));
     })().catch(err => {
-      if (!res.headersSent) send(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      // The detail goes to this terminal only: it can hold paths and git output.
+      console.error(`review-canvas: ${req.method} ${req.url}: ${err instanceof Error ? err.message : String(err)}`);
+      if (!res.headersSent) send(res, 500, { error: 'internal error (details in the review-canvas terminal)' });
       else res.end();
     });
   });
@@ -149,18 +175,20 @@ export async function startServer(s: ReviewSession, opts: {
   const url = `http://127.0.0.1:${port}`;
   makeUrl = url;
   try {
-    agent = opts.makeAgent?.({ url, token, session }) ?? null;
+    agent = opts.makeAgent?.({ url, token: agentToken, session }) ?? null;
   } catch (err) {
+    clearInterval(sweep);
     http.closeAllConnections();
     await new Promise<void>(resolve => http.close(() => resolve()));
     throw err;
   }
 
   return {
-    url, token, port, address: bound.address,
+    url, token, agentToken, port, address: bound.address,
     get session() { return session; },
     setSession: swap,
     close: async () => {
+      clearInterval(sweep);
       await agent?.close().catch(() => {});
       for (const t of [...transports.values()]) await t.close().catch(() => {});
       transports.clear();

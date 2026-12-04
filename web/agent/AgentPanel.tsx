@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getAgent, postAgentCommand, postAgentRun, postAgentStop, postAgentTest, type AgentDto, type AgentState, type JobInfo, type JobKind } from '../api.ts';
+import { getAgent, postAgentRun, postAgentStop, postAgentTest, type AgentDto, type AgentState, type JobInfo, type JobKind } from '../api.ts';
 import { subscribe } from '../events.ts';
 import { readTicks, toggle, writeTicks } from './job-ticks.ts';
 
@@ -34,21 +34,19 @@ function StatusLine({ state, jobs, onStop }: { state: AgentState; jobs: JobInfo[
   );
 }
 
-/** The Agent drawer: pick jobs, run or stop the local agent, watch its log, and set the command that starts it. */
+/** The Agent drawer: pick jobs, run or stop the local agent, watch its log, and see the command that starts it. */
 export function AgentPanel() {
   const [dto, setDto] = useState<AgentDto | null>(null);
   const [state, setState] = useState<AgentState | null>(null);
   const [ticks, setTicks] = useState<JobKind[]>(readTicks);
-  const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
   // Id of the last finished run we know of; undefined until the first load. A new id means a run finished.
   const lastRunId = useRef<number | null | undefined>(undefined);
   const logRef = useRef<HTMLPreElement>(null);
 
   const load = useCallback((): void => {
     getAgent().then(
-      (d) => { lastRunId.current ??= d.state.last?.id ?? null; setDto(d); setState(d.state); setDraft((cur) => cur ?? d.command); },
+      (d) => { lastRunId.current ??= d.state.last?.id ?? null; setDto(d); setState(d.state); },
       (e: unknown) => setError(msg(e)),
     );
   }, []);
@@ -79,10 +77,6 @@ export function AgentPanel() {
   const items = ticked.reduce((n, j) => n + j.count, 0);
   const act = (p: Promise<AgentState>): void => { setError(null); p.then(setState, (e: unknown) => setError(msg(e))); };
   const tick = (k: JobKind): void => { const n = toggle(ticks, k); setTicks(n); writeTicks(n); };
-  const setCommand = (command: string): void => {
-    setSaveError(null);
-    postAgentCommand(command).then((d) => { setDto(d); setDraft(d.command); }, (e: unknown) => setSaveError(msg(e)));
-  };
 
   return (
     <div className="ag">
@@ -109,13 +103,11 @@ export function AgentPanel() {
       <section className="ag-sec">
         <details className="ag-details">
           <summary>Command</summary>
-          <textarea id="ag-cmd" aria-label="Command" className="ag-cmd" rows={4} spellCheck={false} value={draft ?? ''} onChange={(e) => setDraft(e.target.value)} />
-          {saveError !== null && <div className="ag-err" role="alert">{saveError}</div>}
+          <pre id="ag-cmd" aria-label="Command" className="ag-cmd" tabIndex={0}>{dto.command}</pre>
           <div className="ag-row">
-            <button type="button" className="ag-btn" onClick={() => setCommand(draft ?? '')}>Save</button>
-            <button type="button" className="ag-btn" onClick={() => setCommand(dto.defaultCommand)}>Reset to default</button>
             <button type="button" className="ag-btn" onClick={() => act(postAgentTest())}>Test</button>
           </div>
+          <p className="ag-hint">To change it, edit <code>{dto.settingsPath}</code> (<code>{'{"command": "…"}'}</code>). The page cannot change it.</p>
           <p className="ag-hint">Placeholders: <code>{'{prompt}'}</code> <code>{'{mcp_config}'}</code> <code>{'{mcp_url}'}</code> <code>{'{token}'}</code> <code>{'{repo}'}</code></p>
         </details>
       </section>

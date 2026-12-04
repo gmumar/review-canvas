@@ -52,9 +52,23 @@ const until = async (f: () => boolean | Promise<boolean>): Promise<void> => {
 
 test('every route needs the token', async () => {
   const { call } = await setup(fake('1'));
-  for (const [m, r] of [['GET', '/api/agent'], ['POST', '/api/agent/command'], ['POST', '/api/agent/run'], ['POST', '/api/agent/stop']]) {
+  for (const [m, r] of [['GET', '/api/agent'], ['POST', '/api/agent/run'], ['POST', '/api/agent/stop']]) {
     expect((await call(m!, r!, m === 'GET' ? undefined : {}, null)).status).toBe(401);
   }
+});
+
+test('the agent token opens /mcp but no /api route', async () => {
+  const { call, server } = await setup(fake('1'));
+  expect(server.agentToken).not.toBe(server.token);
+  for (const [m, r] of [['GET', '/api/agent'], ['POST', '/api/agent/run'], ['POST', '/api/questions'], ['GET', '/api/view']]) {
+    expect((await call(m!, r!, m === 'GET' ? undefined : { test: true }, server.agentToken)).status, r).toBe(401);
+  }
+  const init = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } };
+  const mcp = await fetch(`${server.url}/mcp`, {
+    method: 'POST', body: JSON.stringify(init),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${server.agentToken}` },
+  });
+  expect(mcp.status).toBe(200);
 });
 
 test('GET lists the six jobs and the default command', async () => {
@@ -63,17 +77,13 @@ test('GET lists the six jobs and the default command', async () => {
   expect(body.jobs).toHaveLength(6);
   expect(body.defaultCommand).toBe(DEFAULT_COMMAND);
   expect(body.command).toBe(DEFAULT_COMMAND);
+  expect((body as unknown as { settingsPath: string }).settingsPath).toBe(path.join(process.env.REVIEW_CANVAS_HOME!, 'agent.json'));
   expect(body.state.running).toBeNull();
 });
 
-test('POST command rejects a bad command and saves a good one', async () => {
+test('the page cannot change the agent command', async () => {
   const { call } = await setup(fake('1'));
-  const bad = await call('POST', '/api/agent/command', { command: "a 'b" });
-  expect(bad.status).toBe(400);
-  expect(((await bad.json()) as { error: string }).error).toMatch(/unclosed quote/);
-  expect((await call('POST', '/api/agent/command', { command: 5 })).status).toBe(400);
-  expect((await call('POST', '/api/agent/command', { command: 'echo {prompt}' })).status).toBe(200);
-  expect(((await (await call('GET', '/api/agent')).json()) as { command: string }).command).toBe('echo {prompt}');
+  expect((await call('POST', '/api/agent/command', { command: 'echo {prompt}' })).status).toBe(404);
 });
 
 test('POST run validates its body', async () => {

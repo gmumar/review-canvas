@@ -9,6 +9,11 @@ export interface ResolveInput {
 }
 
 const MAX_CANDIDATES = 3;
+/**
+ * A name defined more often than this is looked up in the referring file only. Scanning every definition for every
+ * ref is defs × refs work, which a crafted repo could make huge; a name this common links nowhere useful anyway.
+ */
+const MAX_SAME_NAME = 500;
 const RANK: Record<Trust, number> = { ai: 0, likely: 1, certain: 2 };
 
 /** Receivers that mean "this object": a member call on them is looked up like a plain call. */
@@ -75,6 +80,8 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
     });
   }
 
+  const commonByPath = new Map<Sym[], Map<string, Sym[]>>();
+
   // contains: dirs and files
   for (const f of files) {
     const parts = f.path.split('/');
@@ -118,12 +125,23 @@ export function resolveGraph(files: ResolveInput[]): { edges: Edge[]; unresolved
     // refs
     if (!f.lang) continue;
     const names = byName.get(family(f.lang));
+    const pool = (name: string): Sym[] => {
+      const all = names?.get(name) ?? [];
+      if (all.length <= MAX_SAME_NAME) return all;
+      let byPath = commonByPath.get(all);
+      if (!byPath) {
+        byPath = new Map();
+        for (const c of all) (byPath.get(c.path) ?? byPath.set(c.path, []).get(c.path)!).push(c);
+        commonByPath.set(all, byPath);
+      }
+      return byPath.get(f.path) ?? [];
+    };
     for (const ref of f.facts.refs) {
       const src = ref.enclosing === null ? fid : (ids[ref.enclosing] ?? fid);
       const kind: EdgeKind = ref.kind === 'call' ? 'calls' : 'references';
       const isUse = ref.kind === 'use';
       const encQn = ref.enclosing === null ? null : f.facts.symbols[ref.enclosing]?.qualifiedName;
-      const cands = (names?.get(ref.name) ?? []).filter(
+      const cands = pool(ref.name).filter(
         // A use links only to a type, and never from a member up to its own container (`Client.copy` naming `Client`).
         (c) => !isUse || (TYPE_KINDS.has(c.kind) && !(c.path === f.path && encQn?.startsWith(`${c.qualifiedName}.`))),
       );

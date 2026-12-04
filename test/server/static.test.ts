@@ -52,14 +52,14 @@ function raw(port: number, rawPath: string, host = `127.0.0.1:${port}`): Promise
   });
 }
 
-test('GET / serves the shell with the token injected', async () => {
+test('GET / serves the shell with no token in it', async () => {
   const { server } = await setup();
   const res = await raw(server.port, '/');
   expect(res.status).toBe(200);
   expect(res.type).toContain('text/html');
   expect(res.body).toContain('<div id="root">');
-  expect(res.body).toContain(`name="rc-token" content="${server.token}"`);
-  expect(res.body.indexOf('rc-token')).toBeLessThan(res.body.indexOf('</head>'));
+  expect(res.body).not.toContain(server.token);
+  expect(res.body).not.toContain(server.agentToken);
 });
 
 test('static files need no token and get a content type', async () => {

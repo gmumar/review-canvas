@@ -25,5 +25,8 @@ test('hasPlaceholder', () => {
 });
 
 test('the default command loads only user settings', () => {
-  expect(DEFAULT_COMMAND).toBe('claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --allowedTools mcp__review-canvas --setting-sources user');
+  expect(DEFAULT_COMMAND).toBe("claude -p {prompt} --mcp-config {mcp_config} --strict-mcp-config --tools '' --allowedTools mcp__review-canvas --setting-sources user");
+  // `--tools ''` is one empty argument: every built-in tool is off.
+  const argv = parseCommand(DEFAULT_COMMAND);
+  expect(argv[argv.indexOf('--tools') + 1]).toBe('');
 });
