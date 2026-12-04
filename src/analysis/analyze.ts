@@ -18,6 +18,8 @@ import { changedLinesByItem, largeSymbolRanges, type ReviewStep, type Story } fr
 import { buildStories } from './stories.ts';
 import { readingPath, type ReadingOrder, type ReadingStep } from './reading.ts';
 
+export interface LineNos { changed: Record<string, number[]>; removed: Record<string, number[]> }
+
 export interface StackAnalysis {
   report: StackReport;
   areas: Area[]; areaEdges: AreaEdge[];
@@ -36,6 +38,9 @@ export interface StackAnalysis {
   changedLineNos: Record<string, number[]>;
   /** Old-side removed or changed line numbers per old path (a deleted file counts all its lines). */
   removedLineNos: Record<string, number[]>;
+  /** Line numbers per layer, by layer position, only when the stack has more than one layer. `one`: that layer's own diff;
+   *  `upto`: base to that layer's head. Head-side numbers are in that layer's head, not the final head. */
+  layerLineNos?: { one: LineNos[]; upto: LineNos[] };
   spec?: { items: SpecItem[]; links: SpecLink[]; status: Record<string, 'covered' | 'not-touched'>; notInSpec: string[] };
   readingPath: ReadingStep[];
 }
@@ -76,6 +81,20 @@ export async function analyzeStack(
   const touchedPaths = [...new Set(liveLayers.flatMap(l => [...l.changedPaths, ...l.changes.map(c => c.path)]))];
   const lineNos = await repo.changedLines(report.base.sha, headSha, touchedPaths);
   const goneNos = await repo.removedLines(report.base.sha, headSha, touchedPaths);
+  const lineNosOf = async (from: string, to: string): Promise<LineNos> => ({
+    changed: Object.fromEntries(await repo.changedLines(from, to, touchedPaths)),
+    removed: Object.fromEntries(await repo.removedLines(from, to, touchedPaths)),
+  });
+  let layerLineNos: StackAnalysis['layerLineNos'];
+  if (report.layers.length > 1) {
+    const one: LineNos[] = [];
+    const upto: LineNos[] = [];
+    for (const l of report.layers) {
+      one.push(await lineNosOf(l.diffBaseSha, l.headSha));
+      upto.push(l.headSha === headSha ? { changed: Object.fromEntries(lineNos), removed: Object.fromEntries(goneNos) } : await lineNosOf(report.base.sha, l.headSha));
+    }
+    layerLineNos = { one, upto };
+  }
   const changedLines = changedLinesByItem(head, groups, lineNos);
   const ranges = await largeSymbolRanges(repo, head, changed, cfg.steps.maxLines, changedLines);
   const { stories, steps } = buildStories({ groups, head, base, entries, ranges, cfg, changedLines });
@@ -109,6 +128,7 @@ export async function analyzeStack(
   return {
     changedLineNos: Object.fromEntries(lineNos),
     removedLineNos: Object.fromEntries(goneNos),
+    ...(layerLineNos ? { layerLineNos } : {}),
     report,
     areas, areaEdges: edgesOfAreas,
     changed, neighbours: Object.fromEntries(near),

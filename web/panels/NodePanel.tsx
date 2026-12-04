@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { questionProgress } from '../agent/progress.ts';
+import { describeProgress, questionProgress } from '../agent/progress.ts';
 import { RichText } from '../text/RichText.tsx';
-import { getNode, postQuestion, type AgentState, type NodeDto } from '../api.ts';
+import { getNode, postAgentDescribe, postQuestion, type AgentState, type NodeDto } from '../api.ts';
 import { subscribe } from '../events.ts';
 import { DiffView } from './DiffView.tsx';
 import type { Hop } from './trace-choice.ts';
@@ -36,6 +36,16 @@ function QuestionWait({ progress }: { progress: 'answering' | 'queued' | null })
 }
 
 /** The detail drawer's content: description, risks, the diff, questions, and the ask input. */
+function DescribeAsk({ progress, error, onAsk }: { progress: 'working' | 'queued' | null; error: string | null; onAsk: () => void }) {
+  if (progress === 'working') return <span className="rc-wait" role="status"><span className="spinner" aria-hidden="true" />Agent is describing this…</span>;
+  if (progress === 'queued') return <span className="rc-wait" role="status"><span className="spinner idle" aria-hidden="true" />Queued for the agent…</span>;
+  return (
+    <span className="np-nodesc">No description yet.<button className="rc-link np-ask" onClick={onAsk}>Ask the agent</button>
+      {error !== null && <span className="ag-fail" role="alert"> {error}</span>}
+    </span>
+  );
+}
+
 export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJump, onHoverHop, onLight, agent = null }: NodePanelProps) {
   const [node, setNode] = useState<NodeDto | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +53,8 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJum
   const [sending, setSending] = useState(false);
 
   const [askError, setAskError] = useState<string | null>(null);
+  const [descError, setDescError] = useState<string | null>(null);
+  useEffect(() => { setDescError(null); }, [id]);
   const latest = useRef(0);
 
   // Only the most recent request may update state, so a slow reply for a previous node is dropped.
@@ -73,21 +85,27 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJum
     try { await postQuestion(id, t); setText(''); await load(); } catch (e) { setAskError(e instanceof Error ? e.message : String(e)); } finally { setSending(false); }
   };
 
+  const askDescribe = async () => {
+    setDescError(null);
+    try { await postAgentDescribe([id]); } catch (e) { setDescError(e instanceof Error ? e.message : String(e)); }
+  };
+
   if (error !== null) return <div className="error" role="alert">{error}</div>;
   if (node === null) return <div className="placeholder">Loading…</div>;
 
   const f = node.facts;
   const where = f.path ? (f.startLine ? `${f.path}:${f.startLine}-${f.endLine ?? f.startLine}` : f.path) : node.id;
   const desc = node.descriptions[0];
-  const hasDiff = node.id.startsWith('sym:') ? f.kind !== 'area' : node.id.startsWith('file:');
+  const hasDiff = node.id.startsWith('sym:') ? f.kind !== 'area' : node.id.startsWith('file:') || node.id.startsWith('rest:');
+  const isRest = node.id.startsWith('rest:');
   return (
     <div className="np">
       <div className="np-scroll">
-        <div className="np-desc">
+        {!isRest && <div className="np-desc">
           {desc ? (
             <><AiBadge /><span>{desc.text}{desc.stale && <span className="rc-stale"> (stale)</span>}</span></>
-          ) : <span className="rc-missing">needs description</span>}
-        </div>
+          ) : <DescribeAsk progress={describeProgress(agent, node.id)} error={descError} onAsk={() => { void askDescribe(); }} />}
+        </div>}
         <div className="rc-meta np-meta">{f.kind} · {where}{node.at === 'base' ? ' · removed (base)' : ''}</div>
 
         {hasDiff && <div className="np-diff"><DiffView key={node.id} id={node.id} {...(range ? { range } : {})} {...(links ? { links } : {})} {...(onJump ? { onJump } : {})} {...(onHoverHop ? { onHoverHop } : {})} /></div>}
@@ -147,13 +165,13 @@ export function NodePanel({ id, range, stepIndex, onStep, onLoaded, links, onJum
           </section>
         )}
       </div>
-      <form className="np-ask" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
+      {!isRest && <form className="np-ask" onSubmit={(e) => { e.preventDefault(); void ask(); }}>
         {askError !== null && <div className="error np-err" role="alert">Could not send question: {askError}</div>}
         <div className="np-ask-row">
           <input aria-label="Ask the agent" placeholder="Ask the agent about this…" value={text} onChange={(e) => setText(e.target.value)} />
           <button type="submit" disabled={sending || !text.trim()}>Ask</button>
         </div>
-      </form>
+      </form>}
     </div>
   );
 }

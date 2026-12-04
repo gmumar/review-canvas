@@ -108,6 +108,14 @@ test('tree: parses its comma lists and ignores unknown ids', async () => {
   expect((await get('/api/tree', null)).status).toBe(401);
 }, 60000);
 
+test('node and diff answer for the imports and other-lines rows of a file', async () => {
+  const { json } = await setup();
+  const id = encodeURIComponent('rest:imports:m.py');
+  expect(await json(`/api/node/${id}`)).toMatchObject({ id: 'rest:imports:m.py', facts: { kind: 'imports', path: 'm.py' }, questions: [] });
+  expect(await json(`/api/diff/${id}`)).toMatchObject({ id: 'rest:imports:m.py', path: 'm.py', kind: 'imports', lines: [] });
+  expect(await json(`/api/node/${encodeURIComponent('rest:other:m.py')}`)).toMatchObject({ facts: { kind: 'other lines' } });
+}, 60000);
+
 test('diff: modified has add and del, removed is all del', async () => {
   const { json } = await setup();
   const mod = await json(`/api/diff/${encodeURIComponent(KEEP)}`);

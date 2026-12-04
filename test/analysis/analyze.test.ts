@@ -133,3 +133,17 @@ test('a change under a collapsed path appears in no rewrites', async () => {
   });
   expect(a.rewrites.map(w => w.path)).toEqual(['src/a.py']);
 }, 60000);
+
+test('line numbers are kept per layer: one layer alone, and base up to a layer', async () => {
+  const { repo, store, opts } = await setup();
+  const a = await analyzeStack(repo, store, opts);
+  const l = a.layerLineNos!;
+  expect(l.one).toHaveLength(3);
+  expect(l.upto).toHaveLength(3);
+  // feat-1 adds f1.py (2 lines), feat-2 adds f2.py, feat-3 adds f3.py.
+  expect(Object.keys(l.one[1]!.changed)).toContain('f2.py');
+  expect(Object.keys(l.one[1]!.changed)).not.toContain('f1.py');
+  expect(Object.keys(l.upto[1]!.changed).sort()).toEqual(expect.arrayContaining(['f1.py', 'f2.py']));
+  expect(Object.keys(l.upto[1]!.changed)).not.toContain('f3.py');
+  expect(l.upto[2]!.changed).toEqual(a.changedLineNos);
+}, 60000);

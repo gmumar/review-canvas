@@ -21,3 +21,9 @@
 
 (new_expression
   constructor: (identifier) @name) @reference.class
+
+(type_alias_declaration
+  name: (type_identifier) @name) @definition.type
+
+(enum_declaration
+  name: (identifier) @name) @definition.type

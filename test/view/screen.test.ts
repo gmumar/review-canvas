@@ -651,3 +651,23 @@ test('cards carry added and removed line counts separately', async () => {
   expect(r.cards.find((c) => c.id === 'area:a00')).toMatchObject({ added: 2, removed: 3 });
   expect(r.cards.find((c) => c.id === 'area:a01')).toMatchObject({ added: 0, removed: 1 });
 });
+
+test('line counts follow the layer mode: one layer, up to a layer, or the whole stack', async () => {
+  const s = fake(flat(2));
+  const a = s.analysis as unknown as { changedLineNos: Record<string, number[]>; removedLineNos: Record<string, number[]>; layerLineNos: unknown; report: { layers: { index: number }[] } };
+  const first = a.report.layers[0] as unknown as { index: number; changes: unknown[] };
+  a.report.layers = [first, { ...first, index: 1 }] as never;
+  a.changedLineNos = { 'a00/m.py': [1, 2, 3, 4, 5] };
+  a.removedLineNos = {};
+  a.layerLineNos = {
+    one: [{ changed: { 'a00/m.py': [1, 2] }, removed: {} }, { changed: { 'a00/m.py': [3, 4, 5] }, removed: { 'a00/m.py': [9] } }],
+    upto: [{ changed: { 'a00/m.py': [1, 2] }, removed: {} }, { changed: { 'a00/m.py': [1, 2, 3, 4, 5] }, removed: { 'a00/m.py': [9] } }],
+  };
+  const added = async (layers: Parameters<typeof buildScreen>[2]['layers']): Promise<number | undefined> =>
+    cards(await buildScreen(s, 'root', { layers })).cards.find((c) => c.id === 'area:a00')?.added;
+  expect(await added({ kind: 'stack' })).toBe(5);
+  expect(await added({ kind: 'one', layer: 0 })).toBe(2);
+  expect(await added({ kind: 'one', layer: 1 })).toBe(3);
+  expect(await added({ kind: 'upTo', layer: 0 })).toBe(2);
+  expect(await added({ kind: 'upTo', layer: 1 })).toBe(5);
+});

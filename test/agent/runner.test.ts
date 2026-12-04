@@ -92,6 +92,16 @@ test('{mcp_config} is a 0600 file with the MCP config, removed on close', async 
   await expect(fs.stat(runner.mcpConfigPath)).rejects.toThrow();
 });
 
+test('each run rewrites the MCP config if something deleted it', async () => {
+  // Another serve on the same repo removes mcp.json when it exits.
+  const { runner } = await setup(node('console.log(require("fs").readFileSync(process.argv[1], "utf8"))', '{mcp_config}'));
+  await fs.rm(runner.mcpConfigPath);
+  runner.run({ test: true });
+  await finished(runner, 1);
+  expect(runner.state().last).toMatchObject({ ok: true, exitCode: 0 });
+  expect(JSON.parse(runner.state().log[0]!).mcpServers['review-canvas'].url).toBe('http://127.0.0.1:9999/mcp');
+});
+
 test('child env has the MCP url and token; cwd is the repo', async () => {
   const { runner } = await setup(node('console.log(process.env.REVIEW_CANVAS_MCP_URL, process.env.REVIEW_CANVAS_TOKEN, process.cwd())'));
   runner.run({ test: true });
@@ -226,4 +236,12 @@ test('accepting an existing agent annotation during a run does not raise wrote',
   session.review(id, 'accepted');
   await finished(runner, 1);
   expect(runner.state().last?.wrote).toBe(0);
+});
+
+test('queue: describe requests merge their ids', async () => {
+  const { runner } = await setup(node('setInterval(()=>{},1000)'));
+  runner.run({ test: true });
+  runner.run({ describe: ['sym:a'] });
+  runner.run({ describe: ['sym:b', 'sym:a'] });
+  expect(runner.state().queued).toEqual([{ describe: ['sym:a', 'sym:b'] }]);
 });

@@ -3,8 +3,9 @@ import type { SymbolChange } from '../diff/symbols.ts';
 import type { CommitGraph } from '../graph/load.ts';
 import { readLines } from '../mcp/read-tools.ts';
 import type { ReviewSession } from '../session/session.ts';
+import { restSets } from './tree.ts';
 
-export interface DiffLine { kind: 'same' | 'add' | 'del'; base?: number; head?: number; text: string }
+export interface DiffLine { kind: 'same' | 'add' | 'del' | 'gap'; base?: number; head?: number; text: string }
 export interface SymbolDiff { id: string; path: string; basePath?: string; lang: string | null; kind: string; lines: DiffLine[]; formatOnly: boolean }
 
 const LANG: Record<string, string> = {
@@ -42,9 +43,34 @@ async function fileDiff(s: ReviewSession, id: string): Promise<SymbolDiff> {
   return { id, path, lang: langOf(path), kind: 'file', lines, formatOnly };
 }
 
+/** The lines of a file's `rest:imports:<path>` or `rest:other:<path>` row: the file's diff cut down to them, with a `gap` where lines are skipped. */
+async function restDiff(s: ReviewSession, id: string): Promise<SymbolDiff> {
+  const m = /^rest:(imports|other):(.+)$/.exec(id);
+  if (m === null) throw new Error(`not found: ${id}`);
+  const part = m[1] as 'imports' | 'other';
+  const path = m[2]!;
+  const head = await readLines(s, path, s.head);
+  const base = await readLines(s, path, s.base);
+  if (head === null && base === null) throw new Error(`not found: ${id}`);
+  const sets = await restSets(s, path, { added: s.analysis.changedLineNos[path] ?? [], removed: s.analysis.removedLineNos[path] ?? [] });
+  const inHead = new Set(sets?.[part].head);
+  const inBase = new Set(sets?.[part].base);
+  const all = lineDiff(base ?? [], head ?? [], 1, 1);
+  const lines: DiffLine[] = [];
+  let prev = -2;
+  all.forEach((l, i) => {
+    if (!((l.head !== undefined && inHead.has(l.head)) || (l.base !== undefined && inBase.has(l.base)))) return;
+    if (prev >= 0 && i !== prev + 1) lines.push({ kind: 'gap', text: '' });
+    lines.push(l);
+    prev = i;
+  });
+  return { id, path, lang: langOf(path), kind: part, lines, formatOnly: false };
+}
+
 /** Base text against head text of one symbol, or of a whole file for a `file:` id. Added symbols are all `add`, removed ones are all `del` (read from base). */
 export async function symbolDiff(s: ReviewSession, id: string): Promise<SymbolDiff> {
   if (id.startsWith('file:')) return fileDiff(s, id);
+  if (id.startsWith('rest:')) return restDiff(s, id);
   let change: SymbolChange | undefined;
   for (const l of s.analysis.report.layers) for (const c of l.changes) if (c.id === id || c.baseId === id) change = c;
   const head = s.head.symbols.get(id) ?? (change ? s.head.symbols.get(change.id) : undefined);

@@ -77,6 +77,8 @@ function pathOfTarget(g: CommitGraph, id: string): string | null {
 export async function openSession(opts: {
   repoDir: string; top: string; base?: string; specPath?: string; fetch: boolean; gh: GhRunner;
   configFile?: string; order?: ReadingOrder;
+  /** Names the top layer when `top` is a sha (a snapshot or a fetched PR head) rather than a branch. */
+  topLabel?: string;
 }): Promise<ReviewSession> {
   const cfg = await loadConfig(opts.repoDir, opts.configFile);
   const repo = await openRepo(opts.repoDir);
@@ -85,6 +87,8 @@ export async function openSession(opts: {
     const analysis = await analyzeStack(repo, store, {
       top: opts.top, base: opts.base, fetch: opts.fetch, gh: opts.gh, specPath: opts.specPath, cfg, order: opts.order ?? 'steps',
     });
+    const top = analysis.report.layers.at(-1);
+    if (opts.topLabel !== undefined && top) top.branch = opts.topLabel;
     return buildSession({ repo, store, cfg, analysis, specPath: opts.specPath ?? null });
   } catch (err) {
     store.close();

@@ -11,11 +11,15 @@ export interface Pending {
   truncated: boolean;
 }
 
-/** Areas, then changed and neighbour symbols with their files; sorted and deduped. */
-export function descriptionScope(s: ReviewSession): string[] {
+/** `review`: changed and neighbour symbols. `all`: every symbol in head. */
+export type DescriptionScope = 'review' | 'all';
+
+/** Areas, then the scope's symbols with their files; sorted and deduped. */
+export function descriptionScope(s: ReviewSession, scope: DescriptionScope = 'review'): string[] {
   const { analysis, head } = s;
   const ids = new Set<string>(analysis.areas.map(a => a.id));
-  for (const id of [...analysis.changed, ...Object.keys(analysis.neighbours)]) {
+  const symbols = scope === 'all' ? head.symbols.keys() : [...analysis.changed, ...Object.keys(analysis.neighbours)];
+  for (const id of symbols) {
     const sym = head.symbols.get(id);
     if (!sym) continue;
     ids.add(id);
@@ -24,14 +28,14 @@ export function descriptionScope(s: ReviewSession): string[] {
   return [...ids].sort();
 }
 
-export function listPending(s: ReviewSession, limit = 50): Pending {
+export function listPending(s: ReviewSession, limit = 50, scope: DescriptionScope = 'review'): Pending {
   let truncated = false;
   const cap = <T>(xs: T[]): T[] => {
     if (xs.length > limit) truncated = true;
     return xs.slice(0, limit);
   };
 
-  const descriptions = descriptionScope(s).filter((t) => {
+  const descriptions = descriptionScope(s, scope).filter((t) => {
     const d = s.describe(t);
     return d === null || d.stale;
   });

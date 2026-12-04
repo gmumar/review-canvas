@@ -12,6 +12,7 @@ export function boxKind(n: { kind: string; id: string }): BoxKind {
     case 'more': return 'more';
     default: break;
   }
+  if (n.id.startsWith('rest:imports:')) return 'type';
   const k = /:([a-z]+)(?:~\d+)?$/.exec(n.id)?.[1];
   if (k === 'function' || k === 'method') return 'function';
   if (k === 'class') return 'class';

@@ -13,6 +13,16 @@ export function questionProgress(state: AgentState | null, question: number): 'a
   return state.queued.some((r) => covers(r, question)) ? 'queued' : null;
 }
 
+const describes = (r: Req, id: string): boolean =>
+  ('describe' in r && r.describe.includes(id)) || ('jobs' in r && r.jobs.includes('describeAll'));
+
+/** Whether the agent is describing a node now, has it queued, or neither. */
+export function describeProgress(state: AgentState | null, id: string): 'working' | 'queued' | null {
+  if (state === null) return null;
+  if (state.running !== null && describes(state.running.request, id)) return 'working';
+  return state.queued.some((r) => describes(r, id)) ? 'queued' : null;
+}
+
 /** The latest agent state: replaced by each well-formed `agent` event. */
 export function agentStateOf(prev: AgentState | null, e: SseEvent): AgentState | null {
   const d = e.data as Partial<AgentState> | null;

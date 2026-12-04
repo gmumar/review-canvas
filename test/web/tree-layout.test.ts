@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closedSize, gridLayout, hiddenExtra, layoutTree, linkKey, union, type Box, type LayoutNode, type Pt } from '../../web/canvas2/tree-layout.ts';
+import { closedSize, columnsOf, gridLayout, hiddenExtra, layoutTree, linkKey, union, type Box, type LayoutNode, type Pt } from '../../web/canvas2/tree-layout.ts';
 import { labelPoint, routePath } from '../../web/canvas2/route.ts';
 import { linkLabel, linkTitle } from '../../web/canvas2/link-label.ts';
 
@@ -221,4 +221,102 @@ it('a closed box leaves room for the hidden marker and the +N hidden count', () 
   expect(hiddenExtra({ ...base, hiddenLinks: 4 })).toBeGreaterThan(0);
   expect(hiddenExtra({ ...base, hidden: 'collapsed' })).toBeGreaterThan(0);
   expect(closedSize('backend/', hiddenExtra({ ...base, hiddenLinks: 4 })).w).toBeGreaterThan(closedSize('backend/').w);
+});
+
+describe('columns', () => {
+  const b = (x: number, w: number, y = 0): Box => ({ x, y, w, h: 44 });
+  it('groups boxes whose x ranges overlap, left to right, top to bottom', () => {
+    expect(columnsOf([
+      { id: 'c', box: b(400, 150) }, { id: 'a', box: b(0, 200) }, { id: 'b2', box: b(210, 150, 100) },
+      { id: 'b1', box: b(230, 100, 10) }, { id: 'd', box: b(390, 20, 50) },
+    ])).toEqual([['a'], ['b1', 'b2'], ['c', 'd']]);
+    expect(columnsOf([])).toEqual([]);
+  });
+  it('puts what is used left of its users, one column per layer', async () => {
+    const f = (id: string): LayoutNode => ({ id, parent: 'pkg', label: id, open: false });
+    const tree = [node('root', null, true), node('pkg', 'root', true), f('models'), f('geo'), f('hours'), f('rules'), f('builder'), f('lone1'), f('lone2')];
+    // src uses dst
+    const uses = [['geo', 'models'], ['hours', 'models'], ['rules', 'hours'], ['builder', 'rules'], ['builder', 'geo'], ['builder', 'models']].map(([src, dst]) => ({ src: src!, dst: dst! }));
+    const { columns } = await layoutTree(tree, uses);
+    const cols = columns.get('pkg')!;
+    const col = (id: string): number => cols.findIndex((c) => c.includes(id));
+    expect(cols.flat().sort()).toEqual(['builder', 'geo', 'hours', 'models', 'rules']); // unlinked boxes are not in a column
+    expect(col('models')).toBe(0);
+    expect(col('hours')).toBe(1);
+    expect(col('rules')).toBe(2);
+    expect(col('builder')).toBe(cols.length - 1);
+    expect(col('geo')).toBeGreaterThan(0);
+    expect(columns.has('root')).toBe(false); // one linked child only
+  });
+  it('keeps only the innermost columns: an open folder with columns hides the ones around it', async () => {
+    const tree = [
+      node('root', null, true), node('pkg', 'root', true), node('x', 'pkg'), node('y', 'pkg'), node('other', 'root'),
+    ];
+    const uses = [{ src: 'y', dst: 'x' }, { src: 'other', dst: 'pkg' }];
+    const { columns } = await layoutTree(tree, uses);
+    expect(columns.get('pkg')).toEqual([['x'], ['y']]);
+    expect(columns.has('root')).toBe(false);
+    const flat = await layoutTree(tree.map((n) => (n.id === 'pkg' ? { ...n, open: false } : n)).filter((n) => n.parent !== 'pkg'), [{ src: 'other', dst: 'pkg' }]);
+    expect(flat.columns.get('root')).toEqual([['pkg'], ['other']]);
+  });
+});
+
+describe('opening a file', () => {
+  // A folder of files in layers; c.py is used by two files and uses a.py.
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+  const uses: [string, string][] = [['b', 'a'], ['c', 'a'], ['d', 'a'], ['e', 'b'], ['e', 'c'], ['f', 'c'], ['f', 'd'], ['g', 'e'], ['g', 'f']];
+  const run = (open: boolean) => layoutTree([
+    { id: 'root', parent: null, label: 'root', open: true },
+    { id: 'dir', parent: 'root', label: 'src/', open: true, kind: 'dir' },
+    ...files.map((f) => ({ id: `f:${f}`, parent: 'dir', label: `${f}.py`, open: open && f === 'c', kind: 'file' })),
+    ...(open ? [10, 20, 30, 40, 50].map((line) => ({ id: `s:${line}`, parent: 'f:c', label: `fn${line}()`, open: false, kind: 'symbol', line })) : []),
+  ], uses.map(([src, dst]) => ({ src: open && src === 'c' ? 's:10' : `f:${src}`, dst: open && dst === 'c' ? (src === 'e' ? 's:20' : 's:50') : `f:${dst}` })));
+
+  it('keeps every column in order, and moves only what it has to', async () => {
+    const shut = await run(false); const open = await run(true);
+    expect(open.columns.get('dir')).toEqual(shut.columns.get('dir'));
+    const cols = shut.columns.get('dir')!;
+    const col = cols.findIndex((c) => c.includes('f:c'));
+    for (const [i, ids] of cols.entries()) for (const id of ids) {
+      const a = shut.boxes.get(id)!; const b = open.boxes.get(id)!;
+      if (i < col) expect(b).toEqual(a); // left of the page: still
+      if (i !== col) expect(Math.abs(b.y - a.y)).toBeLessThan(40); // other columns: at most a nudge up or down
+    }
+  });
+
+  it('keeps every file in its column', async () => {
+    // A graph where, without care, opening f11 moved f0 and f2 a column over (found by fuzzing).
+    const uses = '2>0 3>1 4>0 4>2 5>0 5>1 5>3 6>5 7>0 7>3 7>4 8>1 8>2 8>5 9>4 9>7 10>3 10>4 10>6 11>0 11>1'.split(' ').map((u) => u.split('>').map(Number) as [number, number]);
+    const run = (open: boolean) => layoutTree([
+      { id: 'root', parent: null, label: 'root', open: true },
+      { id: 'dir', parent: 'root', label: 'src/', open: true, kind: 'dir' },
+      ...Array.from({ length: 12 }, (_, i) => ({ id: `f${i}`, parent: 'dir', label: `f${i}_${'x'.repeat(i % 5)}.py`, open: open && i === 11, kind: 'file' })),
+      ...(open ? [0, 1, 2, 3, 4].map((k) => ({ id: `s${k}`, parent: 'f11', label: `sym_${k}()`, open: false, kind: 'symbol', line: k + 1 })) : []),
+    ], [
+      ...uses.filter(([a]) => !open || a !== 11).map(([a, b]) => ({ src: `f${a}`, dst: `f${b}` })),
+      ...(open ? [{ src: 's1', dst: 'f0' }, { src: 's2', dst: 'f1' }, { src: 's0', dst: 'f1' }] : []),
+    ]);
+    expect((await run(true)).columns.get('dir')).toEqual((await run(false)).columns.get('dir'));
+  });
+});
+
+describe('opening a box whose links stay inside it', () => {
+  const tops = ['a', 'b', 'c', 'd', 'e'].map((id) => node(id, 'root'));
+  const inner = [node('c1', 'c'), node('c2', 'c')];
+  const order = (l: { boxes: Map<string, Box> }): string[] => tops.map((t) => t.id).sort((x, y) => l.boxes.get(x)!.y - l.boxes.get(y)!.y || l.boxes.get(x)!.x - l.boxes.get(y)!.x);
+  it('keeps the order of its siblings', async () => {
+    const root = node('root', null, true);
+    const links = [{ src: 'c2', dst: 'c1' }];
+    const shut = await layoutTree([root, ...tops, ...inner], links);
+    const open = await layoutTree([root, ...tops.map((t) => (t.id === 'c' ? { ...t, open: true } : t)), ...inner], links);
+    expect(order(shut)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(order(open)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    const c = open.boxes.get('c')!;
+    for (const k of ['c1', 'c2']) {
+      const b = open.boxes.get(k)!;
+      expect(b.x).toBeGreaterThanOrEqual(c.x); expect(b.y).toBeGreaterThanOrEqual(c.y + 56);
+      expect(b.x + b.w).toBeLessThanOrEqual(c.x + c.w); expect(b.y + b.h).toBeLessThanOrEqual(c.y + c.h);
+    }
+    expect(open.routes.has(linkKey(links[0]!))).toBe(true);
+  });
 });

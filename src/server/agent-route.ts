@@ -27,9 +27,14 @@ async function body(req: IncomingMessage, res: ServerResponse): Promise<unknown 
 }
 
 function parseRun(v: unknown): RunRequest | string {
-  const b = v as { jobs?: unknown; test?: unknown } | null;
+  const b = v as { jobs?: unknown; test?: unknown; describe?: unknown } | null;
   if (b?.test === true) return { test: true };
-  if (!Array.isArray(b?.jobs)) return 'body must be {jobs: [...]} or {test: true}';
+  if (Array.isArray(b?.describe)) {
+    const ids = b.describe as unknown[];
+    if (ids.length === 0 || !ids.every(i => typeof i === 'string' && i.length > 0)) return 'describe must be a non-empty list of node ids';
+    return { describe: [...new Set(ids as string[])] };
+  }
+  if (!Array.isArray(b?.jobs)) return 'body must be {jobs: [...]}, {describe: [...]} or {test: true}';
   const jobs = b.jobs as unknown[];
   if (jobs.length === 0) return 'jobs must not be empty';
   const bad = jobs.find(j => !JOB_KINDS.includes(j as JobKind));

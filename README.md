@@ -21,6 +21,12 @@ Run it with `bin/review-canvas.mjs` (or `npm link` to get `review-canvas` on you
 review-canvas serve [top-branch] [--spec spec.md] [--config file] [--base main] [--no-fetch] [--no-open] [--port N] [--repo dir]
 ```
 
+All arguments are optional. With none, it compares the checked-out branch with `main` (or `master`).
+`top-branch` and `--base` only set the starting choice: you pick what to compare inside the app
+(the chip in the top bar). The changes can be a branch, a GitHub PR (needs `gh`, and not `--no-fetch`),
+or your current uncommitted changes, untracked files included. The work tree is read through a
+temporary index, so your index, refs and files are never touched. Only one comparison loads at a time.
+
 It prints `review-canvas: open http://127.0.0.1:<port>/` and opens that page in your
 default browser. Use `--no-open` or `REVIEW_CANVAS_NO_OPEN=1` to skip that. Stop it with Ctrl-C.
 
@@ -31,7 +37,7 @@ default browser. Use `--no-open` or `REVIEW_CANVAS_NO_OPEN=1` to skip that. Stop
 - **Step through.** With the step bar on, **Next step** and **Prev** move along the steps and show the right screen for each one. Use the left and right arrow keys as well. **Exit** turns the bar off.
 - **Drawers.** The rail on the left opens the steps list, the spec and flows. **Details** or a part of a function opens a drawer with the full diff, the tests and a box to ask the agent a question.
 - **Move around.** Scroll with two fingers (or the mouse wheel) to pan, pinch (or Ctrl + wheel) to zoom, or drag the background.
-- **Keys.** Esc closes a drawer, then goes back a page, then goes up one level. Left and right arrows move between steps while the step bar is on. Keys are ignored while you type in a field.
+- **Keys.** Esc closes a drawer, then goes back a page, then goes up one level. Left and right arrows move between steps while the step bar is on. 0 or F fits the view (so does the Fit button, bottom right; + and − zoom). Keys are ignored while you type in a field.
 - **Live.** New agent notes and answers show up on their own, without a reload.
 
 ## Connect an agent

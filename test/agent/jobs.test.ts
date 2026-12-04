@@ -30,7 +30,7 @@ test('listJobs gives the fixed kinds and labels, with counts from list_pending',
   expect(jobs.map(j => j.kind)).toEqual([...JOB_KINDS]);
   expect(jobs.map(j => j.label)).toEqual([
     'Describe functions and files', 'Title steps and name groups', 'Link changes to the spec',
-    'Fill gaps in call paths', 'Answer my questions',
+    'Fill gaps in call paths', 'Answer my questions', 'Describe the whole codebase',
   ]);
   const p = listPending(s, Number.MAX_SAFE_INTEGER);
   const count = (k: string) => jobs.find(j => j.kind === k)!.count;
@@ -38,6 +38,8 @@ test('listJobs gives the fixed kinds and labels, with counts from list_pending',
   expect(count('titles')).toBe(p.steps.length + p.groups.length);
   expect(count('spec')).toBe(p.unlinked.length);
   expect(count('gaps')).toBe(p.gaps.length);
+  expect(count('describeAll')).toBe(listPending(s, Number.MAX_SAFE_INTEGER, 'all').descriptions.length);
+  expect(count('describeAll')).toBeGreaterThan(count('describe'));
   const before = count('questions');
   s.ask('file:f1.py', 'why?');
   expect(listJobs(s).find(j => j.kind === 'questions')!.count).toBe(before + 1);
@@ -79,4 +81,19 @@ test('question prompts carry the answer style', async () => {
   expect(buildPrompt({ questions: [1] })).toContain(ANSWER_STYLE);
   expect(buildPrompt({ jobs: ['questions'] })).toContain(ANSWER_STYLE);
   expect(buildPrompt({ jobs: ['gaps'] })).not.toContain(ANSWER_STYLE);
+});
+
+test('the whole-code describe job pages through list_pending with the all scope', () => {
+  const t = buildPrompt({ jobs: ['describeAll'] });
+  expect(t).toContain('scope "all"');
+  expect(t).toContain('set_description');
+});
+
+test('a describe prompt names the nodes and only describes', () => {
+  const t = buildPrompt({ describe: ['sym:a.py#f:function', 'file:a.py'] });
+  expect(t).toContain('sym:a.py#f:function, file:a.py');
+  expect(t).toContain('set_description');
+  expect(t).not.toContain('answer_question');
+  expect(sameRequest({ describe: ['b', 'a'] }, { describe: ['a', 'b'] })).toBe(true);
+  expect(sameRequest({ describe: ['a'] }, { questions: [1] })).toBe(false);
 });

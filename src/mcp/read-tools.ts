@@ -170,7 +170,8 @@ export function registerReadTools(server: McpServer, s: ReviewSession): void {
 
   tool('list_pending', 'Work the agent can still do: undescribed or stale nodes, gaps, questions, unlinked spec items, untitled groups and steps.', {
     limit: limitArg(PENDING_LIMIT),
-  }, ({ limit }) => listPending(s, limit ?? PENDING_LIMIT));
+    scope: z.enum(['review', 'all']).optional().describe('descriptions to list: review (changed and nearby, default) or all (every symbol and file)'),
+  }, ({ limit, scope }) => listPending(s, limit ?? PENDING_LIMIT, scope ?? 'review'));
 
   tool('get_change_groups', `Change groups (item ids only) and review steps, with titles where written; filter by key, default ${GROUP_LIMIT} groups.`, {
     limit: z.number().int().positive().optional().describe(`max groups and steps, default ${GROUP_LIMIT}`),

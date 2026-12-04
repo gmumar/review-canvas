@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { agentStateOf, questionProgress } from '../../web/agent/progress.ts';
+import { agentStateOf, describeProgress, questionProgress } from '../../web/agent/progress.ts';
 import type { AgentState } from '../../web/api.ts';
 
 const rec = (request: unknown) => ({ id: 1, request, startedAt: '', finishedAt: null, exitCode: null, ok: null, error: null, wrote: 0, stopped: false }) as AgentState['running'];
@@ -24,4 +24,12 @@ test('agentStateOf reads agent events and ignores others', () => {
   expect(agentStateOf(null, { event: 'agent', data: s })).toBe(s);
   expect(agentStateOf(s, { event: 'annotation', data: {} })).toBe(s);
   expect(agentStateOf(s, { event: 'agent', data: 5 })).toBe(s);
+});
+
+test('a node is being described when a run names it or runs a describe job', () => {
+  expect(describeProgress(st({ describe: ['a', 'b'] }), 'b')).toBe('working');
+  expect(describeProgress(st({ jobs: ['describeAll'] }), 'x')).toBe('working');
+  expect(describeProgress(st({ test: true }, [{ describe: ['x'] }]), 'x')).toBe('queued');
+  expect(describeProgress(st({ describe: ['a'] }), 'x')).toBe(null);
+  expect(describeProgress(null, 'x')).toBe(null);
 });

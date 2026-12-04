@@ -28,3 +28,12 @@
   name: (type_identifier) @name) @definition.type
 
 (type_identifier) @name @reference.type
+
+; const and var: a lone spec owns its whole declaration, a group lists one symbol per spec
+(const_declaration . (const_spec . name: (identifier) @name) .) @definition.constant
+(const_declaration (const_spec . name: (identifier) @name) @definition.constant)
+(var_declaration . (var_spec . name: (identifier) @name) .) @definition.constant
+(var_declaration (var_spec . name: (identifier) @name) @definition.constant)
+
+(type_alias
+  name: (type_identifier) @name) @definition.type

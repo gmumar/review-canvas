@@ -92,6 +92,11 @@ export interface Layout {
   boxes: Map<string, Box>;
   /** Each drawn link's route (start, bends, end; absolute), keyed by `linkKey`. The route runs from `dst` (what is used) to `src` (its user). */
   routes: Map<string, Pt[]>;
+  /**
+   * The linked children of a box (or of the root) in columns, left to right: what is used first, its users after.
+   * Only boxes with two or more columns, and only the innermost: a box holding another box with columns has none.
+   */
+  columns: Map<string, string[][]>;
 }
 export const linkKey = (l: LayoutLink): string => `${l.src}>${l.dst}`;
 
@@ -105,8 +110,51 @@ export const linkKey = (l: LayoutLink): string => `${l.src}>${l.dst}`;
  * layout, and a link to a row enters or leaves the page at that row's height. Links between rows of one page run
  * down lanes on the page's left.
  * Links between a box and its own descendant have no route. Pure and deterministic for the same input.
+ *
+ * Opening a file moves little: the boxes are first laid out with every file closed, then again with each box kept
+ * where it was then, so a page only pushes down what sits below it in its column (and the columns right of it over).
  */
 export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): Promise<Layout> {
+  const pages = new Set(nodes.filter((n) => n.kind === 'file' && n.open && nodes.some((k) => k.parent === n.id)).map((n) => n.id));
+  if (pages.size === 0) return (await layoutOnce(nodes, allLinks)).layout;
+  // Every file closed: rows go, and a link to a row is a link to its file.
+  const parentOf = new Map(nodes.map((n) => [n.id, n.parent]));
+  const fileOf = (id: string): string => { const p = parentOf.get(id); return p != null && pages.has(p) ? p : id; };
+  const closed = nodes.filter((n) => n.parent === null || !pages.has(n.parent)).map((n) => (pages.has(n.id) ? { ...n, open: false } : n));
+  const { at } = await layoutOnce(closed, allLinks.map((l) => ({ src: fileOf(l.src), dst: fileOf(l.dst) })));
+  // Each box's column there (ELK's layer: siblings whose x ranges overlap), spread far apart so a page, however
+  // wide, cannot reach the next column: ELK reads columns from x.
+  const byParent = new Map<string, [string, Spot][]>();
+  for (const e of at) (byParent.get(e[1].parent) ?? byParent.set(e[1].parent, []).get(e[1].parent)!).push(e);
+  const spots: Spots = new Map();
+  for (const sibs of byParent.values()) {
+    let col = -1; let right = -Infinity;
+    for (const [id, s] of sibs.sort((a, b) => a[1].x - b[1].x)) {
+      if (s.x >= right) col++;
+      right = Math.max(right, s.x + s.w);
+      spots.set(id, { ...s, x: col * COLUMN_SPREAD });
+    }
+  }
+  return (await layoutOnce(nodes, allLinks, spots)).layout;
+}
+
+/** Where ELK put each of its nodes, relative to its parent (`root` for the top level): the hint for the next layout. */
+interface Spot extends Box { parent: string }
+type Spots = Map<string, Spot>;
+const COLUMN_SPREAD = 100_000;
+/**
+ * With spots, ELK keeps each box's column, and its order and height in the column, from them, pushing boxes down
+ * only to make room. Links that ran right to left there still do.
+ */
+const KEEP_SPOTS = {
+  'elk.layered.cycleBreaking.strategy': 'INTERACTIVE',
+  'elk.layered.layering.strategy': 'INTERACTIVE',
+  'elk.layered.crossingMinimization.strategy': 'INTERACTIVE',
+  'elk.layered.nodePlacement.strategy': 'INTERACTIVE',
+};
+
+async function layoutOnce(nodes: LayoutNode[], allLinks: LayoutLink[], spots?: Spots): Promise<{ layout: Layout; at: Spots }> {
+  const keep = spots === undefined ? {} : KEEP_SPOTS;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const kids = new Map<string, LayoutNode[]>();
   for (const n of nodes) if (n.parent !== null) (kids.get(n.parent) ?? kids.set(n.parent, []).get(n.parent)!).push(n);
@@ -145,11 +193,40 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     lanes.set(page, got.count);
     for (const [k, v] of got.lane) laneOf.set(k, v);
   }
-  const touched = new Set<string>(); // an end of a link, or holds one
-  const holds = new Set<string>(); // holds an end of a link inside it
-  for (const { l } of links) for (const id of [end(l.src), end(l.dst)]) {
-    touched.add(id);
-    for (const p of chain(id).slice(1)) { touched.add(p); holds.add(p); }
+  // A box whose links all stay inside it (none crosses its border) is laid out on its own, then sits in its parent's
+  // grid like a closed box, so opening it does not move its siblings. Only boxes a link crosses join ELK.
+  const crossed = (ls: { l: LayoutLink; lca: string }[], withLca: boolean): { touched: Set<string>; holds: Set<string> } => {
+    const touched = new Set<string>(); // an end of a link, or holds one
+    const holds = new Set<string>(); // holds an end of a link inside it
+    for (const { l, lca } of ls) {
+      for (const id of [end(l.src), end(l.dst)]) {
+        touched.add(id);
+        const c = chain(id);
+        for (const p of c.slice(1, c.indexOf(lca))) { touched.add(p); holds.add(p); }
+      }
+      if (withLca && lca !== 'root') { touched.add(lca); holds.add(lca); }
+    }
+    return { touched, holds };
+  };
+  const first = crossed(links, false);
+  const selfish = new Set(links.map((x) => x.lca).filter((x) => x !== 'root' && !first.touched.has(x)));
+  const inSelfish = (id: string): boolean => chain(id).some((x) => selfish.has(x));
+  const elkLinks = links.filter((x) => !inSelfish(x.lca));
+  links.length = 0; links.push(...elkLinks);
+  const { touched, holds } = crossed(links, true);
+  // Lay each outermost self-contained box out on its own (its children are the top level of that run).
+  const subs = new Map<string, { sub: Layout; at: Spots; ext: Box }>();
+  const below = (id: string): LayoutNode[] => (kids.get(id) ?? []).flatMap((k) => [k, ...below(k.id)]);
+  for (const id of selfish) {
+    if (!byId.get(id)!.open || chain(id).slice(1).some((x) => selfish.has(x))) continue;
+    const inside = below(id);
+    const ids = new Set(inside.map((n) => n.id));
+    const sn: LayoutNode[] = [{ id: 'root', parent: null, label: '', open: true }, ...inside.map((n) => (n.parent === id ? { ...n, parent: 'root' } : n))];
+    const r = await layoutOnce(sn, allLinks.filter((l) => ids.has(l.src) && ids.has(l.dst)), spots);
+    const pts: Pt[] = [...r.layout.boxes.values()].flatMap((b) => [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y + b.h }]);
+    for (const rt of r.layout.routes.values()) pts.push(...rt);
+    const ext = union(pts.map((p) => ({ x: p.x, y: p.y, w: 0, h: 0 })))!;
+    subs.set(id, { sub: r.layout, at: r.at, ext });
   }
   // Where links meet a page: a row that uses something is entered from the left, a row that is used leaves on the right.
   const portId = (row: string, side: 'W' | 'E'): string => `port:${side}:${row}`;
@@ -174,6 +251,8 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
   const block = (c: LayoutNode): Size => {
     const sub = kids.get(c.id) ?? [];
     if (!c.open) return closedSize(c.label, hiddenExtra(c));
+    const own = subs.get(c.id);
+    if (own !== undefined) return { w: Math.max(own.ext.w + 2 * PAD, headerWidth(c.label)), h: own.ext.h + HEADER + PAD };
     if (isPage(c)) {
       const p = pageLayout(sub, lanes.get(c.id) ?? 0, pageHeaderWidth(c.label));
       for (const s of sub) rel.set(s.id, p.at.get(s.id)!);
@@ -205,7 +284,7 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
       if (holds.has(c.id)) {
         const mw = headerWidth(c.label);
         n = {
-          id: c.id, layoutOptions: { 'elk.padding': `[top=${HEADER},left=${PAD},bottom=${PAD},right=${PAD}]`, 'elk.nodeSize.constraints': 'MINIMUM_SIZE', 'elk.nodeSize.minimum': `(${mw},${HEADER + PAD})` },
+          id: c.id, layoutOptions: { ...keep, 'elk.padding': `[top=${HEADER},left=${PAD},bottom=${PAD},right=${PAD}]`, 'elk.nodeSize.constraints': 'MINIMUM_SIZE', 'elk.nodeSize.minimum': `(${mw},${HEADER + PAD})` },
           children: children(c.id), edges: [],
         };
         const own = sidePorts.get(c.id);
@@ -232,6 +311,11 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
       elkNodes.set(c.id, n);
       out.push(n);
     }
+    // A box keeps its spot from before; one that grew (an opened page) keeps its middle there, so it stays in order.
+    for (const n of out) {
+      const s = spots?.get(n.id);
+      if (s !== undefined) { n.x = s.x; n.y = s.y + (s.h - (n.height ?? s.h)) / 2; }
+    }
     return out;
   };
   // Ports first: a page's ELK node is built with them.
@@ -239,7 +323,7 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     from: pageOf(l.dst) !== null ? addPort(l.dst, 'E') : addSidePort(l.dst, 'E', i),
     to: pageOf(l.src) !== null ? addPort(l.src, 'W') : addSidePort(l.src, 'W', i),
   }));
-  const root: ElkNode = { id: 'root', layoutOptions: LAYERED, children: children('root'), edges: [] };
+  const root: ElkNode = { id: 'root', layoutOptions: { ...LAYERED, ...keep }, children: children('root'), edges: [] };
   elkNodes.set('root', root);
   const keys: string[] = [];
   links.forEach(({ l, lca }, i) => {
@@ -249,9 +333,13 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
   });
   const laid: ElkNode = await elk.layout(root);
 
+  const at: Spots = new Map();
   const boxes = new Map<string, Box>();
+  const placed: { id: string; dx: number; dy: number }[] = [];
   const emit = (id: string, box: Box): void => {
     boxes.set(id, box);
+    const own = subs.get(id);
+    if (own !== undefined) placed.push({ id, dx: box.x + PAD - own.ext.x, dy: box.y + HEADER - own.ext.y });
     for (const c of kids.get(id) ?? []) {
       const r = rel.get(c.id);
       if (r !== undefined) emit(c.id, { x: box.x + r.x, y: box.y + r.y, w: r.w, h: r.h });
@@ -259,6 +347,7 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
   };
   const walk = (n: ElkNode, ox: number, oy: number): void => {
     for (const c of n.children ?? []) {
+      at.set(c.id, { x: c.x ?? 0, y: c.y ?? 0, w: c.width ?? 0, h: c.height ?? 0, parent: n.id });
       const box = { x: ox + (c.x ?? 0), y: oy + (c.y ?? 0), w: c.width ?? 0, h: c.height ?? 0 };
       const pack = packs.get(c.id);
       if (pack !== undefined) pack.members.forEach((m, i) => emit(m.id, { x: box.x + pack.at[i]!.x, y: box.y + pack.at[i]!.y, w: pack.sizes[i]!.w, h: pack.sizes[i]!.h }));
@@ -285,7 +374,36 @@ export async function layoutTree(nodes: LayoutNode[], allLinks: LayoutLink[]): P
     const x = pb.x + laneX(laneOf.get(linkKey(l)) ?? 0, lanes.get(page) ?? 1); const y0 = from.y + from.h / 2; const y1 = to.y + to.h / 2;
     routes.set(linkKey(l), [{ x: from.x, y: y0 }, { x, y: y0 }, { x, y: y1 }, { x: to.x, y: y1 }]);
   }
-  return { boxes, routes };
+  const columns = new Map<string, string[][]>();
+  // Self-contained boxes: their own layouts, moved into place.
+  for (const { id, dx, dy } of placed) {
+    const { sub } = subs.get(id)!;
+    for (const [k, b] of sub.boxes) boxes.set(k, { ...b, x: b.x + dx, y: b.y + dy });
+    for (const [k, rt] of sub.routes) routes.set(k, rt.map((p) => ({ x: p.x + dx, y: p.y + dy })));
+    for (const [k, c] of sub.columns) columns.set(k === 'root' ? id : k, c);
+    for (const [k, s] of subs.get(id)!.at) at.set(k, { ...s, parent: s.parent === 'root' ? id : s.parent });
+  }
+  for (const c of ['root', ...holds]) {
+    const cols = columnsOf((kids.get(c) ?? []).filter((k) => touched.has(k.id) && boxes.has(k.id)).map((k) => ({ id: k.id, box: boxes.get(k.id)! })));
+    if (cols.length >= 2) columns.set(c, cols);
+  }
+  for (const c of [...columns.keys()]) for (const p of chain(c).slice(1)) columns.delete(p);
+  return { layout: { boxes, routes, columns }, at };
+}
+
+/**
+ * Siblings in ELK's layers: boxes whose x ranges overlap share a column. Pure.
+ * Returns the ids in each column, columns left to right, boxes top to bottom.
+ */
+export function columnsOf(items: { id: string; box: Box }[]): string[][] {
+  const sorted = [...items].sort((a, b) => a.box.x - b.box.x || a.box.y - b.box.y || (a.id < b.id ? -1 : 1));
+  const cols: { ids: { id: string; y: number }[]; right: number }[] = [];
+  for (const { id, box } of sorted) {
+    const last = cols[cols.length - 1];
+    if (last !== undefined && box.x < last.right) { last.ids.push({ id, y: box.y }); last.right = Math.max(last.right, box.x + box.w); }
+    else cols.push({ ids: [{ id, y: box.y }], right: box.x + box.w });
+  }
+  return cols.map((c) => c.ids.sort((a, b) => a.y - b.y).map((x) => x.id));
 }
 
 /** The smallest box holding all of `boxes`, or null when there are none. */

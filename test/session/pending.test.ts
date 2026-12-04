@@ -84,3 +84,15 @@ test('limit caps each list and sets truncated', async () => {
   expect(p.questions).toHaveLength(1);
   expect(p.truncated).toBe(true);
 }, 60000);
+
+test('the whole-code scope lists every head symbol and file, not only the changed ones', async () => {
+  const { session: s } = await setup();
+  const all = descriptionScope(s, 'all');
+  for (const [id, sym] of s.head.symbols) {
+    expect(all).toContain(id);
+    expect(all).toContain(`file:${sym.path}`);
+  }
+  for (const a of s.analysis.areas) expect(all).toContain(a.id);
+  for (const id of descriptionScope(s)) expect(all).toContain(id);
+  expect(listPending(s, Number.MAX_SAFE_INTEGER, 'all').descriptions).toEqual(all);
+}, 60000);

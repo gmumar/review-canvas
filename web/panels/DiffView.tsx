@@ -73,14 +73,14 @@ export function DiffView({ id, range, links = [], onJump, onHoverHop }: DiffView
     <div className="rc-diff" role="table" aria-label={`Diff of ${diff.path}`}
       onClick={(e) => { go(e.target); }} onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && go(e.target)) e.preventDefault(); }}
       onMouseOver={(e) => hover(e.target)} onMouseLeave={leave} onFocus={(e) => hover(e.target)} onBlur={leave}>
-      {(range ? inRange(diff.lines, range) : diff.lines).map((l, i) => (
+      {(range ? inRange(diff.lines, range) : diff.lines).map((l, i) => (l.kind === 'gap' ? <div key={i} className="rc-dl rc-gap" role="row" aria-label="lines skipped">⋯</div> : (
         <div key={i} className={`rc-dl rc-${l.kind}`} role="row">
           <span className="rc-ln">{l.base ?? ''}</span>
           <span className="rc-ln">{l.head ?? ''}</span>
           <span className="rc-sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}</span>
           <code dangerouslySetInnerHTML={{ __html: linkCalls(highlightLine(l.text, lang), names) }} />
         </div>
-      ))}
+      )))}
       {tip !== null && createPortal(<div className="code-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>, document.body)}
     </div>
   );

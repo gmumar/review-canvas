@@ -6,11 +6,21 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { AgentRunner } from '../agent/runner.ts';
 import { createMcpServer } from '../mcp/server.ts';
 import type { ReviewSession } from '../session/session.ts';
+import { createCompareState, type CompareHost, type CompareState } from './compare.ts';
 import { authorized, BodyTooLargeError, readJson, sendJson } from './util.ts';
 
-export interface RunningServer { url: string; token: string; port: number; address: string; close(): Promise<void> }
+export interface RunningServer {
+  url: string; token: string; port: number; address: string; close(): Promise<void>;
+  /** The live session: it changes when the reviewer picks another comparison. */
+  readonly session: ReviewSession;
+  /** Swaps in a new session: closes MCP clients and the agent of the old one, tells pages, then closes the old session. */
+  setSession(next: ReviewSession): Promise<void>;
+}
 
-export interface RouteContext { session: ReviewSession; token: string; port: number; agent: AgentRunner | null; params: { rest?: string }; url: URL }
+export interface RouteContext {
+  session: ReviewSession; token: string; port: number; agent: AgentRunner | null; params: { rest?: string }; url: URL;
+  compare: CompareState | null; swap(next: ReviewSession): Promise<void>;
+}
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse, ctx: RouteContext) => Promise<void> | void;
 
 interface Route { handler: RouteHandler; auth: boolean }
@@ -53,11 +63,29 @@ function lookup(local: Map<string, Route>, method: string, path: string): { rout
   return best === null ? null : { route: prefixes.get(best)!, rest: path.slice(best.length + 1) };
 }
 
-export async function startServer(s: ReviewSession, opts: { port?: number; token?: string; makeAgent?: (info: { url: string; token: string }) => AgentRunner } = {}): Promise<RunningServer> {
+export async function startServer(s: ReviewSession, opts: {
+  port?: number; token?: string; makeAgent?: (info: { url: string; token: string; session: ReviewSession }) => AgentRunner;
+  /** Lets the reviewer pick what to compare in the app (the /api/compare routes). */
+  compare?: CompareHost;
+} = {}): Promise<RunningServer> {
+  let session = s;
+  const compare = opts.compare ? createCompareState(opts.compare) : null;
   const token = opts.token ?? randomBytes(16).toString('hex');
   const transports = new Map<string, StreamableHTTPServerTransport>();
   let port = 0;
   let agent: AgentRunner | null = null;
+  let makeUrl = '';
+
+  async function swap(next: ReviewSession): Promise<void> {
+    const old = session;
+    for (const t of [...transports.values()]) await t.close().catch(() => {});
+    transports.clear();
+    await agent?.close().catch(() => {});
+    session = next;
+    agent = opts.makeAgent?.({ url: makeUrl, token, session: next }) ?? null;
+    old.events.emit('compare', { state: 'done' });
+    old.close();
+  }
 
   const mcp = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!authorized(req, token)) return send(res, 401, { error: 'missing or invalid bearer token' });
@@ -77,7 +105,7 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
       onsessioninitialized: id => { transports.set(id, transport); },
     });
     transport.onclose = () => { if (transport.sessionId) transports.delete(transport.sessionId); };
-    await createMcpServer(s).connect(transport);
+    await createMcpServer(session).connect(transport);
     await transport.handleRequest(req, res, body);
   };
 
@@ -85,6 +113,9 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
   const routes = new Map<string, Route>();
   routes.set('GET /health', { handler: (_req, res) => send(res, 200, { ok: true }), auth: false });
   for (const m of ['POST', 'GET', 'DELETE']) routes.set(`${m} /mcp`, { handler: mcp, auth: false });
+
+  // Read live on every request, so a swapped session or agent is seen at once.
+  const ctx = (params: { rest?: string }, url: URL): RouteContext => ({ session, token, port, agent, params, url, compare, swap });
 
   const http = createServer((req, res) => {
     void (async () => {
@@ -98,11 +129,11 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
       const method = (req.method ?? 'GET').toUpperCase();
       const found = lookup(routes, method, url.pathname);
       if (!found) {
-        if (method === 'GET' && staticHandler) return void (await staticHandler(req, res, { session: s, token, port, agent, params: {}, url }));
+        if (method === 'GET' && staticHandler) return void (await staticHandler(req, res, ctx({}, url)));
         return send(res, 404, { error: 'not found' });
       }
       if (found.route.auth && !authorized(req, token)) return send(res, 401, { error: 'unauthorised' });
-      await found.route.handler(req, res, { session: s, token, port, agent, params: found.rest === undefined ? {} : { rest: found.rest }, url });
+      await found.route.handler(req, res, ctx(found.rest === undefined ? {} : { rest: found.rest }, url));
     })().catch(err => {
       if (!res.headersSent) send(res, 500, { error: err instanceof Error ? err.message : String(err) });
       else res.end();
@@ -116,8 +147,9 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
   const bound = http.address() as AddressInfo;
   port = bound.port;
   const url = `http://127.0.0.1:${port}`;
+  makeUrl = url;
   try {
-    agent = opts.makeAgent?.({ url, token }) ?? null;
+    agent = opts.makeAgent?.({ url, token, session }) ?? null;
   } catch (err) {
     http.closeAllConnections();
     await new Promise<void>(resolve => http.close(() => resolve()));
@@ -126,6 +158,8 @@ export async function startServer(s: ReviewSession, opts: { port?: number; token
 
   return {
     url, token, port, address: bound.address,
+    get session() { return session; },
+    setSession: swap,
     close: async () => {
       await agent?.close().catch(() => {});
       for (const t of [...transports.values()]) await t.close().catch(() => {});

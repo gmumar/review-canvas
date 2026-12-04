@@ -403,8 +403,13 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
     return out;
   };
 
-  const lineNos: Record<string, number[]> = analysis.changedLineNos ?? {};
-  const goneNos: Record<string, number[]> = analysis.removedLineNos ?? {};
+  // Pick the line numbers that match the layer mode. Symbol ranges are the head symbol's (final head), so in `one:n` and
+  // `upto:n` a symbol count is exact only when n is the last layer; file and folder counts are exact.
+  const perLayer = analysis.layerLineNos;
+  const pos = layers.kind === 'stack' ? -1 : analysis.report.layers.findIndex((l) => l.index === layers.layer);
+  const picked = perLayer && pos >= 0 ? (layers.kind === 'one' ? perLayer.one : perLayer.upto)[pos] : undefined;
+  const lineNos: Record<string, number[]> = picked?.changed ?? analysis.changedLineNos ?? {};
+  const goneNos: Record<string, number[]> = picked?.removed ?? analysis.removedLineNos ?? {};
   const countIn = (nos: number[] | undefined, from: number, to: number): number => (nos ?? []).filter((n) => n >= from && n <= to).length;
   /** Added (new side) and removed (old side) lines inside an entity: a symbol counts its own range on each side. */
   const addRemoveOf = (e: Ent): { added: number; removed: number } => {
@@ -704,9 +709,12 @@ export function makeModel(s: ReviewSession, layers: LayerMode, stepOrder: string
     return x ? x.qualifiedName : id.startsWith('file:') ? basename(id.slice(5)) : id;
   };
 
+  /** Changed line numbers of a file: added on the head side, removed on the base side (for the layer view in use). */
+  const changedLines = (path: string): { added: number[]; removed: number[] } => ({ added: lineNos[path] ?? [], removed: goneNos[path] ?? [] });
+
   return {
     parse, descend, layout, cardOf, chainOf, loc, idOf, walkEdges, nameOf, viewSteps,
-    cardsScreen, focusScreen,
+    cardsScreen, focusScreen, changedLines,
     stepTarget: (stepId: string): StepTarget => {
       const id = stepByKey.get(stepId) ?? stepId;
       const step = steps.find((x) => x.id === id);

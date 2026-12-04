@@ -24,6 +24,7 @@ import { DEFAULT_DIST, registerStatic } from '../server/static.ts';
 import { registerQuestionRoute } from '../server/questions-route.ts';
 import { registerHiddenRoute } from '../server/hidden-route.ts';
 import { registerAgentRoutes } from '../server/agent-route.ts';
+import { registerCompareRoute } from '../server/compare-route.ts';
 import { AgentRunner } from '../agent/runner.ts';
 import { openerFor } from './opener.ts';
 import { bridgeStdio } from '../mcp/stdio-bridge.ts';
@@ -268,13 +269,21 @@ program
       registerQuestionRoute();
       registerHiddenRoute();
       registerAgentRoutes();
+      registerCompareRoute();
       registerApi();
       await ensureWebBuilt();
       registerStatic();
       const configDir = dirname(await serverInfoPath(repoDir));
       server = await startServer(session, {
         port,
-        makeAgent: ({ url, token }) => new AgentRunner({ session, repoDir, url, token, configDir, autoAnswer: true }),
+        makeAgent: ({ url, token, session: s }) => new AgentRunner({ session: s, repoDir, url, token, configDir, autoAnswer: true }),
+        compare: {
+          repoDir, fetch: opts.fetch, gh: defaultGh(repoDir),
+          initial: { base: session.analysis.report.base.branch.replace(/^origin\//, ''), head: { kind: 'branch', name: top } },
+          open: a => openSession({
+            repoDir, top: a.top, base: a.base, topLabel: a.label, specPath: opts.spec, configFile: opts.config, fetch: opts.fetch, gh: defaultGh(repoDir),
+          }),
+        },
       });
       await writeServerInfo(repoDir, { url: server.url, token: server.token, pid: process.pid });
       console.log(`review-canvas serving ${server.url}`);
@@ -287,7 +296,7 @@ program
         await server?.close();
       } finally {
         try {
-          session.close();
+          (server?.session ?? session).close();
         } finally {
           // Only remove server.json if it is still ours: another server may have replaced it.
           if ((await readServerInfo(repoDir))?.pid === process.pid) await rm(await serverInfoPath(repoDir), { force: true });

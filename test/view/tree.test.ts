@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG } from '../../src/config/config.ts';
 import type { CommitGraph } from '../../src/graph/load.ts';
 import type { Edge, GraphSymbol, Trust } from '../../src/graph/types.ts';
 import type { ReviewSession } from '../../src/session/session.ts';
-import { buildTree, MAX_NODES } from '../../src/view/tree.ts';
+import { buildTree, MAX_NODES, OTHER_LAST } from '../../src/view/tree.ts';
 
 const stack = { kind: 'stack' } as const;
 const mkSym = (path: string, name: string): GraphSymbol => ({
@@ -31,7 +31,7 @@ function fake(areas: Record<string, string[]>, syms: GraphSymbol[], changed: str
     head, base, cfg: { ...DEFAULT_CONFIG, collapsed: [] },
     analysis: {
       areas: Object.entries(areas).map(([dir, fs]) => ({ id: `area:${dir}`, dir, files: fs })),
-      report: { layers: [{ index: 0, changes }] }, neighbours: {}, risks: {}, steps, groups: [],
+      report: { layers: [{ index: 0, changes }] }, changed, neighbours: {}, risks: {}, steps, groups: [],
     },
     annotations: { list: () => [] },
     describe: () => null,
@@ -52,14 +52,30 @@ test('the root and its children are always present; closed areas show no files',
   expect(ids(t)).toEqual(['root', 'area:a', 'area:b']);
   expect(t.nodes[0]).toMatchObject({ parent: null, open: true });
   expect(t.nodes[1]).toMatchObject({ kind: 'area', parent: 'root', open: false, kept: false, childCount: 1, tone: 'changed', changes: 1 });
-  expect(t.nodes[2]).toMatchObject({ childCount: 2 });
+  // b/n.py has no change, so it is not counted.
+  expect(t.nodes[2]).toMatchObject({ childCount: 1 });
 });
 
-test('an open area shows its files, changed or not; a closed one does not', async () => {
+test('an open area shows only its changed files; a closed one shows none', async () => {
   const t = await buildTree(small(), { open: ['area:b'], keep: [], layers: stack });
-  expect(ids(t)).toEqual(['root', 'area:a', 'area:b', 'file:b/m.py', 'file:b/n.py']);
+  // b/m.py is the only changed file in b, so it opens by itself.
+  expect(ids(t)).toEqual(['root', 'area:a', 'area:b', 'file:b/m.py', B.id]);
   expect(t.nodes.find((n) => n.id === 'area:b')!.open).toBe(true);
-  expect(t.nodes.find((n) => n.id === 'file:b/n.py')).toMatchObject({ parent: 'area:b', tone: expect.any(String) });
+});
+
+test('unchanged folders and files are dropped, unless kept or linked to a change', async () => {
+  const lone = mkSym('c/x.py', 'fc');
+  const s = fake({ a: ['a/m.py'], b: ['b/m.py', 'b/n.py'], c: ['c/x.py'] }, [A, A2, B, B2, lone], [A.id]);
+  const t = await buildTree(s, { open: [], keep: [], layers: stack });
+  // area:a is the only card left, so it opens by itself, and so does its only file.
+  expect(ids(t).slice(0, 3)).toEqual(['root', 'area:a', 'file:a/m.py']);
+  expect(t.nodes[0]).toMatchObject({ childCount: 1 });
+  // kept: it shows, and its path opens
+  const kept = await buildTree(s, { open: [], keep: [lone.id], layers: stack });
+  expect(ids(kept)).toContain('area:c');
+  // linked to a changed symbol: it shows
+  const linked = await buildTree(fake({ a: ['a/m.py'], b: ['b/m.py'], c: ['c/x.py'] }, [A, B, lone], [A.id], [call(A, lone)]), { open: [], keep: [], layers: stack });
+  expect(ids(linked)).toEqual(['root', 'area:a', 'area:c']);
 });
 
 test('a kept symbol opens every ancestor, and shows its unchanged siblings', async () => {
@@ -79,9 +95,11 @@ test('links lift to the deepest visible ancestor and merge per pair with names a
   expect(closed.links[0]!.names).toEqual(['fb', 'fb2']);
   const weakest = ['certain', 'likely', 'guess'].map((x) => x as Trust);
   expect(closed.links[0]!.trust).toBe(weakest.find((x) => x === closed.links[0]!.trust));
-  // Open b: the pair splits by file; the in-file call a -> a is a self-loop and is gone.
+  // Open both: the pair splits by file. a has one file, which opens by itself, so a's ends are its functions.
   const open = await buildTree(s, { open: ['area:b', 'area:a'], keep: [], layers: stack });
-  expect(open.links.map((l) => [l.src, l.dst, l.count])).toEqual([['file:a/m.py', 'file:b/m.py', 1], ['file:a/m.py', 'file:b/n.py', 2]]);
+  expect(open.links.map((l) => [l.src, l.dst, l.count]).sort()).toEqual([
+    [A.id, A2.id, 1], [A.id, 'file:b/m.py', 1], [A.id, 'file:b/n.py', 1], [A2.id, 'file:b/n.py', 1],
+  ].sort());
 });
 
 test('the merged trust is the weakest of the pair', async () => {
@@ -107,7 +125,7 @@ test('flow is set only for a trace, and only between kept endpoints', async () =
 test('past the cap, the extra children fold into +N more, which can be opened', async () => {
   const files = Array.from({ length: 700 }, (_, i) => `a/f${String(i).padStart(3, '0')}.py`);
   const syms = files.map((f, i) => mkSym(f, `g${i}`));
-  const s = fake({ a: files }, syms, [syms[0]!.id]);
+  const s = fake({ a: files }, syms, syms.map((x) => x.id));
   const t = await buildTree(s, { open: ['area:a'], keep: [], layers: stack });
   expect(t.nodes.length).toBeLessThanOrEqual(MAX_NODES);
   const more = t.nodes.find((n) => n.kind === 'more')!;
@@ -148,4 +166,76 @@ test('a symbol carries its first line and nesting depth, so a file can list it i
   expect(b.line).toBe(B.startLine);
   expect(b.nest).toBe(B.qualifiedName.split('.').length - 1);
   expect(t.nodes.find((n) => n.id === 'file:b/m.py')?.line).toBeUndefined();
+});
+
+test('a lone folder or file opens by itself, all the way down to what has a choice', async () => {
+  const s = fake({ 'src/ui': ['src/ui/app.py', 'src/ui/form.py'] }, [mkSym('src/ui/app.py', 'app'), mkSym('src/ui/form.py', 'form')],
+    ['sym:src/ui/app.py#app:function', 'sym:src/ui/form.py#form:function']);
+  const t = await buildTree(s, { open: [], keep: [], layers: stack });
+  expect(t.nodes.find((n) => n.id === 'area:src/ui')).toMatchObject({ open: true });
+  // Two files: a real choice, so neither opens by itself.
+  expect(t.nodes.filter((n) => n.kind === 'file').map((n) => [n.id, n.open])).toEqual([['file:src/ui/app.py', false], ['file:src/ui/form.py', false]]);
+});
+
+test('scope all shows unchanged folders and files too', async () => {
+  const lone = mkSym('c/x.py', 'fc');
+  const s = fake({ a: ['a/m.py'], c: ['c/x.py'] }, [A, lone], [A.id]);
+  expect(ids(await buildTree(s, { open: [], keep: [], layers: stack }))).not.toContain('area:c');
+  const all = await buildTree(s, { open: [], keep: [], layers: stack, scope: 'all' });
+  expect(ids(all)).toEqual(['root', 'area:a', 'area:c']);
+});
+
+/** `small()` with a real a/m.py: line 1 import, 2 comment, 3-4 fa, 5 blank, 6 top-level call; base has the import and the call too. */
+function withSource(head: string, base: string): ReviewSession {
+  const s = small();
+  s.head.files.splice(0, s.head.files.length, { path: 'a/m.py', blobSha: 'h1' } as never);
+  s.base.files.splice(0, s.base.files.length, { path: 'a/m.py', blobSha: 'b1' } as never);
+  for (const x of s.head.symbols.values()) if (x.path === 'a/m.py') { x.startLine = 3; x.endLine = 4; }
+  for (const x of s.base.symbols.values()) if (x.path === 'a/m.py') { x.startLine = 3; x.endLine = 4; }
+  const blobs: Record<string, string> = { h1: head, b1: base };
+  (s as unknown as Record<string, unknown>).repo = {
+    async *readBlobs(shas: string[]) { for (const sha of shas) yield { sha, content: Buffer.from(blobs[sha]!) }; },
+  };
+  return s;
+}
+const SRC = (tag: string): string => `import os${tag}\n# c\ndef fa():\n    pass\n\nrun()\n`;
+const lines = (s: ReviewSession, added: number[], removed: number[]): void => {
+  (s.analysis as unknown as Record<string, unknown>).changedLineNos = { 'a/m.py': added };
+  (s.analysis as unknown as Record<string, unknown>).removedLineNos = { 'a/m.py': removed };
+};
+const rest = async (s: ReviewSession) => (await buildTree(s, { open: ['area:a', 'file:a/m.py'], keep: [], layers: stack })).nodes.filter((n) => n.id.startsWith('rest:'));
+
+test('an open file always has an imports row and an other-lines row, split by where the change is', async () => {
+  const s = withSource(SRC('2'), SRC(''));
+  lines(s, [1, 2, 6], [1, 6]);
+  expect(await rest(s)).toMatchObject([
+    { id: 'rest:imports:a/m.py', label: 'imports', parent: 'file:a/m.py', kind: 'symbol', tone: 'changed', added: 1, removed: 1, line: 1, order: 1 },
+    // The comment on line 2 changed too: it is not in a symbol or an import, so it counts as other.
+    { id: 'rest:other:a/m.py', label: 'other lines', tone: 'changed', added: 2, removed: 1, order: OTHER_LAST },
+  ]);
+});
+
+test('imports and other lines are faded when nothing changed in them', async () => {
+  const s = withSource(SRC(''), SRC(''));
+  lines(s, [3], []);
+  expect(await rest(s)).toMatchObject([
+    { id: 'rest:imports:a/m.py', tone: 'faded', changes: 0, added: 0, removed: 0 },
+    { id: 'rest:other:a/m.py', tone: 'faded', changes: 0, order: OTHER_LAST },
+  ]);
+});
+
+test('other lines show no line number and sit after every symbol', async () => {
+  const s = withSource(SRC(''), SRC(''));
+  lines(s, [], []);
+  const r = (await rest(s)).find((n) => n.id === 'rest:other:a/m.py')!;
+  expect(r.line).toBeUndefined();
+  const t = await buildTree(s, { open: ['area:a', 'file:a/m.py'], keep: [], layers: stack });
+  const kids = t.nodes.filter((n) => n.parent === 'file:a/m.py');
+  expect(Math.max(...kids.map((n) => n.order ?? 0))).toBe(r.order);
+  expect(kids.at(-1)!.id).toBe('rest:other:a/m.py');
+});
+
+test('no rows for a file in no supported language', async () => {
+  const s = small();
+  expect(await rest(s)).toEqual([]);
 });

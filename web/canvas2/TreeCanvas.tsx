@@ -10,9 +10,10 @@ import { compactPrs } from './pills.ts';
 import { boxKind, KIND_NAME } from './box-kind.ts';
 import { KindIcon } from './KindIcon.tsx';
 import { rowName } from './page-layout.ts';
+import { shouldHandleKey } from '../keys.ts';
 import { follow, nudge, onScreen, pickView, readableUnion, type Viewport } from './view-pick.ts';
 import { labelPoint } from './route.ts';
-import { layoutTree, linkKey, union, type Box, type Layout, type Pt } from './tree-layout.ts';
+import { HEADER, layoutTree, linkKey, union, type Box, type Layout, type Pt } from './tree-layout.ts';
 import { linkBright, type ShownLink, type ShownNode, type ShownTree } from './hide.ts';
 import { EyeOff } from '../shell/HiddenChip.tsx';
 import { DURATION_MS, easeOut, useTween, type Frame } from './tween.ts';
@@ -55,14 +56,14 @@ const FADED = 0.45;
 
 /** `look`: a box, an open file drawn as a page, or a row on a page (a symbol in an open file). */
 const num = (n: number): string => n.toLocaleString('en');
-/** Lines added and removed (green +N, red −N): stacked on a closed box, side by side (`inline`) in an open header; nothing when neither changed. */
+/** Lines added and removed (green +N, red −N): stacked on a closed box, side by side (`inline`) in an open header; only the side that is not zero, nothing when both are. */
 function LineCounts({ n, inline = false }: { n: TreeNode; inline?: boolean }): React.JSX.Element | null {
   const added = n.added ?? 0; const removed = n.removed ?? 0;
   if (added + removed === 0) return null;
   return (
     <span className={`bx-ar${inline ? ' inline' : ''}`} title={`${num(added)} ${added === 1 ? 'line' : 'lines'} added, ${num(removed)} removed`}>
-      <span className={`ar-add${added === 0 ? ' zero' : ''}`}>+{num(added)}</span>
-      <span className={`ar-del${removed === 0 ? ' zero' : ''}`}>−{num(removed)}</span>
+      {added > 0 && <span className="ar-add">+{num(added)}</span>}
+      {removed > 0 && <span className="ar-del">−{num(removed)}</span>}
     </span>
   );
 }
@@ -77,7 +78,7 @@ function HiddenLinks({ n }: { n: ShownNode }) {
 
 /** The corner button: hide a box, or show a hidden one that stays open for the current step or trace. */
 function HideToggle({ n, leaving, onHide, onUnhide }: { n: ShownNode; leaving: boolean; onHide?: (n: TreeNode) => void; onUnhide?: (id: string) => void }) {
-  if (n.kind === 'more' || n.kind === 'root' || onHide === undefined || onUnhide === undefined) return null;
+  if (n.kind === 'more' || n.kind === 'root' || n.id.startsWith('rest:') || onHide === undefined || onUnhide === undefined) return null;
   const shown = n.hidden === undefined;
   return (
     <button className={`bx-hide nodrag nopan${shown ? '' : ' on'}`} tabIndex={leaving ? -1 : 0} aria-label={shown ? `Hide ${n.label}` : `Show ${n.label}`} title={shown ? 'Hide this card and its links' : 'Hidden (kept open for this step): show'}
@@ -114,7 +115,7 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
           <span className="row-ln">{n.gone === true ? '−' : n.line ?? ''}</span>
           <KindIcon kind={kind} />
           <span className="bx-label">{rowName(n)}</span>
-          {n.risk !== undefined && <span className="cd-badge icon-only" title={n.risk}><Warn /></span>}
+          {n.risk !== undefined && <span className="cd-badge icon-only" title={n.risk} aria-label={n.risk}><Warn /></span>}
           <LineCounts n={n} />
           <HiddenLinks n={n} />
         </button>
@@ -129,7 +130,7 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
         {n.id !== 'area:.' && <span className={`cd-dot${changed ? '' : ' off'}`} />}
         <KindIcon kind={kind} />
         <span className="bx-label">{n.label}</span>
-        {n.open && n.risk !== undefined && (look === 'page' ? <span className="cd-badge icon-only" title={n.risk}><Warn /></span> : <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>)}
+        {n.open && n.risk !== undefined && (look === 'page' ? <span className="cd-badge icon-only" title={n.risk} aria-label={n.risk}><Warn /></span> : <span className="cd-badge" title={n.risk}><Warn />{riskBadge(n.risk)}</span>)}
         {n.open && look !== 'page' && n.steps > 0 && <span className="pill pill-steps">{plural(n.steps, 'step')}</span>}
         {n.open && look !== 'page' && compactPrs(n.layers).map((p, i) => <span key={p.text} className="pill" title={p.title} style={{ background: `var(--pr-${(i % PR_COLOURS) + 1}-bg)`, color: `var(--pr-${(i % PR_COLOURS) + 1}-fg)` }}>{p.text}</span>)}
         <LineCounts n={n} inline={n.open} />
@@ -143,7 +144,14 @@ function BoxImpl({ data }: NodeProps<Node<BoxData>>) {
 /** Edge labels are hidden when zoomed out this far, unless the pointer is on the edge or its box. */
 const LABEL_MIN_ZOOM = 0.6;
 
-const nodeTypes = { box: memo(BoxImpl) };
+/** A column of linked boxes: a faint strip behind them, what is used on the left, its users to the right. */
+function BandImpl({ data }: NodeProps<Node<{ opacity: number }>>) {
+  return <div className="col-band" style={{ opacity: data.opacity }} />;
+}
+/** How far a column's strip reaches past its boxes. */
+const BAND_PAD = 16;
+
+const nodeTypes = { box: memo(BoxImpl), band: memo(BandImpl) };
 const NO_EDGES: Edge[] = [];
 
 const reducedMotion = (): boolean => {
@@ -151,6 +159,7 @@ const reducedMotion = (): boolean => {
 };
 
 const FIT_MAX_ZOOM = 1.1;
+const MIN_ZOOM = 0.05;
 
 const sameView = (a: readonly [number, number, number], b: readonly [number, number, number]): boolean => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
@@ -232,16 +241,17 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
   const hoverEdgeRef = useRef<string | null>(null);
   const [target, setTarget] = useState<Map<string, Box> | null>(null);
   const [routes, setRoutes] = useState<Layout['routes']>(new Map());
+  const [columns, setColumns] = useState<Layout['columns']>(new Map());
   const [laidFor, setLaidFor] = useState<ShownTree | null>(null);
   const known = useRef(new Map<string, ShownNode>()); // nodes seen before, for boxes that fade out
   const parents = useRef(new Map<string, string | null>());
 
   useEffect(() => {
     let alive = true;
-    layoutTree(tree.nodes, tree.links).then(({ boxes, routes }) => {
+    layoutTree(tree.nodes, tree.links).then(({ boxes, routes, columns }) => {
       if (!alive) return;
       parents.current = new Map(tree.nodes.map((n) => [n.id, n.parent]));
-      setTarget(boxes); setRoutes(routes); setLaidFor(tree);
+      setTarget(boxes); setRoutes(routes); setColumns(columns); setLaidFor(tree);
     }, () => { /* keep the last layout */ });
     return () => { alive = false; };
   }, [tree]);
@@ -252,13 +262,22 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
   const frameRef = useRef(frame);
   frameRef.current = frame;
 
-  // How much of the right edge an open drawer covers, so fits leave it clear.
-  const inset = (): number => {
-    const el = host.current; const drawer = document.querySelector('.drawer');
-    if (el === null || drawer === null) return 0;
-    const covered = Math.max(0, el.getBoundingClientRect().right - drawer.getBoundingClientRect().left);
-    return covered > el.clientWidth - 160 ? 0 : covered; // a full-screen drawer hides the canvas anyway
+  // How much of each side an open drawer covers (the detail drawer on the right, a rail drawer on the left), so fits leave it clear.
+  const insets = (): { l: number; r: number } => {
+    const el = host.current;
+    if (el === null) return { l: 0, r: 0 };
+    const b = el.getBoundingClientRect();
+    const r = document.querySelector('.drawer'); const l = document.querySelector('.rail-drawer');
+    const right = r === null ? 0 : Math.max(0, b.right - r.getBoundingClientRect().left);
+    const left = l === null ? 0 : Math.max(0, l.getBoundingClientRect().right - b.left);
+    return left + right > el.clientWidth - 160 ? { l: 0, r: 0 } : { l: left, r: right }; // a full-screen drawer hides the canvas anyway
   };
+  /** The uncovered middle: its size, and how far its left edge is from the canvas's. */
+  const area = (): { w: number; h: number; l: number } => {
+    const el = host.current!; const { l, r } = insets();
+    return { w: el.clientWidth - l - r, h: el.clientHeight, l };
+  };
+  const slide = (v: Viewport, dx: number): Viewport => ({ ...v, x: v.x + dx });
   const show = (vp: Viewport, instant: boolean): void => { void rf.setViewport(vp, { duration: reduced || instant ? 0 : 300 }); };
 
   // Camera moves: a fit waits for the boxes to settle; a glide runs alongside them. Either is dropped when the
@@ -283,6 +302,47 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
     glideRaf.current = requestAnimationFrame(step);
   };
 
+  const latest = useRef({ target, laidFor, focus, keep, trace });
+  latest.current = { target, laidFor, focus, keep, trace };
+  // Fit what the first load fits: what a step or trace lights, else everything.
+  const fitNow = (): void => {
+    const { target: t, laidFor: lf, focus: f, keep: k, trace: tr } = latest.current;
+    if (t === null || lf === null) return;
+    const a = area();
+    const vp = computeFitVp(lf, t, f, k, tr, a.w, a.h, rf.getViewport().zoom);
+    if (vp !== null) { stopCamera(); show(slide(vp, a.l), false); }
+  };
+  // Keys 0 and f fit the view.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.metaKey || e.ctrlKey || e.altKey || !shouldHandleKey(e.target as HTMLElement | null)) return;
+      if (e.key === '0' || e.key.toLowerCase() === 'f') fitNow();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A drawer opening or closing: if the focused box is now covered, pan it back into the clear part.
+  useEffect(() => {
+    let sig = ''; let raf = 0;
+    const check = (): void => {
+      raf = 0;
+      const { l, r } = insets();
+      const now = `${Math.round(l)}|${Math.round(r)}`;
+      if (now === sig) return;
+      sig = now;
+      const { target: t, focus: f } = latest.current;
+      const box = f === null ? undefined : t?.get(f);
+      if (box === undefined || host.current === null) return;
+      const a = area(); const vp = rf.getViewport(); const here = slide(vp, -a.l);
+      const to = nudge(here, box, a.w, a.h);
+      if (Math.abs(to.x - here.x) >= 1 || Math.abs(to.y - here.y) >= 1) { stopCamera(); glide(slide(to, a.l)); }
+    };
+    sig = (() => { const { l, r } = insets(); return `${Math.round(l)}|${Math.round(r)}`; })();
+    const mo = new MutationObserver(() => { if (raf === 0) raf = requestAnimationFrame(check); });
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => { mo.disconnect(); if (raf !== 0) cancelAnimationFrame(raf); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const fitted = useRef<string | null>(null);
   const focused = useRef<string | null>(null);
   const first = useRef(true);
@@ -300,8 +360,7 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
     if (!newFit && focused.current === focusKey) return;
     fitted.current = fitToken; focused.current = focusKey;
     stopCamera();
-    const area = (): { w: number; h: number } => ({ w: el.clientWidth - inset(), h: el.clientHeight });
-    const fit = (): Viewport | null => { const { w, h } = area(); return computeFitVp(laidFor, target, focus, keep, trace, w, h, rf.getViewport().zoom); };
+    const fit = (): Viewport | null => { const { w, h, l } = area(); const v = computeFitVp(laidFor, target, focus, keep, trace, w, h, rf.getViewport().zoom); return v === null ? null : slide(v, l); };
     if (first.current) {
       first.current = false;
       const vp = fit();
@@ -322,18 +381,33 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
     while (anchor !== null && anchor !== 'root' && (frameRef.current.get(anchor) === undefined || frameRef.current.get(anchor)!.leaving || !target.has(anchor))) anchor = parentOf(anchor);
     const was = anchor !== null && anchor !== 'root' ? frameRef.current.get(anchor)?.box : undefined;
     const vp = rf.getViewport();
-    const { w, h } = area();
-    if (anchor === null || was === undefined || !onScreen(was, vp, w, h)) {
+    const { w, h, l } = area();
+    // Once the boxes settle, an opened box that does not fit the clear area is zoomed out to fit, its top left kept.
+    const fitOpened = (): void => {
+      if (isSymbol || !(laidFor.nodes.find((n) => n.id === focus)?.open ?? false)) return;
       later(() => {
-        const { w, h } = area();
-        const next = isSymbol ? fit() : pickView(now, now, w, h, { padding: 0.15, maxZoom: 1.2, anchor: 'topleft' });
+        const a = area(); const cur = rf.getViewport();
+        const b = target.get(focus);
+        if (b === undefined) return;
+        const k = Math.min(cur.zoom, (a.w * 0.8) / b.w, (a.h * 0.8) / b.h);
+        if (k >= cur.zoom - 0.001) return;
+        const zoom = Math.max(k, MIN_ZOOM);
+        const m = Math.min(a.w, a.h) * 0.1;
+        show({ x: a.l + m - b.x * zoom, y: m - b.y * zoom, zoom }, false);
+      });
+    };
+    if (anchor === null || was === undefined || !onScreen(was, slide(vp, -l), w, h)) {
+      later(() => {
+        const a = area();
+        const next = isSymbol ? fit() : slide(pickView(now, now, a.w, a.h, { padding: 0.15, maxZoom: 1.2, anchor: 'topleft' }), a.l);
         if (next !== null) show(next, false);
       });
       return;
     }
-    const to = nudge(follow(vp, was, target.get(anchor)!), now, w, h);
-    if (Math.abs(to.x - vp.x) < 1 && Math.abs(to.y - vp.y) < 1) return;
+    const to = slide(nudge(follow(slide(vp, -l), was, target.get(anchor)!), now, w, h), l);
+    if (Math.abs(to.x - vp.x) < 1 && Math.abs(to.y - vp.y) < 1) { fitOpened(); return; }
     glide(to);
+    fitOpened();
   }, [target, laidFor, tree, fitToken, focus, openIds, rf, reduced, host]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => stopCamera(), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -347,8 +421,11 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
 
   const nodes = useMemo(() => {
     // In a box open only because something inside it is kept, what is not kept sits back.
+    // A box the server opened by itself (a lone card) holds no kept item, so nothing in it sits back.
     const mine = new Set(openIds);
-    const faded = new Set(tree.nodes.filter((n) => n.parent !== null && n.parent !== 'root' && !n.kept && !n.open && (nodeOf(n.parent)?.open ?? false) && !mine.has(n.parent)).map((n) => n.id));
+    const keptIn = new Set<string>();
+    for (const n of tree.nodes) if (n.kept) for (let p = n.parent; p != null; p = nodeOf(p)?.parent ?? null) keptIn.add(p);
+    const faded = new Set(tree.nodes.filter((n) => n.parent !== null && n.parent !== 'root' && !n.kept && !n.open && (nodeOf(n.parent)?.open ?? false) && !mine.has(n.parent) && keptIn.has(n.parent)).map((n) => n.id));
     const onClick = (n: TreeNode): void => (n.kind === 'symbol' ? onSymbol(n) : onBox(n.id));
     const hasKids = new Set(tree.nodes.map((c) => c.parent));
     const isPage = (n: TreeNode | undefined): boolean => n !== undefined && n.kind === 'file' && n.open && hasKids.has(n.id);
@@ -363,8 +440,28 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
         data: { n, look: lookOf(n), at: n.kind === 'symbol' && id === focus, opacity: placed.opacity * (faded.has(id) || n.hidden === 'kept' || (n.inHidden === true && !n.kept) ? FADED : 1), leaving: placed.leaving, onClick, onHover: setHoverBox, onHide, onUnhide } satisfies BoxData,
       } as Node);
     }
+    // Column strips go last, so each sits over its own box but under that box's children.
+    for (const [c, cols] of columns) {
+      const holder = c === 'root' ? undefined : frame.get(c);
+      if (c !== 'root' && holder === undefined) continue;
+      const spans = cols.map((col) => union(col.map((id) => frame.get(id)?.box).filter((b): b is Box => b !== undefined)));
+      spans.forEach((u, i) => {
+        if (u === null) return;
+        // Each strip reaches at most a third of the way into the gap beside it, so strips never meet, even mid-glide.
+        const room = (a: Box | null | undefined, b: Box | null | undefined): number =>
+          (a == null || b == null ? BAND_PAD : Math.max(0, Math.min(BAND_PAD, (b.x - (a.x + a.w)) / 3)));
+        const left = room(spans[i - 1], u); const right = room(u, spans[i + 1]);
+        const y = holder !== undefined ? holder.box.y + HEADER - BAND_PAD / 2 : u.y - BAND_PAD;
+        const h = holder !== undefined ? holder.box.y + holder.box.h - BAND_PAD / 2 - y : u.h + 2 * BAND_PAD;
+        nodes.push({
+          id: `band:${c}:${i}`, type: 'band', position: { x: u.x - left, y }, width: u.w + left + right, height: h,
+          zIndex: c === 'root' ? 0 : depth(c), focusable: false, selectable: false, draggable: false,
+          data: { opacity: holder?.opacity ?? 1 },
+        } as Node);
+      });
+    }
     return nodes;
-  }, [frame, tree, openIds, focus, onBox, onSymbol, onHide, onUnhide, nodeOf, depth]);
+  }, [frame, tree, columns, openIds, focus, onBox, onSymbol, onHide, onUnhide, nodeOf, depth]);
 
   // The arrow for a call pointed at in the drawer: between the two functions, or the nearest boxes on screen holding them.
   const pointed = useMemo(() => {
@@ -452,10 +549,15 @@ function Canvas({ tree, onBox, onSymbol, onHide, onUnhide, fitToken, openIds, fo
   return (
     <div className={`tree-canvas${settled ? ' settled' : ''}`} ref={host}>
       <CanvasEdgeRenderer host={host} items={canvasItems} hoverEdge={lit} settled={settled} reduced={reduced} />
-      <ReactFlow<Node, Edge> nodes={nodes} edges={NO_EDGES} nodeTypes={nodeTypes} minZoom={0.05} maxZoom={1.5}
+      <ReactFlow<Node, Edge> nodes={nodes} edges={NO_EDGES} nodeTypes={nodeTypes} minZoom={MIN_ZOOM} maxZoom={1.5}
         panOnDrag panOnScroll zoomOnScroll={false} zoomOnPinch nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} edgesFocusable={false}
         zoomOnDoubleClick={false} onlyRenderVisibleElements proOptions={{ hideAttribution: true }} colorMode="dark" />
       <EdgeLabels items={labels} settled={settled} />
+      <div className="zoom-ctl nodrag nopan" role="group" aria-label="Zoom">
+        <button onClick={() => { stopCamera(); void rf.zoomIn({ duration: 200 }); }} aria-label="Zoom in" title="Zoom in">+</button>
+        <button onClick={() => { stopCamera(); void rf.zoomOut({ duration: 200 }); }} aria-label="Zoom out" title="Zoom out">−</button>
+        <button onClick={fitNow} title="Fit the view (0 or F)">Fit</button>
+      </div>
       <FolderTags frame={frame} nodeOf={nodeOf} depth={depth} focus={focus} />
     </div>
   );

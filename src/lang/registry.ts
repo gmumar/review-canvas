@@ -54,7 +54,7 @@ async function load(id: LanguageId): Promise<LoadedLanguage> {
   parser.setLanguage(language);
 
   const tagsText = def.queryDirs
-    .flatMap((d) => [readQuery(d, 'tags.scm'), readQuery(d, 'extra-tags.scm')])
+    .flatMap((d) => [readQuery(d, 'tags.scm'), readQuery(d, 'extra-tags.scm'), readQuery(d, `${id}-tags.scm`)])
     .filter((t): t is string => t !== null)
     .join('\n');
   const importsText = def.queryDirs.map((d) => readQuery(d, 'imports.scm')).find((t) => t !== null) ?? null;

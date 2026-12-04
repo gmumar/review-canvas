@@ -100,6 +100,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 const enc = encodeURIComponent;
 const post = <T>(path: string, body: unknown): Promise<T> => api<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
+import type { CompareDto, CompareHead } from './shell/compare.ts';
+export type { CompareDto, CompareHead };
+export const getCompare = (): Promise<CompareDto> => api('/api/compare');
+export const postCompare = (base: string, head: CompareHead): Promise<{ ok: true }> => post('/api/compare', { base, head });
 export const getStack = (): Promise<StackDto> => api('/api/stack');
 export type Scope = 'changes' | 'all';
 export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, order: ReadingOrder = 'steps', scope: Scope = 'changes'): Promise<Screen> => {
@@ -111,8 +115,9 @@ export const getScreen = (at: string, layers: LayersParam = 'stack', page = 0, o
   return api(`/api/screen?${q.toString()}`);
 };
 export interface TreeDto { nodes: TreeNode[]; links: TreeLink[] }
-export const getTree = (open: string[], keep: string[], layers: LayersParam = 'stack', trace = false): Promise<TreeDto> => {
+export const getTree = (open: string[], keep: string[], layers: LayersParam = 'stack', trace = false, scope: Scope = 'changes'): Promise<TreeDto> => {
   const q = new URLSearchParams();
+  if (scope !== 'changes') q.set('scope', scope);
   if (open.length > 0) q.set('open', open.join(','));
   if (keep.length > 0) q.set('keep', keep.join(','));
   if (trace && keep.length > 0) q.set('flow', '1');
@@ -147,5 +152,6 @@ export const postQuestion = (target: string, text: string): Promise<Question> =>
 export const getAgent = (): Promise<AgentDto> => api('/api/agent');
 export const postAgentCommand = (command: string): Promise<AgentDto> => post('/api/agent/command', { command });
 export const postAgentRun = (jobs: JobKind[]): Promise<AgentState> => post('/api/agent/run', { jobs });
+export const postAgentDescribe = (ids: string[]): Promise<AgentState> => post('/api/agent/run', { describe: ids });
 export const postAgentTest = (): Promise<AgentState> => post('/api/agent/run', { test: true });
 export const postAgentStop = (): Promise<AgentState> => post('/api/agent/stop', {});

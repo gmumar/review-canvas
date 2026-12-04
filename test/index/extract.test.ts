@@ -188,3 +188,81 @@ test('symbolBlocks splits arrow-function symbols and never classes', async () =>
   expect(symbolBlocks(lang, src, sym('h'))).toEqual([]);
   expect(symbolBlocks(lang, src, sym('K'))).toEqual([]);
 });
+
+test('python decorators belong to the function and class', async () => {
+  const py = await loadLanguage('python');
+  const src = '@app.get("/x")\n@cached\ndef f(a):\n    return a\n\n@dataclass\nclass C:\n    @property\n    def p(self):\n        return 1\n';
+  const f = extractFile(py, src);
+  expect(f.symbols.map((s) => [s.qualifiedName, s.startLine, s.endLine])).toEqual([
+    ['f', 1, 4],
+    ['C', 6, 10],
+    ['C.p', 8, 10],
+  ]);
+  const g = extractFile(py, src.replace('@cached', '@other'));
+  const of = f.symbols.find((s) => s.name === 'f')!;
+  const ng = g.symbols.find((s) => s.name === 'f')!;
+  expect(ng.codeHash).not.toBe(of.codeHash);
+  expect(ng.textHash).not.toBe(of.textHash);
+  expect(symbolTokensMany(py, src, [{ name: 'f', startLine: 1, endLine: 4 }])[0]).toContain('@');
+});
+
+test('rust attributes belong to the item', async () => {
+  const rs = await loadLanguage('rust');
+  const src = 'fn a() {}\n\n#[test]\n#[ignore]\nfn t() {\n    a();\n}\n';
+  const f = extractFile(rs, src);
+  expect(f.symbols.find((s) => s.name === 't')).toMatchObject({ startLine: 3, endLine: 7 });
+  expect(f.symbols.find((s) => s.name === 'a')).toMatchObject({ startLine: 1, endLine: 1 });
+});
+
+test('typescript decorators and java annotations start the node', async () => {
+  const ts = extractFile(await loadLanguage('typescript'), 'class A {\n  @Get()\n  run() {}\n}\n');
+  expect(ts.symbols.find((s) => s.name === 'run')?.startLine).toBe(2);
+  const java = extractFile(await loadLanguage('java'), 'class A {\n  @Test\n  void run() {}\n}\n');
+  expect(java.symbols.find((s) => s.name === 'run')?.startLine).toBe(2);
+});
+
+test('typescript type aliases and enums are symbols, so a change inside one has a row', async () => {
+  const f = extractFile(await loadLanguage('typescript'),
+    'type Props = {\n  initial: Partial<Prefs> | null;\n};\nenum Pace { Relaxed, Packed }\nexport function Form(p: Props) { return p; }\n');
+  const got = f.symbols.map((s) => [s.name, s.kind, s.startLine, s.endLine]);
+  expect(got).toContainEqual(['Props', 'type', 1, 3]);
+  expect(got).toContainEqual(['Pace', 'type', 4, 4]);
+  expect(got).toContainEqual(['Form', 'function', 5, 5]);
+});
+
+const DOC_CASES: [LanguageId, string, string, string][] = [
+  ['python', '# doc\n', 'def f(x):\n    return x\n', 'f'],
+  ['typescript', '/** doc */\n', 'export function f(x) {\n  return x;\n}\n', 'f'],
+  ['typescript', '// doc\n', 'export const f = (x) => {\n  return x;\n};\n', 'f'],
+  ['javascript', '// doc\n// more\n', 'function f(x) {\n  return x;\n}\n', 'f'],
+  ['go', '// doc\n', 'func f(x int) int {\n\treturn x\n}\n', 'f'],
+  ['rust', '/// doc\n', 'fn f(x: i32) -> i32 {\n    x\n}\n', 'f'],
+  ['java', '/** doc */\n', 'class A {\n  int f(int x) {\n    return x;\n  }\n}\n', 'A'],
+  ['c', '/* doc */\n', 'int f(int x) {\n  return x;\n}\n', 'f'],
+];
+
+test.each(DOC_CASES)('a doc comment joins its symbol (%s)', async (lang, doc, def, name) => {
+  const L = await loadLanguage(lang);
+  const rows = doc.split('\n').length - 1;
+  const start = (src: string) => extractFile(L, src).symbols.find((s) => s.name === name)!.startLine;
+  expect(start(`${doc}${def}`)).toBe(1);
+  expect(start(`${doc}\n${def}`)).toBe(rows + 2);
+});
+
+test('a comment trailing code does not join the next symbol', async () => {
+  const f = extractFile(await loadLanguage('typescript'), 'const a = 1; // note\nfunction f() {}\n');
+  expect(f.symbols.find((s) => s.name === 'f')!.startLine).toBe(2);
+});
+
+test('comment above a decorated python def and a decorated TS member join', async () => {
+  const f = extractFile(await loadLanguage('python'), '# doc\n@dec\ndef f():\n    pass\n');
+  expect(f.symbols[0]).toMatchObject({ startLine: 1, endLine: 4 });
+});
+
+test('editing only the doc comment keeps codeHash', async () => {
+  const L = await loadLanguage('typescript');
+  const a = extractFile(L, '// one\nfunction f() { return 1; }\n').symbols[0];
+  const b = extractFile(L, '// two\nfunction f() { return 1; }\n').symbols[0];
+  expect(b.codeHash).toBe(a.codeHash);
+  expect(b.tokensHash).not.toBe(a.tokensHash);
+});

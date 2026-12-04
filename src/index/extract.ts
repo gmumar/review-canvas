@@ -47,6 +47,40 @@ export function extractFile(lang: LoadedLanguage, source: string): FileFacts {
   }
 }
 
+const WRAPPERS = new Set(['export_statement', 'lexical_declaration', 'variable_declaration']);
+
+/** Decorators (Python, TS members), `#[...]` attributes (Rust) and comments right above a definition: they belong to it but sit outside its node. */
+function leadOf(node: Parser.SyntaxNode): Parser.SyntaxNode[] {
+  const parent = node.parent;
+  let anchor = node;
+  let lead: Parser.SyntaxNode[] = [];
+  if (parent?.type === 'decorated_definition') {
+    lead = parent.namedChildren.filter((c) => c.type === 'decorator');
+    anchor = parent;
+  } else {
+    while (anchor.parent && anchor.parent.parent && (anchor.parent.startIndex === anchor.startIndex || WRAPPERS.has(anchor.parent.type))) anchor = anchor.parent;
+    for (let p = anchor.previousSibling; p && (p.type === 'attribute_item' || p.type === 'decorator'); p = p.previousSibling) lead.unshift(p);
+  }
+  // Comments on their own lines, with no blank line before the next piece.
+  let next: Parser.SyntaxNode = parent?.type === 'decorated_definition' ? anchor : (lead[0] ?? anchor);
+  const comments: Parser.SyntaxNode[] = [];
+  for (let c = next.previousSibling; c && c.type.includes('comment'); c = c.previousSibling) {
+    const prev = c.previousSibling;
+    const trailing = prev ? endRowOf(prev) === c.startPosition.row : false;
+    if (trailing || next.startPosition.row - endRowOf(c) > 1) break;
+    comments.unshift(c);
+    next = c;
+  }
+  return [...comments, ...lead];
+}
+
+/** Last row of a node. One that ends at column 0 (C `#define`) swallowed its newline, so it ends on the row before. */
+const endRowOf = (node: Parser.SyntaxNode): number =>
+  node.endPosition.column === 0 && node.endPosition.row > node.startPosition.row ? node.endPosition.row - 1 : node.endPosition.row;
+
+/** First line of a definition, counting its decorators or attributes. */
+const startRowOf = (node: Parser.SyntaxNode): number => (leadOf(node)[0] ?? node).startPosition.row;
+
 /** Definitions by name-node position; the widest definition wins (e.g. C: whole function over bare declarator). */
 function collectDefs(matches: Parser.QueryMatch[]): Map<string, Def> {
   const defsByKey = new Map<string, Def>();
@@ -59,7 +93,9 @@ function collectDefs(matches: Parser.QueryMatch[]): Map<string, Def> {
       if (!SYMBOL_KINDS.has(k)) continue;
       const key = posKey(nameCap.node);
       const prev = defsByKey.get(key);
-      if (!prev || c.node.endIndex - c.node.startIndex > prev.node.endIndex - prev.node.startIndex) {
+      const wider = prev ? c.node.endIndex - c.node.startIndex - (prev.node.endIndex - prev.node.startIndex) : 1;
+      // On a tie a constant yields: `const f = () => {}` is a function, not a value.
+      if (!prev || wider > 0 || (wider === 0 && prev.kind === 'constant' && k !== 'constant')) {
         defsByKey.set(key, { node: c.node, name: nameCap.node.text, nameNode: nameCap.node, kind: k as SymbolKind });
       }
     }
@@ -134,16 +170,22 @@ function extractTree(lang: LoadedLanguage, root: Parser.SyntaxNode): FileFacts {
     const ordinal = (seen.get(countKey) ?? 0) + 1;
     seen.set(countKey, ordinal);
 
+    const lead = leadOf(def.node);
     const { all, code } = ownLeaves(def.node, defKeys, posKey(def.nameNode));
+    for (const l of [...lead].reverse()) {
+      const own = ownLeaves(l, defKeys, '');
+      all.unshift(...own.all);
+      code.unshift(...own.code);
+    }
     symbols.push({
       name: def.name,
       qualifiedName,
       kind: def.kind,
       ordinal,
-      startLine: def.node.startPosition.row + 1,
-      endLine: def.node.endPosition.row + 1,
+      startLine: startRowOf(def.node) + 1,
+      endLine: endRowOf(def.node) + 1,
       hasChildren: false,
-      textHash: sha1(def.node.text),
+      textHash: sha1(lead.map((l) => l.text).join('\n') + def.node.text),
       tokensHash: sha1(all.join(' ')),
       codeHash: sha1(code.join(' ')),
       codeTokens: code.length,
@@ -272,7 +314,7 @@ type Block = { startLine: number; endLine: number };
 
 function findDef(defs: Def[], sym: SymKey): Def | undefined {
   return defs
-    .filter((d) => d.name === sym.name && d.node.startPosition.row + 1 === sym.startLine && d.node.endPosition.row + 1 === sym.endLine)
+    .filter((d) => d.name === sym.name && startRowOf(d.node) + 1 === sym.startLine && endRowOf(d.node) + 1 === sym.endLine)
     .sort((a, b) => b.node.endIndex - b.node.startIndex - (a.node.endIndex - a.node.startIndex))[0];
 }
 
@@ -285,7 +327,7 @@ export function symbolTokensMany(lang: LoadedLanguage, source: string, syms: Sym
     const defKeys = new Set(defs.map((d) => posKey(d.node)));
     return syms.map((sym) => {
       const found = findDef(defs, sym);
-      return found ? ownLeaves(found.node, defKeys, posKey(found.nameNode)).code : [];
+      return found ? [...leadOf(found.node).flatMap((l) => ownLeaves(l, defKeys, '').code), ...ownLeaves(found.node, defKeys, posKey(found.nameNode)).code] : [];
     });
   } finally {
     tree.delete();

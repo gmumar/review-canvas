@@ -12,7 +12,7 @@
 ; type aliases
 
 (type_item
-    name: (type_identifier) @name) @definition.class
+    name: (type_identifier) @name) @definition.type
 
 ; method definitions
 
@@ -58,3 +58,21 @@
 (impl_item
     type: (type_identifier) @name
     !trait) @reference.implementation
+
+; constants and statics
+(const_item
+    name: (identifier) @name) @definition.constant
+
+(static_item
+    name: (identifier) @name) @definition.constant
+
+; signatures without a body: trait methods and `extern` blocks
+(trait_item
+    body: (declaration_list
+        (function_signature_item
+            name: (identifier) @name) @definition.method))
+
+(foreign_mod_item
+    body: (declaration_list
+        (function_signature_item
+            name: (identifier) @name) @definition.function))

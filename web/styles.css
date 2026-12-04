@@ -282,6 +282,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 /* React Flow sets pointer-events:none on nodes that are neither selectable nor draggable; the boxes hold buttons. */
 .tree-canvas .react-flow__node { padding: 0; pointer-events: all !important; }
 .tree-canvas .react-flow__handle { display: none; }
+/* A column of linked boxes (see BandImpl): a faint strip, so the layers from what is used to its users read at a glance. */
+.tree-canvas .react-flow__node-band { pointer-events: none !important; }
+.tree-canvas .col-band { width: 100%; height: 100%; border-radius: 10px; background: rgba(255, 255, 255, 0.025); }
 /* Every box takes its colour from its kind (--kc, an r,g,b triple): strong when changed, faint when not. */
 .bx { --kc: 147, 162, 255; width: 100%; height: 100%; border-radius: var(--r-card); border: 1px solid rgba(var(--kc), 0.22); background: rgba(var(--kc), 0.045); position: relative; }
 .bx.closed { box-shadow: var(--shadow-card); }
@@ -422,3 +425,51 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .np-blast-light { margin-left: auto; font-size: 12px; }
 .np-blast ul { margin: 4px 0; }
 .np-maybe { margin-left: 6px; font-size: 10px; padding: 0 6px; }
+
+/* Flow picker: the "all flows" row leads; small flows fold away */
+.fp-all { border-top: 0; margin-top: 0; padding-top: 0; border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 4px; }
+.fp-filter { display: block; box-sizing: border-box; width: calc(100% - 36px); margin: 0 18px 8px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border-2); background: var(--card); color: var(--text); font-size: 12px; }
+.fp-path { grid-column: 1 / -1; font-size: 11px; color: var(--muted); font-family: var(--mono, monospace); }
+.fp-small { padding: 4px 0 0; }
+.fp-small summary { cursor: pointer; padding: 8px 10px; font-size: 12px; color: var(--muted); }
+.fp-small .fp-list { padding: 0; }
+.fp-none { padding: 10px; font-size: 12px; color: var(--muted); }
+
+/* PR tab names */
+.pr-name { display: inline-block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.pr-select { max-width: 22ch; text-overflow: ellipsis; }
+
+/* Step progress bar */
+.progress { display: block; width: 72px; height: 4px; border-radius: 2px; background: var(--border-2); overflow: hidden; flex: none; }
+.progress-fill { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.2s ease; }
+
+/* Empty description and agent drawer */
+.np-nodesc { color: var(--muted); font-size: 12px; }
+.np-ask { margin-left: 8px; font-size: 11px; }
+.ag-intro { margin: 0; padding: 0 0 10px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.ag-details > summary { cursor: pointer; font-size: 12px; font-weight: 600; padding: 4px 0 8px; }
+.ag-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* canvas: room for the hide button, zoom controls */
+.bx.open .bx-head { padding-right: 34px; }
+.bx.row .bx-head { padding-right: 26px; }
+.zoom-ctl { position: absolute; right: 12px; bottom: 12px; z-index: 5; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border-2); }
+.zoom-ctl button { min-width: 28px; height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font: 600 13px/1 var(--sans, inherit); cursor: pointer; }
+.zoom-ctl button:hover { background: var(--card); color: var(--text); }
+
+/* Compare chip, dialog and banner */
+.cmp-chip { flex: 0 1 auto; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--border-2); background: var(--card); color: var(--text); font-size: 12px; cursor: pointer; }
+.cmp-chip:hover { border-color: var(--accent); }
+.cmp-fields { display: grid; gap: 12px; padding: 0 18px 12px; }
+.cmp-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.cmp-field select { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border-2); background: var(--card); color: var(--text); font-size: 13px; }
+.cmp-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 4px 18px 16px; }
+.cmp-busy { font-size: 12px; color: var(--muted); }
+.cmp-error { margin: 0; padding: 0 18px 8px; font-size: 12px; color: #e5534b; }
+.cmp-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 16px; font-size: 12px; background: var(--card); border-bottom: 1px solid var(--border); color: var(--text); }
+.cmp-banner.failed { color: #e5534b; }
+
+/* All code / Only changed toggle, bottom left of the canvas. */
+.main-panel > .scope-toggle { position: absolute; bottom: 10px; left: 18px; z-index: 5; } /* bottom left: clear of the step banner and the right drawer; the legend sits after it */
+.main-panel > .scope-toggle ~ .legend { left: 200px; }
+.rc-gap { color: var(--faint); padding-left: 8ch; }

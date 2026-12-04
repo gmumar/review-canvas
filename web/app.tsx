@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, type SearchHit, getAgent, getHidden, postHidden, getGroups, getReading, getScreen, getStack, getTrace, getTree, postSelect, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type StackDto, type TreeDto, type TreeNode } from './api.ts';
+import { ApiError, type SearchHit, getAgent, getCompare, getHidden, postHidden, getGroups, getReading, getScreen, getStack, getTrace, getTree, postSelect, type GroupsDto, type LayersParam, type ReadingDto, type ReadingOrder, type Scope, type StackDto, type TreeDto, type TreeNode } from './api.ts';
 import { subscribe } from './events.ts';
 import { applyEvent, emptyLive } from './live.ts';
 import { NodePanel } from './panels/NodePanel.tsx';
@@ -26,6 +26,8 @@ import { FlowPicker } from './steps/FlowPicker.tsx';
 import { flowsOf, inFlow, nextFlow } from './steps/flows.ts';
 import { orderSteps, readSeen, stepsInView, writeSeen } from './steps/step-state.ts';
 import { TopBar } from './shell/TopBar.tsx';
+import { CompareDialog } from './shell/CompareDialog.tsx';
+import { chipLabel, type CompareDto } from './shell/compare.ts';
 
 export const UNAUTHORISED = 'Not authorised — restart review-canvas serve';
 const ROOT_LABEL = 'All changes';
@@ -65,6 +67,10 @@ export function App() {
   // The flow (story) being walked, or null for all of them; `picking` shows the flow picker.
   const [flow, setFlow] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
+  // What is compared: the chip, the dialog, and the banner while a new comparison loads.
+  const [cmp, setCmp] = useState<CompareDto | null>(null);
+  const [cmpOpen, setCmpOpen] = useState(false);
+  const [cmpNote, setCmpNote] = useState<{ state: 'running' | 'failed'; error?: string } | null>(null);
   const [searching, setSearching] = useState(false); // the Cmd-K box is open
   const [detail, setDetail] = useState<Detail | null>(null);
   // Files and functions opened in the drawer, for its back and forward buttons.
@@ -101,21 +107,40 @@ export function App() {
   // The tree for the open and kept boxes. The last tree stays on screen while the next loads, so the move can animate.
   const openKey = route.open.join(',');
   const keepKey = route.keep.join(',');
+  // Only changed folders and files, or all the code. Remembered per browser; it is a view choice, not shared state.
+  // All code by default; "Only changed" when the reviewer picked it before.
+  const [scope, setScope] = useState<Scope>(() => { try { return localStorage.getItem('rc-scope') === 'changes' ? 'changes' : 'all'; } catch { return 'all'; } });
+  const pickScope = (s: Scope): void => { setScope(s); try { localStorage.setItem('rc-scope', s); } catch { /* not remembered */ } };
   useEffect(() => {
     let alive = true;
-    getTree(route.open, route.keep, layers, route.trace === true).then((t) => {
+    getTree(route.open, route.keep, layers, route.trace === true, scope).then((t) => {
       if (!alive) return;
       // Same data as before: keep the object, so nothing re-lays out.
-      const ask = { fit: `${layers}|${keepKey}`, focus: route.at, open: route.open, keep: route.keep, trace: route.trace === true };
+      // A new layer view, keep set or scope is a new picture: fit it.
+      const ask = { fit: `${layers}|${keepKey}|${scope}`, focus: route.at, open: route.open, keep: route.keep, trace: route.trace === true };
       setLanded((old) => ({ tree: old !== null && JSON.stringify(old.tree) === JSON.stringify(t) ? old.tree : t, ...ask }));
       setFail(null);
     }, (e: unknown) => { if (alive) setFail(e instanceof ApiError && e.status === 401 ? UNAUTHORISED : e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
-  }, [openKey, keepKey, route.trace, layers, refresh, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openKey, keepKey, route.trace, layers, refresh, attempt, scope]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only the focus changed (a click on a file with no functions): the drawn tree is still right, so pass the new focus on without a refetch.
+  useEffect(() => {
+    setLanded((l) => (l === null || l.focus === route.at || l.open.join(',') !== openKey || l.keep.join(',') !== keepKey || l.trace !== (route.trace === true) ? l : { ...l, focus: route.at }));
+  }, [route.at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const agentOpen = useRef(false);
   agentOpen.current = rail === 'agent';
   useEffect(() => subscribe((e) => { setLive((s) => applyEvent(s, e)); setBubble((b) => bubbleOn(b, e, agentOpen.current)); setAgent((a) => agentStateOf(a, e)); setConnected(true); }, setConnected), []);
+  useEffect(() => { getCompare().then(setCmp, () => {}); }, []);
+  // Nothing to review: ask what to compare.
+  useEffect(() => { if (stack !== null && stack.explore !== null) setCmpOpen(true); }, [stack]);
+  useEffect(() => subscribe((e) => {
+    if (e.event !== 'compare' || typeof e.data !== 'object' || e.data === null) return;
+    const d = e.data as { state?: string; error?: string };
+    if (d.state === 'running') setCmpNote({ state: 'running' });
+    else if (d.state === 'failed') setCmpNote({ state: 'failed', error: d.error ?? 'The comparison failed.' });
+    else if (d.state === 'done') { window.location.hash = ''; window.location.reload(); }
+  }), []);
   // A run that finished before this page loaded is not news: remember it as seen.
   useEffect(() => { getAgent().then((d) => { setBubble((b) => seedBubble(b, d.state.last?.id ?? null)); setAgent((a) => a ?? d.state); }, () => {}); }, []);
   useEffect(() => { if (rail === 'agent') setBubble(clearBubble); }, [rail]);
@@ -154,16 +179,38 @@ export function App() {
   const current = (): Route => parseHash(window.location.hash);
   const clearHighlight = useCallback(() => { setRoute({ ...current(), keep: [] }); setClearRev((n) => n + 1); }, [setRoute]);
 
+  // Opens a function in the drawer with its callers and callees. `follow` skips the route, so the keep set stays as it is.
+  const loadFunction = useCallback((id: string, title: string, follow: boolean) => {
+    setDetail({ id, title, users: null, uses: null });
+    postSelect([id]).catch(() => { /* selection is advisory */ });
+    const hop = (c: { id: string; label: string }): Hop => ({ id: c.id, label: c.label });
+    getScreen(id, layers).then((s) => {
+      const f = s.kind === 'focus' ? s : null;
+      setDetail((d) => (d?.id !== id ? d : { ...d, users: f?.callers.map(hop) ?? [], uses: f?.callees.map(hop) ?? [] }));
+      // The canvas keeps only the first few of each, so a busy function does not open half the repo.
+      if (!follow) setRoute(keepFunction(current(), id, f === null ? [] : [...f.callers.slice(0, KEEP_NEIGHBOURS), ...f.callees.slice(0, KEEP_NEIGHBOURS)].map((c) => c.id)));
+    }, () => setDetail((d) => (d?.id !== id ? d : { ...d, users: [], uses: [] })));
+  }, [layers, setRoute]);
+  // Set when the reviewer closes the drawer during a walk: the steps then stop opening it until they open one again.
+  const drawerShut = useRef(false);
   // Step mode: the current step's items are the keep set, and the canvas fits to them.
   const goStep = useCallback((i: number, list = viewSteps) => {
     const st = list[i];
     // The step is what is in view now, not the function clicked before: let go of it, so every link of the step lights.
-    if (st) setRoute({ ...setKeep(current(), st.items), at: null });
-  }, [viewSteps, setRoute]);
+    if (!st) return;
+    setRoute({ ...setKeep(current(), st.items), at: null });
+    // The drawer follows the step: it shows the step's main item and its diff.
+    const main = st.items.find((id) => id.startsWith('sym:') || id.startsWith('file:'));
+    if (main === undefined || drawerShut.current) return;
+    setPointAt(null);
+    if (main.startsWith('file:')) setDetail({ id: main, title: names.get(main) ?? main.slice(5), users: [], uses: [] });
+    else loadFunction(main, names.get(main) ?? main, true);
+  }, [viewSteps, setRoute, names, loadFunction]);
   /** Walk one flow (or all, for null) from its first step. */
   const startFlow = (f: number | null): void => {
     const list = inFlow(allSteps, f);
     setPicking(false);
+    drawerShut.current = false;
     const n = startNav(list);
     if (n === null) return;
     setFlow(f); setNav(n); goStep(0, list);
@@ -207,7 +254,7 @@ export function App() {
       if (e.key === 'Escape') {
         const now = current();
         const act = escAction({ detail: k.detail, rail: k.rail, keep: now.keep.length > 0, open: escape({ ...now, keep: [] }, k.nodes) !== null });
-        if (act === 'drawer') setDetail(null);
+        if (act === 'drawer') { drawerShut.current = k.nav; setDetail(null); }
         else if (act === 'rail') setRail(null);
         else if (act === 'keep') clearHighlight();
         else if (act === 'close') { const next = escape(now, k.nodes); if (next) setRoute(next); }
@@ -221,9 +268,13 @@ export function App() {
 
   // A file with no functions: its whole diff in the drawer.
   const showFile = useCallback((id: string, title: string) => {
+    drawerShut.current = false;
     setDetail({ id, title, users: [], uses: [] });
-    postSelect([id]).catch(() => { /* selection is advisory */ });
-  }, []);
+    // It is the box in focus, so its links light up. A row of a file (imports, other lines) focuses the file.
+    const at = id.startsWith('rest:') ? `file:${id.replace(/^rest:(imports|other):/, '')}` : id;
+    setRoute({ ...current(), at });
+    postSelect([at]).catch(() => { /* selection is advisory */ });
+  }, [setRoute]);
   const onBox = useCallback((id: string) => {
     const nodes = keyState.current.nodes;
     // A file with no functions has nothing to open on the canvas: its whole diff opens in the drawer instead.
@@ -236,22 +287,12 @@ export function App() {
     setRoute(clickBox(current(), nodes, id));
   }, [setRoute, showFile]);
   // A function opens the drawer and keeps itself with its direct callers and callees expanded.
-  const showFunction = useCallback((id: string, title: string) => {
-    setDetail({ id, title, users: null, uses: null });
-    postSelect([id]).catch(() => { /* selection is advisory */ });
-    const hop = (c: { id: string; label: string }): Hop => ({ id: c.id, label: c.label });
-    getScreen(id, layers).then((s) => {
-      const f = s.kind === 'focus' ? s : null;
-      setDetail((d) => (d?.id !== id ? d : { ...d, users: f?.callers.map(hop) ?? [], uses: f?.callees.map(hop) ?? [] }));
-      // The canvas keeps only the first few of each, so a busy function does not open half the repo.
-      setRoute(keepFunction(current(), id, f === null ? [] : [...f.callers.slice(0, KEEP_NEIGHBOURS), ...f.callees.slice(0, KEEP_NEIGHBOURS)].map((c) => c.id)));
-    }, () => setDetail((d) => (d?.id !== id ? d : { ...d, users: [], uses: [] })));
-  }, [layers, setRoute]);
+  const showFunction = useCallback((id: string, title: string) => { drawerShut.current = false; loadFunction(id, title, false); }, [loadFunction]);
   const openFunction = useCallback((id: string, title: string) => {
     setHist((h) => visit(h, { id, title }));
     showFunction(id, title);
   }, [showFunction]);
-  const showEntry = useCallback((e: DetailEntry) => (e.id.startsWith('file:') ? showFile(e.id, e.title) : showFunction(e.id, e.title)), [showFile, showFunction]);
+  const showEntry = useCallback((e: DetailEntry) => (e.id.startsWith('file:') || e.id.startsWith('rest:') ? showFile(e.id, e.title) : showFunction(e.id, e.title)), [showFile, showFunction]);
   // Back and forward re-open an entry without adding to the trail.
   const stepHistory = (dir: 'back' | 'forward'): void => {
     const next = dir === 'back' ? histBack(hist) : histForward(hist);
@@ -260,7 +301,17 @@ export function App() {
     setPointAt(null);
     showEntry(next.items[next.at]!);
   };
-  const onSymbol = useCallback((n: TreeNode) => openFunction(n.id, n.label), [openFunction]);
+  const onSymbol = useCallback((n: TreeNode) => {
+    // "imports" or "other lines" of a file: no function to open, so only that row's lines.
+    if (n.id.startsWith('rest:')) {
+      const path = n.id.replace(/^rest:(imports|other):/, '');
+      const title = `${path.slice(path.lastIndexOf('/') + 1)} · ${n.label}`;
+      setHist((h) => visit(h, { id: n.id, title }));
+      showFile(n.id, title);
+      return;
+    }
+    openFunction(n.id, n.label);
+  }, [openFunction, showFile]);
   // Trace: the nodes on the path join the keep set and their links animate.
   const trace = useCallback((id: string, dir: 'forward' | 'backward') => {
     getTrace(id, dir).then((p) => setRoute(setKeep(current(), p.nodes.slice(0, MAX_IDS), true)), () => { /* the canvas stays as it was */ });
@@ -274,14 +325,14 @@ export function App() {
     postSelect([h.id]).catch(() => { /* selection is advisory */ });
   }, [openFunction, setRoute]);
 
-  const crumbs = useMemo(() => crumbsOf(tree, route.at, stack?.explore ?? ROOT_LABEL), [tree, route.at, stack?.explore]);
+  const crumbs = useMemo(() => crumbsOf(tree, route.at, stack?.explore ?? (scope === 'all' ? 'All code' : ROOT_LABEL)), [tree, route.at, stack?.explore, scope]);
 
   if (error !== null) return <div className="error" role="alert">{error}</div>;
   if (stack === null) return <div className="placeholder">Loading…</div>;
 
   return (
     <div className="app">
-      <TopBar extra={<HiddenChip hidden={hidden} onShow={onUnhide} onShowAll={() => saveHidden(() => ({}))} />} crumbs={crumbs} onCrumb={(id) => { if (tree) setRoute(collapseTo(current(), tree.nodes, id)); }} layers={layers} prs={stack.layers.map((l) => l.index)} earlier={earlier}
+      <TopBar compareLabel={cmp !== null ? chipLabel(cmp) : null} onCompare={() => setCmpOpen(true)} extra={<HiddenChip hidden={hidden} onShow={onUnhide} onShowAll={() => saveHidden(() => ({}))} />} crumbs={crumbs} onCrumb={(id) => { if (tree) setRoute(collapseTo(current(), tree.nodes, id)); }} layers={layers} prs={stack.layers.map((l) => l.index)} prInfo={stack.layers.map((l) => ({ branch: l.branch, pr: l.pr }))} earlier={earlier}
         onLayers={(l) => { if (l !== layer) { setLayer(l); setEarlier(false); } }} onEarlier={setEarlier}
         stepBar={navNow !== null && step ? { index: navNow.index, total: navNow.total, title: stepTitle({ ...step, text: undefined }, names),
           story: liveFlow === null ? null : flows.find((f) => f.story === liveFlow)?.title ?? storyLabel(step, groups?.stories ?? []),
@@ -290,9 +341,20 @@ export function App() {
         explore={stack.explore} steps={allSteps.length} flows={flows.length} onStart={start} onPrev={() => walk(-1)} onNext={() => walk(1)} onExitSteps={exitSteps}
         onPickFlow={() => setPicking(true)} onNextFlow={() => startFlow(following)}
         onToggleReviewed={() => { const f = flows.find((x) => x.story === liveFlow); if (f) toggleSeen(f.key); }} />
+      {cmpNote !== null && (
+        <div className={`cmp-banner${cmpNote.state === 'failed' ? ' failed' : ''}`} role="status">
+          <span>{cmpNote.state === 'running' ? 'Loading the new comparison…' : cmpNote.error}</span>
+          {cmpNote.state === 'failed' && <button className="drawer-btn" aria-label="Close" onClick={() => setCmpNote(null)}>×</button>}
+        </div>
+      )}
+      {cmpOpen && cmp !== null && <CompareDialog compare={cmp} onClose={() => setCmpOpen(false)} />}
       <div className="shell">
         <Rail badges={{ agent: bubble }} busy={{ agent: agent?.running != null }} open={rail} onOpen={setRail} searching={searching} onSearch={() => setSearching((v) => !v)} />
         <div className="main"><div className="main-panel">
+          <div className="seg scope-toggle" role="group" aria-label="What the canvas shows">
+            <button aria-pressed={scope === 'all'} title="Every folder and file, changed or not" onClick={() => pickScope('all')}>All code</button>
+            <button aria-pressed={scope === 'changes'} title="Only folders and files with changes" onClick={() => pickScope('changes')}>Only changed</button>
+          </div>
           <span className={`rc-live${connected ? ' on' : ''}`} role="status" aria-label={connected ? 'live' : 'offline'} title={connected ? 'live' : 'offline'}>● {connected ? 'live' : 'offline'}</span>
           {searching && <SearchBox onPick={pickSearch} onClose={() => setSearching(false)} />}
           {picking && <FlowPicker flows={flows} current={navNow !== null ? liveFlow : -2} onPick={startFlow} onToggleReviewed={toggleSeen} onClose={() => setPicking(false)} />}
@@ -309,7 +371,7 @@ export function App() {
             {(['folder', 'file', 'function', 'class'] as const).map((k) => <span key={k}><KindIcon kind={k} />{KIND_NAME[k]}</span>)}
             <span><i className="lg-dot" />changed</span>
             <span><i className="lg-dot off" />unchanged</span>
-            <span><i className="lg-dash" />AI-inferred link</span>
+            <span><i className="lg-dash" />lit path</span>
           </div>
         </div></div>
       </div>
@@ -319,9 +381,9 @@ export function App() {
           onFlow={(start) => trace(start, 'forward')} onClose={() => setRail(null)} />
       )}
       {detail !== null && (
-        <Drawer title={detail.title} onClose={() => { setPointAt(null); setDetail(null); }}
+        <Drawer title={detail.title} onClose={() => { drawerShut.current = navNow !== null; setPointAt(null); setDetail(null); }}
           nav={{ onBack: () => stepHistory('back'), onForward: () => stepHistory('forward'), canBack: canBack(hist), canForward: canForward(hist) }}>
-          {!detail.id.startsWith('file:') && <TraceRow users={detail.users} uses={detail.uses}
+          {!detail.id.startsWith('file:') && !detail.id.startsWith('rest:') && <TraceRow users={detail.users} uses={detail.uses}
             onJump={(h) => { setPointAt(null); openFunction(h.id, h.label); }} onHoverHop={(h) => setPointAt(h?.id ?? null)}
             // The server traces 'forward' along calls (what it uses) and 'backward' to callers (what uses it).
             onWhole={(towards) => trace(detail.id, towards === 'uses' ? 'forward' : 'backward')} />}

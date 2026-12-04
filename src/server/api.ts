@@ -23,7 +23,7 @@ const ORDERS: ReadingOrder[] = ['steps', 'spec', 'tests-first', 'by-pr'];
 const MAX_EXPAND = 50;
 const MAX_SELECT = 200;
 const MAX_QUERY = 200;
-const EVENTS = ['annotation', 'question', 'selection', 'agent'] as const;
+const EVENTS = ['annotation', 'question', 'selection', 'agent', 'compare'] as const;
 
 class HttpError extends Error {
   status: number;
@@ -73,6 +73,14 @@ function stackOf(s: ReviewSession) {
 }
 
 function nodeOf(s: ReviewSession, id: string) {
+  // The imports or other lines of a file: nothing to describe or trace, only its lines.
+  const rest = /^rest:(imports|other):(.+)$/.exec(id);
+  if (rest !== null) {
+    return {
+      id, at: 'head', tone: 'faded', facts: { kind: rest[1] === 'imports' ? 'imports' : 'other lines', path: rest[2]! }, descriptions: [], risks: [],
+      testedBy: [], spec: [], groups: [], steps: [], questions: [], blast: { hits: [], more: 0 },
+    };
+  }
   if (!known(s, id)) throw notFound(id);
   const headSym = s.head.symbols.get(id);
   const sym = headSym ?? s.base.symbols.get(id);
@@ -218,7 +226,7 @@ export function registerApi(): void {
   });
   json('GET', '/api/tree', (_req, _res, ctx) => {
     const list = (name: string): string[] => (ctx.url.searchParams.get(name) ?? '').split(',').filter((id) => id).slice(0, MAX_TREE_IDS);
-    return buildTree(ctx.session, { open: list('open'), keep: list('keep'), layers: parseLayers(ctx.url.searchParams.get('layers')), flow: ctx.url.searchParams.get('flow') === '1' });
+    return buildTree(ctx.session, { open: list('open'), keep: list('keep'), layers: parseLayers(ctx.url.searchParams.get('layers')), flow: ctx.url.searchParams.get('flow') === '1', scope: parseScope(ctx.url.searchParams.get('scope')) });
   });
   json('GET', '/api/groups', (_req, _res, ctx) => {
     const targets = screensForSteps(ctx.session, parseLayers(ctx.url.searchParams.get('layers')), parseScope(ctx.url.searchParams.get('scope')));

@@ -18,3 +18,18 @@
   type: (type_identifier) @name) @reference.class
 
 (superclass (type_identifier) @name) @reference.class
+
+(enum_declaration
+  name: (identifier) @name) @definition.class
+
+(record_declaration
+  name: (identifier) @name) @definition.class
+
+(annotation_type_declaration
+  name: (identifier) @name) @definition.interface
+
+(constructor_declaration
+  name: (identifier) @name) @definition.method
+
+(field_declaration
+  declarator: (variable_declarator name: (identifier) @name)) @definition.constant

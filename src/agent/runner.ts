@@ -60,18 +60,23 @@ export class AgentRunner {
     this.maxRunMs = o.maxRunMs ?? DEFAULT_MAX_RUN_MS;
     this.killGraceMs = o.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
     this.mcpConfigPath = join(o.configDir, 'mcp.json');
-    mkdirSync(o.configDir, { recursive: true });
+    this.writeMcpConfig();
+    o.session.events.on('annotation', this.onAnnotation);
+    if (o.autoAnswer) o.session.events.on('question', this.onQuestion);
+  }
+
+  /** Written again before every run: another serve on this repo deletes it when it exits. */
+  private writeMcpConfig(): void {
+    mkdirSync(this.o.configDir, { recursive: true });
     const config = {
       mcpServers: {
         'review-canvas': {
-          type: 'http', url: `${o.url}/mcp`, headers: { Authorization: `Bearer ${o.token}` },
+          type: 'http', url: `${this.o.url}/mcp`, headers: { Authorization: `Bearer ${this.o.token}` },
         },
       },
     };
     writeFileSync(this.mcpConfigPath, JSON.stringify(config), { mode: 0o600 });
     chmodSync(this.mcpConfigPath, 0o600);
-    o.session.events.on('annotation', this.onAnnotation);
-    if (o.autoAnswer) o.session.events.on('question', this.onQuestion);
   }
 
   state(): AgentState {
@@ -93,6 +98,10 @@ export class AgentRunner {
       const queuedQ = this.queued.find((q): q is { questions: number[] } => 'questions' in q);
       if (queuedQ) queuedQ.questions = [...new Set([...queuedQ.questions, ...req.questions])];
       else this.queued.push({ questions: [...new Set(req.questions)] });
+    } else if ('describe' in req) {
+      const queuedD = this.queued.find((q): q is { describe: string[] } => 'describe' in q);
+      if (queuedD) queuedD.describe = [...new Set([...queuedD.describe, ...req.describe])];
+      else this.queued.push({ describe: [...new Set(req.describe)] });
     } else if (!this.queued.some(q => sameRequest(q, req))) {
       this.queued.push(structuredClone(req));
     }
@@ -228,6 +237,13 @@ export class AgentRunner {
       return;
     }
     if (cur.stopRequested) { cur.finish('stopped', null); return; }
+
+    try {
+      this.writeMcpConfig();
+    } catch (e) {
+      cur.finish(`could not write ${this.mcpConfigPath}: ${e instanceof Error ? e.message : String(e)}`, null);
+      return;
+    }
 
     const prompt = buildPrompt(req);
     const mcpUrl = `${this.o.url}/mcp`;

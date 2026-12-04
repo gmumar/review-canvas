@@ -1,7 +1,7 @@
 import type { JobKind } from '../api.ts';
 
 /** The fixed job order, as on the server (src/agent/jobs.ts; not imported, to keep server code out of the bundle). */
-const JOB_KINDS: readonly JobKind[] = ['describe', 'titles', 'spec', 'gaps', 'questions'];
+const JOB_KINDS: readonly JobKind[] = ['describe', 'titles', 'spec', 'gaps', 'questions', 'describeAll'];
 
 const KEY = 'rc-agent-jobs';
 

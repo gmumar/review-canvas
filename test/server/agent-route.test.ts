@@ -57,10 +57,10 @@ test('every route needs the token', async () => {
   }
 });
 
-test('GET lists the five jobs and the default command', async () => {
+test('GET lists the six jobs and the default command', async () => {
   const { call } = await setup(fake('1'));
   const body = (await (await call('GET', '/api/agent')).json()) as { defaultCommand: string; command: string; jobs: unknown[]; state: AgentState };
-  expect(body.jobs).toHaveLength(5);
+  expect(body.jobs).toHaveLength(6);
   expect(body.defaultCommand).toBe(DEFAULT_COMMAND);
   expect(body.command).toBe(DEFAULT_COMMAND);
   expect(body.state.running).toBeNull();
@@ -78,7 +78,7 @@ test('POST command rejects a bad command and saves a good one', async () => {
 
 test('POST run validates its body', async () => {
   const { call } = await setup(fake('1'));
-  for (const b of [{ jobs: [] }, { jobs: ['nope'] }, {}, { jobs: 'gaps' }, { test: false }]) {
+  for (const b of [{ jobs: [] }, { jobs: ['nope'] }, {}, { jobs: 'gaps' }, { test: false }, { describe: [] }, { describe: [1] }]) {
     expect((await call('POST', '/api/agent/run', b)).status).toBe(400);
   }
 });
@@ -105,6 +105,13 @@ test('POST run starts a run; stop ends it', async () => {
   const stopped = (await (await call('POST', '/api/agent/stop')).json()) as AgentState;
   expect(stopped.queued).toEqual([]);
   await until(async () => ((await (await call('GET', '/api/agent')).json()) as { state: AgentState }).state.running === null);
+});
+
+test('POST run with describe starts a describe run', async () => {
+  const { call } = await setup(fake(HANG));
+  const s = (await (await call('POST', '/api/agent/run', { describe: ['file:f1.py'] })).json()) as AgentState;
+  expect(s.running?.request).toEqual({ describe: ['file:f1.py'] });
+  await call('POST', '/api/agent/stop');
 });
 
 test('a failing command gives a normal response, not a 500', async () => {

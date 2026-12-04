@@ -9,6 +9,7 @@ const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 function runLabel(req: AgentState['queued'][number], jobs: JobInfo[]): string {
   if ('test' in req) return 'Test';
   if ('questions' in req) return 'Answer my questions';
+  if ('describe' in req) return `Describe ${req.describe.length === 1 ? '1 node' : `${req.describe.length} nodes`}`;
   return req.jobs.map((k) => jobs.find((j) => j.kind === k)?.label ?? k).join(', ');
 }
 
@@ -73,7 +74,9 @@ export function AgentPanel() {
 
   if (dto === null || state === null) return error !== null ? <div className="error" role="alert">{error}</div> : <div className="placeholder">Loading…</div>;
 
-  const runnable = dto.jobs.filter((j) => j.count > 0 && ticks.includes(j.kind)).map((j) => j.kind);
+  const ticked = dto.jobs.filter((j) => j.count > 0 && ticks.includes(j.kind));
+  const runnable = ticked.map((j) => j.kind);
+  const items = ticked.reduce((n, j) => n + j.count, 0);
   const act = (p: Promise<AgentState>): void => { setError(null); p.then(setState, (e: unknown) => setError(msg(e))); };
   const tick = (k: JobKind): void => { const n = toggle(ticks, k); setTicks(n); writeTicks(n); };
   const setCommand = (command: string): void => {
@@ -83,6 +86,7 @@ export function AgentPanel() {
 
   return (
     <div className="ag">
+      <p className="ag-intro">The agent writes the titles, descriptions and answers you see here. It runs only when you press Run.</p>
       <section className="ag-sec">
         <h3 className="rd-h">Jobs</h3>
         <ul className="ag-jobs">
@@ -95,7 +99,7 @@ export function AgentPanel() {
             </li>
           ))}
         </ul>
-        <button type="button" className="ag-btn ag-primary" disabled={runnable.length === 0} onClick={() => act(postAgentRun(runnable))}>Run</button>
+        <button type="button" className="ag-btn ag-primary" disabled={runnable.length === 0} onClick={() => act(postAgentRun(runnable))}>Run{runnable.length > 0 ? ` · ${items.toLocaleString('en-US')} items` : ''}</button>
         {error !== null && <div className="ag-err" role="alert">{error}</div>}
       </section>
       <section className="ag-sec">
@@ -103,15 +107,17 @@ export function AgentPanel() {
         <pre className="ag-log" ref={logRef} aria-label="Agent log" tabIndex={0}>{state.log.join('\n')}</pre>
       </section>
       <section className="ag-sec">
-        <h3 className="rd-h"><label htmlFor="ag-cmd">Command</label></h3>
-        <textarea id="ag-cmd" className="ag-cmd" rows={4} spellCheck={false} value={draft ?? ''} onChange={(e) => setDraft(e.target.value)} />
-        {saveError !== null && <div className="ag-err" role="alert">{saveError}</div>}
-        <div className="ag-row">
-          <button type="button" className="ag-btn" onClick={() => setCommand(draft ?? '')}>Save</button>
-          <button type="button" className="ag-btn" onClick={() => setCommand(dto.defaultCommand)}>Reset to default</button>
-          <button type="button" className="ag-btn" onClick={() => act(postAgentTest())}>Test</button>
-        </div>
-        <p className="ag-hint">Placeholders: <code>{'{prompt}'}</code> <code>{'{mcp_config}'}</code> <code>{'{mcp_url}'}</code> <code>{'{token}'}</code> <code>{'{repo}'}</code></p>
+        <details className="ag-details">
+          <summary>Command</summary>
+          <textarea id="ag-cmd" aria-label="Command" className="ag-cmd" rows={4} spellCheck={false} value={draft ?? ''} onChange={(e) => setDraft(e.target.value)} />
+          {saveError !== null && <div className="ag-err" role="alert">{saveError}</div>}
+          <div className="ag-row">
+            <button type="button" className="ag-btn" onClick={() => setCommand(draft ?? '')}>Save</button>
+            <button type="button" className="ag-btn" onClick={() => setCommand(dto.defaultCommand)}>Reset to default</button>
+            <button type="button" className="ag-btn" onClick={() => act(postAgentTest())}>Test</button>
+          </div>
+          <p className="ag-hint">Placeholders: <code>{'{prompt}'}</code> <code>{'{mcp_config}'}</code> <code>{'{mcp_url}'}</code> <code>{'{token}'}</code> <code>{'{repo}'}</code></p>
+        </details>
       </section>
     </div>
   );

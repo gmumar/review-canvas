@@ -12,3 +12,6 @@
       (attribute
         attribute: (identifier) @name)
   ]) @reference.call
+
+; tuple targets: `a, b = 1, 2`
+(module (expression_statement (assignment left: [(pattern_list) (tuple_pattern)] @name) @definition.constant))

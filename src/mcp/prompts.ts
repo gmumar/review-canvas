@@ -9,6 +9,7 @@ export const RULES = 'Cite every node you mention; backtick code names; never gu
 export const STEP_TITLES_TEXT = 'Steps are told as stories: each story follows one entry point through its calls, and each step has a plain `text` saying how it is reached. For each step, take its items from get_change_groups (get_stack gives only counts), call get_source on them, then set_step_title with a title that carries the story on ("Then `save` checks the quota before writing"): say what this step does and why, in the story\'s order. Use `after` for what the reader now knows.';
 export const GROUP_NAMES_TEXT = 'name_change_group for each group (keys from get_change_groups).';
 export const DESCRIBE_TEXT = 'set_description for each pending description.';
+export const DESCRIBE_ALL_TEXT = 'Describe the whole codebase: call list_pending with scope "all", get_source and set_description for each description it lists, then call it again until descriptions is empty.';
 export const SPEC_LINK_TEXT = 'propose_spec_link for each change that has no spec link.';
 export const GAP_TEXT = 'trace_flow to see the gap, get_source, then propose_gap_link.';
 export const DESCRIBE_ONE_TEXT = 'get_source, then set_description.';
