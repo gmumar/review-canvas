@@ -4,6 +4,8 @@ A local, offline tool for reviewing stacked PRs visually. It builds a call graph
 stack, groups the changes, and shows them on a canvas in your browser. An AI agent can
 add titles, descriptions and answers through MCP.
 
+![review-canvas showing a branch's folders, with one file card open to list its functions and the calls between them](public/image.png)
+
 ## Install
 
 Needs Node 24 or newer.
